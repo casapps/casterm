@@ -26,17 +26,19 @@ pub struct ServerSection {
 
 impl Default for ServerSection {
     fn default() -> Self {
-        if in_application_container() {
-            Self {
-                address: "::".into(),
-                port: 80,
-            }
-        } else {
-            Self {
-                address: "::".into(),
-                port: 0,
-            }
+        let in_container = in_application_container();
+        Self {
+            address: default_server_address(in_container).into(),
+            port: if in_container { 80 } else { 0 },
         }
+    }
+}
+
+fn default_server_address(in_container: bool) -> &'static str {
+    if in_container {
+        "::"
+    } else {
+        "127.0.0.1"
     }
 }
 
@@ -622,6 +624,16 @@ fn select_ephemeral_port(address: IpAddr) -> Result<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_server_address_is_loopback_outside_containers() {
+        assert_eq!(default_server_address(false), "127.0.0.1");
+    }
+
+    #[test]
+    fn default_server_address_is_dual_stack_inside_containers() {
+        assert_eq!(default_server_address(true), "::");
+    }
 
     #[test]
     fn yaml_maps_merge_recursively_and_scalars_replace() {

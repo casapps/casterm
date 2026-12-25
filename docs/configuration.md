@@ -6,13 +6,14 @@ selects the default directory when `--config` is absent.
 
 ```yaml
 server:
-  address: "[::]"
+  address: 127.0.0.1
   port: 64000
 ```
 
 On first start, CASTERM creates `server.yml` with mode `0600`. Outside an
-application container, an unset port is selected from `64000` through `64999`
-and saved. In an application container, the default is `[::]:80`.
+application container, the address defaults to `127.0.0.1`; an unset port is
+selected from `64000` through `64999` and saved. In an application container,
+the default is `[::]:80`.
 
 If `server.yml` is absent and `server.yaml` exists, startup renames the latter
 to `server.yml`. If `server.d/` is absent and the legacy `yaml.d/` exists,
