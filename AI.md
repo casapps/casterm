@@ -38,6 +38,8 @@ have_internal_org=$(grep -cE '^internal_org:[[:space:]]*.+$' IDEA.md 2>/dev/null
 | `{app_name}` | IDEA.md `## Project variables` (the display name people see) | `{project_name}` (the default of `branding.title`) |
 | `{maintainer_name}` | IDEA.md `## Project variables` | `{project_org}` (the maintainer label used in Docker `maintainer` labels, package metadata and `authors`) |
 | `{maintainer_email}` | IDEA.md `## Project variables` | Unset: every use omits the email part, nothing is invented |
+| `{maintainer_label}` | **Derived**: `{maintainer_name} <{maintainer_email}>`, or `{maintainer_name}` alone when the email is unset; a generated file holds the resolved text, never the placeholder | — |
+| `{distribution_license}` | IDEA.md `## Project variables`; set only when the binary's license is not GPL-3.0-or-later | `GPL-3.0-or-later` |
 | `{plist_name}` | **Derived (not stored)**: `io.github.{internal_org}.{internal_name}` | — |
 
 **Detection commands (use commands — never guess):**
@@ -433,7 +435,7 @@ Core application assets — UI templates, static web assets, fonts, icons, theme
 | Item | Rule |
 |---|---|
 | License | MIT (see PART 1 § License & Attribution) |
-| GPL/AGPL/LGPL code dependencies | Denied by default; use requires the license-specific review and documented exception in PART 11. This does not automatically prohibit separate manuals, datasets, or assets distributed under their own terms |
+| Licensing | Source code is MIT and every built binary is GPL-3.0-or-later; third-party parts keep their own licenses, and an AGPL dependency is allowed only when IDEA.md names it ("Licensing Policy") |
 | Premium features / paywalls / activation gates | Forbidden — the shipped binary is fully functional, first-run, zero-config |
 
 ## Full Web Application Architecture
@@ -1144,11 +1146,76 @@ See PART 0 § Self-Validation Loop — the same table and rules apply to all pro
 
 Loader files point at `AI.md` as the actual specification; they do not duplicate its content. A loader and any `ai-rules.md` carry the topic-inventory rule of "Search and read before every change" as one line: before the first edit, grep every term, file name, number and limit of the topic across the project and change every place that states it. A loader is at most 150 lines and 16 KiB (hard ceiling 200 lines; `AGENTS.md` is the same text and Codex reads it under a 32 KiB combined cap) and each rule file at most 200 lines.
 
+## Licensing Policy
+
+**This section is the one definition of the project's licensing.** Every other mention of a license in this document refers to it, and where one differs, this section wins.
+
+### Three Licenses, Three Parts of `LICENSE.md`
+
+| Part of `LICENSE.md` | Covers | License |
+|----------------------|--------|---------|
+| `# 1. Source Code` | This repository's own files | MIT (a standalone script project uses WTFPL) |
+| `# 2. Built Binaries` | Every binary built from the repository, and every image, package and installer that holds one | GPL-3.0-or-later; AGPL-3.0-or-later when it includes an AGPL dependency |
+| `# 3. Attributions` | Third-party code, data, fonts, icons and other content | Each its own license |
+
+```markdown
+# 1. Source Code
+
+MIT License
+
+Copyright (c) {year} {project_org}
+
+(the MIT License text, verbatim)
+
+# 2. Built Binaries
+
+The binaries built from this repository, and the images and packages that hold them, are
+distributed under the GNU General Public License, version 3 or later (GPL-3.0-or-later).
+The source of each release is the tag it was built from: {repository_url}
+
+(the GPL-3.0 text, verbatim)
+
+# 3. Attributions
+
+(embedded assets, upstream NOTICE files and every third-party dependency with its license)
+```
+
+- `distribution_license` (IDEA.md `## Project variables`) is the binary's license: unset means `GPL-3.0-or-later`. Image labels, package metadata and release notes name it. Source manifests and source file headers keep `MIT`.
+- The source of every released binary is public at its release tag.
+- An AGPL build shows a link to its source in the running application.
+
+### Dependency Licenses
+
+| Status | Licenses |
+|--------|----------|
+| Allowed, with attribution | `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0` (also `WITH LLVM-exception`), `ISC`, `MPL-2.0`, `Zlib`, `BSL-1.0`, `Unicode-DFS-2016`, `Unicode-3.0`, `CC0-1.0`, `Unlicense`, `LGPL-2.1-*`, `LGPL-3.0-*`, `GPL-2.0-or-later`, `GPL-3.0-*` |
+| Allowed only when IDEA.md names it | `AGPL-3.0-*` |
+| Denied: cannot be combined with GPL-3.0 or not open source | `GPL-2.0-only`, `AGPL-1.0-*`, `SSPL-1.0`, `BUSL-*`, `Commons-Clause`, `Elastic-2.0`, `Confluent-Community-*`, `OpenSSL` (the old OpenSSL/SSLeay text), `BSD-4-Clause`, unknown or unclassified |
+
+A dual-licensed dependency is accepted when any one alternative is allowed. Keep every upstream notice; an LGPL or GPL dependency also needs its license text and a link to its source. Independent manuals, datasets, fonts and images distributed alongside the application may keep their own licenses when every condition is met: record provenance and license per item.
+
+**The check.** `cargo deny check licenses` allows exactly this list; `about.toml` accepts the same ids.
+
+```toml
+# deny.toml
+[licenses]
+allow = [
+  "MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
+  "ISC", "MPL-2.0", "Zlib", "BSL-1.0", "Unicode-DFS-2016", "Unicode-3.0", "CC0-1.0", "Unlicense",
+  "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
+  "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later",
+]
+# root certificate data only, never a blanket allow; LICENSE.md carries the agreement text
+exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
+```
+
+An AGPL crate IDEA.md names gets its own per-crate entry in `exceptions`, never a blanket allow.
+
 ## License & Attribution
 
 ### Project License
 
-MIT is the default license for project-authored code unless `IDEA.md` records a different choice. GPL/AGPL/LGPL code dependencies are denied by default under PART 11. Separately licensed independent content may be bundled only when its license permits the exact distribution and its notices and conditions are preserved; it is not relicensed as MIT.
+MIT is the default license for project-authored code unless `IDEA.md` records a different choice. Source code is MIT and every built binary is GPL-3.0-or-later; third-party parts keep their own licenses, and an AGPL dependency is allowed only when IDEA.md names it ("Licensing Policy"). Separately licensed independent content may be bundled only when its license permits the exact distribution and its notices and conditions are preserved; it is not relicensed as MIT.
 
 ### LICENSE.md Structure
 
@@ -1164,7 +1231,7 @@ Full MIT license text with `{year}` and `{project_org}` placeholders, followed b
 | ISC | Yes |
 | MPL | Yes |
 | Public Domain / Unlicense | Optional |
-| GPL / AGPL / LGPL code dependency | Denied by default under PART 11; review separately licensed independent content under its own terms |
+| GPL / AGPL / LGPL code dependency | Yes, with the license text and source link; which are allowed is in "Licensing Policy" |
 
 Identify dependency licenses with `cargo tree` and `cargo-deny` (`cargo deny check licenses`, `cargo deny list`; `cargo-deny` is pre-installed in `casjaysdev/rust:latest` — run in-container, never installed inline). Use a compact attribution format (dependency name, license, one-line notice) when there are 10+ attributed dependencies; use full license text per dependency when there are fewer than 10. BSD-3-Clause dependencies with a non-endorsement clause must reproduce that clause verbatim.
 
@@ -1204,14 +1271,8 @@ jobs:
 
       - name: Check licenses
         run: |
-          # Verify no GPL/AGPL/LGPL licenses (cargo-deny pre-installed in build image)
-          # Capture first — a scanner failure must fail the step, never read as "no match"
-          set -o pipefail
-          licenses=$(cargo deny list)
-          if echo "$licenses" | grep -iE 'GPL|AGPL|LGPL'; then
-            echo "ERROR: Copyleft license detected!" >&2
-            exit 1
-          fi
+          # deny.toml allows the permitted licenses and holds the approved AGPL exceptions (cargo-deny pre-installed in build image)
+          cargo deny check licenses
 
       - name: Save license report
         run: cargo deny list > "${RUNNER_TEMP}/third_party_licenses.txt"
@@ -1219,7 +1280,7 @@ jobs:
 
 ### License Verification Script
 
-**Scan scope and reviewed overrides.** The scan covers the dependencies of the shipped binaries. A crate whose license `cargo-deny` cannot determine is resolved by a reviewed override in `deny.toml`, never by skipping the check, added only after a person read that crate's license file: one `[[licenses.clarify]]` entry with the `crate`, the SPDX `expression` and the `license-files` path and hash it was read from. The expression takes the place of the unknown license, so the copyleft check still sees it; a crate with no entry, and any copyleft license, still fails the scan, and a changed license file invalidates the entry.
+**Scan scope and reviewed overrides.** The scan covers the dependencies of the shipped binaries. A crate whose license `cargo-deny` cannot determine is resolved by a reviewed override in `deny.toml`, never by skipping the check, added only after a person read that crate's license file: one `[[licenses.clarify]]` entry with the `crate`, the SPDX `expression` and the `license-files` path and hash it was read from. The expression takes the place of the unknown license, so the license check still sees it; a crate with no entry, and any license `deny.toml` does not allow, still fails the scan, and a changed license file invalidates the entry.
 
 **Include in project repository:**
 
@@ -1237,15 +1298,9 @@ command -v cargo-deny >/dev/null 2>&1 || {
     exit 1
 }
 
-# Check for copyleft licenses
-# Capture first — a scanner failure must abort (set -e), never read as "no match"
+# deny.toml allows the permitted licenses and holds the approved AGPL exceptions
 echo "Scanning dependencies..."
-licenses=$(cargo deny list)
-if echo "$licenses" | grep -iE 'GPL|AGPL|LGPL'; then
-    echo "ERROR: Copyleft license detected!" >&2
-    echo "Remove the dependency or find an alternative." >&2
-    exit 1
-fi
+cargo deny check licenses
 
 echo "✓ All licenses are compatible"
 
@@ -1287,7 +1342,7 @@ Every `{project_name}` README carries a license badge reflecting the MIT license
 
 ### Docker Annotations
 
-OCI image annotation `org.opencontainers.image.licenses=MIT` set via `docker buildx --annotation` (see PART 24 for the full CI/release workflow this fits into).
+OCI image annotation `org.opencontainers.image.licenses={distribution_license}` set via `docker buildx --annotation` (see PART 24 for the full CI/release workflow this fits into).
 
 ### Rust Crate License Field
 
@@ -1295,11 +1350,11 @@ OCI image annotation `org.opencontainers.image.licenses=MIT` set via `docker bui
 
 ### Common Mistakes
 
-Forgetting to update third-party license records; treating attribution as permission; integrating copyleft code without the documented exception; omitting a required non-endorsement clause from a BSD-3-Clause attribution.
+Forgetting to update third-party license records; treating attribution as permission; integrating a denied license, or AGPL code IDEA.md does not name; omitting a required non-endorsement clause from a BSD-3-Clause attribution.
 
 ## License Compatibility Matrix
 
-For linked or copied code dependencies, use the allowlist and denylist in PART 11; GPL-family integrations require license-specific review and the documented exception path. Independent manuals, datasets, and assets may accompany MIT project code under their own licenses when the exact redistribution is permitted and every condition is met. Never assume attribution alone is sufficient or that a bundled item is relicensed as MIT.
+For linked or copied code dependencies, follow "Licensing Policy"; AGPL integrations require the documented exception path. Independent manuals, datasets, and assets may accompany MIT project code under their own licenses when the exact redistribution is permitted and every condition is met. Never assume attribution alone is sufficient or that a bundled item is relicensed as MIT.
 
 ---
 
@@ -7671,13 +7726,13 @@ All images MUST carry these labels — applied as OCI annotations on the manifes
 
 | Label | Value |
 |-------|-------|
-| `maintainer` | `{maintainer_name} <{maintainer_email}>` — email part omitted when `maintainer_email` is unset (label becomes just `{maintainer_name}`) |
+| `maintainer` | `{maintainer_label}` |
 | `org.opencontainers.image.vendor` | `{project_org}` |
 | `org.opencontainers.image.authors` | `{project_org}` |
 | `org.opencontainers.image.title` | `{project_name}` |
 | `org.opencontainers.image.base.name` | `{project_name}` |
 | `org.opencontainers.image.description` | `{project_name} - {brief description}` |
-| `org.opencontainers.image.licenses` | License (e.g., `MIT`) |
+| `org.opencontainers.image.licenses` | `{distribution_license}`: the binary's license |
 | `org.opencontainers.image.created` | `${BUILD_DATE}` (ARG) |
 | `org.opencontainers.image.version` | `${VERSION}` (ARG) |
 | `org.opencontainers.image.schema-version` | `${VERSION}` (ARG) |
@@ -7698,7 +7753,7 @@ No `LABEL` blocks anywhere in `docker/Dockerfile*`. All metadata is passed at bu
     annotations: |
       org.opencontainers.image.description={project_name} description
       org.opencontainers.image.title={project_name}
-      org.opencontainers.image.licenses=MIT
+      org.opencontainers.image.licenses={distribution_license}
 
 - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
   with:
@@ -42488,8 +42543,8 @@ jobs:
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
-            org.opencontainers.image.licenses=MIT
-            maintainer={maintainer_name} <{maintainer_email}>
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
             org.opencontainers.image.schema-version=${{ env.VERSION }}
             org.opencontainers.image.vcs-type=Git
             com.github.containers.toolbox=false
@@ -42505,8 +42560,8 @@ jobs:
             manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
-            manifest:org.opencontainers.image.licenses=MIT
-            manifest:maintainer={maintainer_name} <{maintainer_email}>
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
             manifest:org.opencontainers.image.vcs-type=Git
             manifest:com.github.containers.toolbox=false
@@ -42602,8 +42657,8 @@ jobs:
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
-            org.opencontainers.image.licenses=MIT
-            maintainer={maintainer_name} <{maintainer_email}>
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
             org.opencontainers.image.schema-version=${{ env.VERSION }}
             org.opencontainers.image.vcs-type=Git
             com.github.containers.toolbox=false
@@ -42618,8 +42673,8 @@ jobs:
             manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
-            manifest:org.opencontainers.image.licenses=MIT
-            manifest:maintainer={maintainer_name} <{maintainer_email}>
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
             manifest:org.opencontainers.image.vcs-type=Git
             manifest:com.github.containers.toolbox=false
@@ -43656,8 +43711,8 @@ jobs:
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
-            org.opencontainers.image.licenses=MIT
-            maintainer={maintainer_name} <{maintainer_email}>
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
             org.opencontainers.image.schema-version=${{ env.VERSION }}
             org.opencontainers.image.vcs-type=Git
             com.github.containers.toolbox=false
@@ -43673,8 +43728,8 @@ jobs:
             manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
-            manifest:org.opencontainers.image.licenses=MIT
-            manifest:maintainer={maintainer_name} <{maintainer_email}>
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
             manifest:org.opencontainers.image.vcs-type=Git
             manifest:com.github.containers.toolbox=false
@@ -43774,8 +43829,8 @@ jobs:
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
-            org.opencontainers.image.licenses=MIT
-            maintainer={maintainer_name} <{maintainer_email}>
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
             org.opencontainers.image.schema-version=${{ env.VERSION }}
             org.opencontainers.image.vcs-type=Git
             com.github.containers.toolbox=false
@@ -43790,8 +43845,8 @@ jobs:
             manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
-            manifest:org.opencontainers.image.licenses=MIT
-            manifest:maintainer={maintainer_name} <{maintainer_email}>
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
             manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
             manifest:org.opencontainers.image.vcs-type=Git
             manifest:com.github.containers.toolbox=false
@@ -44517,14 +44572,14 @@ docker:build:
         --label "org.opencontainers.image.title=${PROJECT_NAME}" \
         --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
         --label "org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
-        --label "org.opencontainers.image.licenses=MIT" \
+        --label "org.opencontainers.image.licenses={distribution_license}" \
         --label "org.opencontainers.image.version=${VERSION}" \
         --label "org.opencontainers.image.created=${BUILD_DATE}" \
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
-        --label "maintainer={maintainer_name} <{maintainer_email}>" \
+        --label "maintainer={maintainer_label}" \
         --label "org.opencontainers.image.schema-version=${VERSION}" \
         --label "org.opencontainers.image.vcs-type=Git" \
         --label "com.github.containers.toolbox=false" \
@@ -44533,14 +44588,14 @@ docker:build:
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
         --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
         --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
-        --annotation "manifest:org.opencontainers.image.licenses=MIT" \
+        --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
         --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
         --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
-        --annotation "manifest:maintainer={maintainer_name} <{maintainer_email}>" \
+        --annotation "manifest:maintainer={maintainer_label}" \
         --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
         --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
         --annotation "manifest:com.github.containers.toolbox=false" \
@@ -44596,13 +44651,13 @@ docker:build:devel:
         --label "org.opencontainers.image.title=${PROJECT_NAME}" \
         --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
         --label "org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
-        --label "org.opencontainers.image.licenses=MIT" \
+        --label "org.opencontainers.image.licenses={distribution_license}" \
         --label "org.opencontainers.image.created=${BUILD_DATE}" \
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
-        --label "maintainer={maintainer_name} <{maintainer_email}>" \
+        --label "maintainer={maintainer_label}" \
         --label "org.opencontainers.image.schema-version=${VERSION}" \
         --label "org.opencontainers.image.vcs-type=Git" \
         --label "com.github.containers.toolbox=false" \
@@ -44611,13 +44666,13 @@ docker:build:devel:
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
         --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
         --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
-        --annotation "manifest:org.opencontainers.image.licenses=MIT" \
+        --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
         --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
-        --annotation "manifest:maintainer={maintainer_name} <{maintainer_email}>" \
+        --annotation "manifest:maintainer={maintainer_label}" \
         --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
         --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
         --annotation "manifest:com.github.containers.toolbox=false" \
@@ -45390,14 +45445,14 @@ pipeline {
                             --label "org.opencontainers.image.title=${PROJECT_NAME}" \
                             --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
                             --label "org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
-                            --label "org.opencontainers.image.licenses=MIT" \
+                            --label "org.opencontainers.image.licenses={distribution_license}" \
                             --label "org.opencontainers.image.version=${VERSION}" \
                             --label "org.opencontainers.image.created=${BUILD_DATE}" \
                             --label "org.opencontainers.image.revision=${COMMIT_ID}" \
                             --label "org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --label "org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --label "org.opencontainers.image.documentation=${DOCS_URL}" \
-                            --label "maintainer={maintainer_name} <{maintainer_email}>" \
+                            --label "maintainer={maintainer_label}" \
                             --label "org.opencontainers.image.schema-version=${VERSION}" \
                             --label "org.opencontainers.image.vcs-type=Git" \
                             --label "com.github.containers.toolbox=false" \
@@ -45406,14 +45461,14 @@ pipeline {
                             --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
                             --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
                             --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
-                            --annotation "manifest:org.opencontainers.image.licenses=MIT" \
+                            --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
                             --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
                             --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
                             --annotation "manifest:org.opencontainers.image.revision=${COMMIT_ID}" \
                             --annotation "manifest:org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --annotation "manifest:org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL}" \
-                            --annotation "manifest:maintainer={maintainer_name} <{maintainer_email}>" \
+                            --annotation "manifest:maintainer={maintainer_label}" \
                             --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
                             --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
                             --annotation "manifest:com.github.containers.toolbox=false" \
@@ -45469,13 +45524,13 @@ pipeline {
                             --label "org.opencontainers.image.title=${PROJECT_NAME}" \
                             --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
                             --label "org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
-                            --label "org.opencontainers.image.licenses=MIT" \
+                            --label "org.opencontainers.image.licenses={distribution_license}" \
                             --label "org.opencontainers.image.created=${BUILD_DATE}" \
                             --label "org.opencontainers.image.revision=${COMMIT_ID}" \
                             --label "org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --label "org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --label "org.opencontainers.image.documentation=${DOCS_URL}" \
-                            --label "maintainer={maintainer_name} <{maintainer_email}>" \
+                            --label "maintainer={maintainer_label}" \
                             --label "org.opencontainers.image.schema-version=${VERSION}" \
                             --label "org.opencontainers.image.vcs-type=Git" \
                             --label "com.github.containers.toolbox=false" \
@@ -45484,13 +45539,13 @@ pipeline {
                             --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
                             --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
                             --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
-                            --annotation "manifest:org.opencontainers.image.licenses=MIT" \
+                            --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
                             --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
                             --annotation "manifest:org.opencontainers.image.revision=${COMMIT_ID}" \
                             --annotation "manifest:org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --annotation "manifest:org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
                             --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL}" \
-                            --annotation "manifest:maintainer={maintainer_name} <{maintainer_email}>" \
+                            --annotation "manifest:maintainer={maintainer_label}" \
                             --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
                             --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
                             --annotation "manifest:com.github.containers.toolbox=false" \
@@ -45663,17 +45718,17 @@ Never use a GitHub Actions badge for a GitLab or Gitea project — the CI badge 
 ```markdown
 # GitHub
 [![Release](https://img.shields.io/github/v/release/{project_org}/{project_name})](https://github.com/{project_org}/{project_name}/releases)
-[![License](https://img.shields.io/github/license/{project_org}/{project_name})](LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
 [![Docs](https://readthedocs.org/projects/{RTD_PROJECT}/badge/?version=latest)](https://{RTD_URL})
 
 # GitLab
 [![Release](https://gitlab.com/{project_org}/{project_name}/-/badges/release.svg)](https://gitlab.com/{project_org}/{project_name}/-/releases)
-[![License](https://img.shields.io/github/license/{project_org}/{project_name})](LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
 [![Docs](https://readthedocs.org/projects/{RTD_PROJECT}/badge/?version=latest)](https://{RTD_URL})
 
 # Gitea/Forgejo (use shields.io with custom endpoint or static badge)
 [![Release](https://img.shields.io/badge/dynamic/json?url=https://git.example.com/api/v1/repos/{project_org}/{project_name}/releases/latest&query=$.tag_name&label=release)](https://git.example.com/{project_org}/{project_name}/releases)
-[![License](https://img.shields.io/github/license/{project_org}/{project_name})](LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
 [![Docs](https://readthedocs.org/projects/{RTD_PROJECT}/badge/?version=latest)](https://{RTD_URL})
 
 # {RTD_PROJECT} and {RTD_URL} - Use one of:
@@ -45686,10 +45741,10 @@ Never use a GitHub Actions badge for a GitLab or Gitea project — the CI badge 
 
 ```markdown
 # ✅ CORRECT - GitHub can detect license
-[![License](https://img.shields.io/github/license/{project_org}/{project_name})](LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
 
 # ❌ WRONG - Static badge, GitHub cannot detect
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
 ```
 
 **Docs badge — Read the Docs or GitHub Pages when one answers, else the repository's `docs/`:**
@@ -45730,21 +45785,9 @@ License compliance is enforced by tooling and gated in CI; it is not left to man
 
 All three tools run inside `casjaysdev/rust:latest` — `rustfmt`, `clippy`, `cargo-audit`, `cargo-deny`, `cargo-tarpaulin`, and `cargo-llvm-cov` are pre-installed. Never install them in CI workflow `run:` steps.
 
-### License Allowlist (default)
+### Allowed and Denied Licenses
 
-| Allowed | Notes |
-|---------|-------|
-| `MIT` | Project default; baseline |
-| `BSD-2-Clause`, `BSD-3-Clause` | Permissive; require attribution |
-| `Apache-2.0`, `Apache-2.0 WITH LLVM-exception` | Require NOTICE preservation when one is shipped |
-| `ISC` | Permissive; require attribution |
-| `MPL-2.0` | File-level copyleft only — compatible with static linking into MIT binaries |
-| `Zlib`, `BSL-1.0`, `Unicode-DFS-2016`, `Unicode-3.0` | Permissive |
-| `CC0-1.0`, `Unlicense` | Public-domain equivalents |
-| `OpenSSL` | For `aws-lc-rs` and similar |
-| `CDLA-Permissive-2.0` | Only for `webpki-roots` (the root certificate data `reqwest` embeds), as a per-crate exception, never a blanket allow; `LICENSE.md` carries the full agreement text ("Root Certificate Data") |
-
-Compound SPDX expressions like `MIT OR Apache-2.0` (the most common dual-license pattern in the Rust ecosystem) are accepted automatically: `cargo-deny` satisfies the allowlist if **any** alternative in the expression is allowed. No special handling required in `deny.toml`.
+The lists are in "Licensing Policy"; this section covers the tooling that enforces them.
 
 ### Root Certificate Data
 
@@ -45760,29 +45803,16 @@ exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
 accepted = ["CDLA-Permissive-2.0"]
 ```
 
-### License Denylist (default — deny without IDEA.md exception)
-
-| Denied | Reason |
-|--------|--------|
-| `GPL-2.0-*`, `GPL-3.0-*` | Strong copyleft may require a combined work to be distributed under GPL with corresponding source and required notices. Whether code forms a combined work depends on the facts and license; do not treat all bundled independent content as linked code |
-| `AGPL-1.0-*`, `AGPL-3.0-*` | For a covered modified or combined program, AGPL may require source access for users interacting with it over a network. It does not make every network service or independent bundled work subject to AGPL |
-| `LGPL-2.0-*`, `LGPL-2.1-*`, `LGPL-3.0-*` | LGPL can permit use with an independently licensed application when its conditions are met. Static linking generally requires a relinkable form of the application; dynamic linking and modifications have their own notice, source, and replacement conditions |
-| `SSPL-1.0` | Source-available terms impose service-related obligations; review its exact terms and do not treat it as an OSI-approved open-source license |
-| `Commons-Clause`, `BUSL-*`, `Elastic-2.0`, `Confluent-Community-*` | Source-available terms may restrict commercial use or distribution; not OSI-approved and incompatible with the "Free & open source" rule (PART 0 → "Licensing & Features") |
-| Unknown or unclassified license | Permission and conditions cannot be determined from attribution. Identify the actual license from an authoritative source or obtain written permission before use; never guess or override an unknown license without evidence |
-
-This denylist is the default gate for code dependencies. It does not automatically prohibit a separable manual, dataset, font, image, or other independent work distributed alongside the application under its own license. Record item-level provenance and license, preserve required notices, and verify that the license permits the actual copy, modifications, format, and distribution. If the work is adapted into or combined with project code, assess the resulting work under the applicable licenses before inclusion.
-
 ### IDEA.md Exception Path
 
-A project MAY use a denylisted crate only if **all** of:
+A project MAY use an AGPL crate only if **all** of:
 
 1. `IDEA.md` adds a License exceptions entry under `### Security decisions & exceptions` naming the crate, the upstream license, and the rationale
-2. Record the actual licensing outcome. If the integration requires the combined application to be distributed under a copyleft license, `IDEA.md ## Project variables` adds or updates `distribution_license` and the release materials state that license. If the license permits the application code to remain MIT while the library or content stays separately licensed, record the separate terms and meet all relinking, replacement, source, notice, and other applicable conditions; do not claim the third-party work is MIT. `distribution_license` is needed only when the application distribution license changes.
+2. `IDEA.md ## Project variables` sets `distribution_license: AGPL-3.0-or-later`, and the release materials state it ("Licensing Policy")
 3. README, `LICENSE.md`, and any user-visible "About" surface are updated to reflect the actual distribution license, not just the source license
 4. `deny.toml` is updated with a scoped allow entry for the specific crate + version, not a blanket category unblock
 
-There is no other path to use a denylisted crate. Adding it to `deny.toml` without going through these steps is a spec violation.
+There is no other path to use an AGPL crate; a denied license has none. Adding it to `deny.toml` without going through these steps is a spec violation.
 
 ### Required `Cargo.toml` Metadata
 
@@ -45810,17 +45840,23 @@ The `license` field uses an SPDX expression. Do not set `license-file`; `LICENSE
 `LICENSE.md` has two regions:
 
 ```markdown
-<!-- HAND-WRITTEN: project license, upstream NOTICE files, embedded asset notices -->
+<!-- HAND-WRITTEN: the three parts of "Licensing Policy", upstream NOTICE files, embedded asset notices -->
 
-# Project License
+# 1. Source Code
 
 (MIT text here)
 
-# Embedded Assets
+# 2. Built Binaries
+
+(GPL-3.0-or-later statement, source location and GPL-3.0 text)
+
+# 3. Attributions
+
+## Embedded Assets
 
 (font / icon / locale attributions here)
 
-# Upstream NOTICE Files
+## Upstream NOTICE Files
 
 (verbatim NOTICE / COPYING from any vendored C dependency)
 
@@ -46467,7 +46503,7 @@ Documentation is hosted away from the running server, so a root-relative `/serve
 
 ## License
 
-MIT - See [LICENSE.md]({PLATFORM_REPO_URL}/blob/main/LICENSE.md)
+Source: MIT. Binaries: GPL-3.0-or-later. See [LICENSE.md]({PLATFORM_REPO_URL}/blob/main/LICENSE.md)
 ```
 
 #### docs/installation.md
@@ -52549,7 +52585,7 @@ See **PART 8 → "Flag-to-Config Save Rules"** — flags only update `cli.yml` w
 - [ ] All server-side assets (web frontend templates, static CSS/JS, locale files, default config, schemas, default database migrations) are embedded at compile time
 - [ ] Dependencies are pure Rust where a viable pure-Rust crate exists (PART 6 → "Pure-Rust Library Stack"); each `*-sys` crate is justified in IDEA.md and statically linked
 - [ ] `cargo tree` was reviewed — no surprise transitive `*-sys` dependencies
-- [ ] Every copyleft or source-available code dependency has the required license review and scoped exception; `distribution_license` reflects the actual application distribution license only when that license changes (PART 25 → "License Compliance")
+- [ ] Every AGPL code dependency has the required license review and scoped exception; `distribution_license` reflects the actual application distribution license only when that license changes (PART 25 → "License Compliance")
 - [ ] User-visible licenses surface exists: CLI `--licenses`, web frontend "About → Open Source Licenses" page — both read the same embedded `LICENSE.md`
 - [ ] Server runs end-to-end from the binary alone on an air-gapped machine — no first-run downloads except opt-in updates/GeoIP/Let's Encrypt
 - [ ] No plugin or runtime extension loading from disk unless IDEA.md defines a hardened plugin contract
@@ -52647,7 +52683,7 @@ All gates run inside the project Docker image — never on the host.
 - requested behavior contradicts documented product scope in IDEA.md
 - a proposed dependency would force a non-Rust source file into the build, dynamic linking into the release binary, or a runtime asset alongside the binary
 - a feature request implies shipping multiple files, an installer-only flow, or a first-run download
-- a proposed copyleft or source-available code dependency — review its exact integration and obligations before adding it; independently bundled content follows the item-level provenance and license rules (PART 25 → "License Compliance")
+- a proposed AGPL or unlisted-license code dependency — review its exact integration and obligations before adding it; independently bundled content follows the item-level provenance and license rules (PART 25 → "License Compliance")
 - any doc, comment, banner, or response text refers to the project as an "API server" instead of "server"
 
 ## Success Criteria
@@ -52759,7 +52795,7 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 **Stored data location (see PART 3 → "OS-Specific Paths"):**
 - {What is stored, and at which path}
 
-**License exceptions (only if a denylisted or vendored-C dep is used — see PART 25 → "License Compliance"):**
+**License exceptions (only if an AGPL or vendored-C dep is used — see PART 25 → "License Compliance"):**
 - {crate, upstream license, rationale, `distribution_license` consequence if applicable}
 ```
 
@@ -52843,7 +52879,7 @@ maintainer_email: jane@example.com
 - Cache: `~/.cache/casjay/notes/`
 
 **License exceptions:**
-- `rusqlite` with `bundled` feature for the local notes database. Pure-Rust alternative (`limbo`) is not yet stable for production; statically vendored SQLite C is acceptable per PART 0 → "Rust-Only Application" exception path. Distribution license remains MIT.
+- `rusqlite` with `bundled` feature for the local notes database. Pure-Rust alternative (`limbo`) is not yet stable for production; statically vendored SQLite C is acceptable per PART 0 → "Rust-Only Application" exception path. The binary stays GPL-3.0-or-later.
 ```
 
 **Example 2: Feeds (TUI + CLI, consumes a remote API)**
@@ -52912,7 +52948,7 @@ maintainer_email: jane@example.com
 - Cache (article bodies, images): `~/.cache/casjay/feeds/`
 
 **License exceptions:**
-- `rusqlite` with `bundled` feature for the local feeds database. Same rationale as the Notes example. Distribution license remains MIT.
+- `rusqlite` with `bundled` feature for the local feeds database. Same rationale as the Notes example. The binary stays GPL-3.0-or-later.
 ```
 
 **Example 3: dotctl (CLI only, manages dotfiles)**
