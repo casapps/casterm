@@ -14,6 +14,12 @@ On first start, CASTERM creates `server.yml` with mode `0600`. Outside an
 application container, an unset port is selected from `64000` through `64999`
 and saved. In an application container, the default is `[::]:80`.
 
+If `server.yml` is absent and `server.yaml` exists, startup renames the latter
+to `server.yml`. If `server.d/` is absent and the legacy `yaml.d/` exists,
+startup renames it to `server.d/`. When that directory rename fails, CASTERM
+reads `yaml.d/` for the current run and warns. If both directories exist,
+`server.d/` is used and `yaml.d/` is ignored with a warning.
+
 Optional files in `server.d/` override the base file. Files ending in `.yml`
 or `.yaml` are loaded in byte-wise filename order. Maps merge recursively;
 scalar values replace earlier values. Empty values and `null` do not override
