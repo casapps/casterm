@@ -20,3 +20,7 @@ internal_org: casapps
 - Preserve and restore session organization and support automation of terminal sessions.
 - Support theming, accessibility, and keyboard-driven workflows across supported platforms.
 - Provide integrated AI assistance and project awareness as optional parts of terminal work.
+
+## Third-party content
+
+- Bundled terminal themes are third-party content and use cited upstream projects as their sources. Each theme may be redistributed only when its upstream terms permit it; the per-file source and license record is maintained in `docs/theme-attributions.md`.
