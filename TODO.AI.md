@@ -4,6 +4,8 @@
   secret/environment/CLI precedence, init-only environment seeding, legacy key
   migration, reload/watch behavior, maintenance state, configuration
   write-back, and the complete documented operator surface.
+- Resolve the `MODE=server` conflict between AI.md Parts 2/4 and Part 5 before
+  implementing persona selection from environment or configuration.
 - Implement the remaining Part 0–4 hybrid application requirements, including
   shared server/client core, complete HTTP/API route coverage, embedded web
   terminal assets, session sharing, runtime detection, and graceful service
