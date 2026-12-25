@@ -46,7 +46,7 @@ impl ServerSettings {
         port_override: Option<&str>,
         address_override: Option<&str>,
     ) -> Result<Self> {
-        let path = resolve_config_path(explicit_path);
+        let path = resolve_config_path(explicit_path)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| {
                 CastermError::Config(format!(
@@ -160,23 +160,32 @@ impl ServerSettings {
     }
 }
 
-fn default_path() -> PathBuf {
-    std::env::var_os("CONFIG_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(crate::config::Config::config_dir)
-        .join("server.yml")
+fn default_path() -> Result<PathBuf> {
+    let directory = match std::env::var("CONFIG_DIR") {
+        Ok(value) if !value.is_empty() => validate_config_path(Path::new(&value))?,
+        _ => crate::config::Config::config_dir(),
+    };
+    Ok(directory.join("server.yml"))
 }
 
-fn resolve_config_path(explicit_path: Option<&Path>) -> PathBuf {
+fn resolve_config_path(explicit_path: Option<&Path>) -> Result<PathBuf> {
     let Some(path) = explicit_path else {
         return default_path();
     };
+    let path = validate_config_path(path)?;
     if path.is_dir() || path.extension().is_none() {
-        path.join("server.yml")
+        Ok(path.join("server.yml"))
     } else {
-        path.to_path_buf()
+        Ok(path)
     }
+}
+
+fn validate_config_path(path: &Path) -> Result<PathBuf> {
+    let value = path
+        .to_str()
+        .ok_or_else(|| CastermError::Config("configuration path must be valid UTF-8".into()))?;
+    crate::config::path::safe_dir_path(value)
+        .map_err(|error| CastermError::Config(format!("invalid configuration path: {error}")))
 }
 
 fn migrate_config_file(path: &Path) -> Result<()> {
@@ -700,6 +709,13 @@ mod tests {
             parse_address("[::]"),
             Some(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED))
         );
+    }
+
+    #[test]
+    fn validates_config_paths_without_rewriting_absolute_paths() {
+        let path = validate_config_path(Path::new("/var/lib/casterm/server.yml")).unwrap();
+        assert_eq!(path, PathBuf::from("/var/lib/casterm/server.yml"));
+        assert!(validate_config_path(Path::new("../outside/server.yml")).is_err());
     }
 
     #[test]
