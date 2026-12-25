@@ -27,9 +27,7 @@ The web client uses AI.md's per-system-user `sys_` tokens and login; casterm has
 ### Web UI Design
 
 **Dark-first, design token system:**
-- All colors from ui_ux_conventions.md design token system — no hardcoded hex values
-- Default theme: dark (`data-theme="dark"` on `<html>`)
-- Theme toggle and persistence follow AI.md
+- Colors, themes, the theme toggle and its persistence follow AI.md
 
 **Server-side rendering:**
 - Askama templates for all HTML generation, as AI.md defines
@@ -39,7 +37,7 @@ The web client uses AI.md's per-system-user `sys_` tokens and login; casterm has
 
 **Mobile-first layout:**
 - Base CSS for mobile; `@media (min-width: ...)` for tablet/desktop
-- Breakpoints from ui_ux_conventions.md: 768px (tablet), 1024px (desktop), 1440px (wide)
+- Layout sizes follow AI.md
 - Touch targets minimum 44x44px
 - Viewport meta tag: `<meta name="viewport" content="width=device-width, initial-scale=1">`
 
@@ -48,7 +46,7 @@ The web client uses AI.md's per-system-user `sys_` tokens and login; casterm has
 - Fallback: HTML table with `<span>` per cell for browsers without Canvas support
 - Font: embedded monospace (same as native GUI — Source Code Pro Nerd Font)
 - Font loading: `@font-face` with `font-display: swap`
-- Cursor: CSS animation (ibeam shape, teal color per IDEA.md defaults)
+- Cursor: CSS animation (ibeam shape, theme accent color)
 
 **WebSocket protocol:**
 - Endpoint: `/ws`
@@ -60,7 +58,19 @@ The web client uses AI.md's per-system-user `sys_` tokens and login; casterm has
   {"type": "focus", "pane": "pane-uuid"}
   ```
 - Ping/pong every 30s for keepalive
-- Reconnect with exponential backoff: 1s, 2s, 4s, 8s, max 30s
+- Reconnect with exponential backoff and jitter, 1s up to 30s
+
+### Session Sharing
+
+This adds to AI.md's authentication, for shared sessions only: a share link lets someone without a `sys_` token join one session.
+
+- The session owner creates a link with one command or from the web UI
+- The share token is 32 random bytes; only its SHA-256 is stored, it is compared in constant time and it expires after 24 hours
+- Opening the link exchanges the token for a cookie limited to that one session, then redirects so the token leaves the address bar; the page sends `Referrer-Policy: no-referrer`
+- The cookie grants no API access and no access to other sessions
+- Guests are read-only; the owner can grant or revoke read-write per connected guest
+- Revoking a link disconnects its guests at once
+- Guests on another machine need a non-loopback `server.address`, and then TLS is required
 
 ### Multiplayer Cursor Implementation
 
@@ -78,7 +88,7 @@ The web client uses AI.md's per-system-user `sys_` tokens and login; casterm has
 **Privacy:**
 - Cursor sharing opt-in per session (config or runtime toggle)
 - When disabled, only own cursor visible
-- User names from config `web_client_name` or auto-generated "User-XXXX"
+- A logged-in user shows their system user name; a share guest shows an auto-generated "Guest-XXXX"
 
 ### Status Bar (Web)
 
