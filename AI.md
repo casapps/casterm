@@ -1170,7 +1170,100 @@ Identify dependency licenses with `cargo tree` and `cargo-deny` (`cargo deny che
 
 ### Maintenance Requirements
 
-Update `LICENSE.md` attribution whenever a dependency is added, removed, or changes license. Automate verification with a CI workflow (SHA-pinned third-party actions per global rules) running a `scripts/verify-licenses.sh` check that fails the build on an unattributed or disallowed license.
+Update `LICENSE.md` attribution whenever a dependency is added, removed, or changes license. Automating the check in CI is recommended, not required ("Automated License Checking").
+
+### Automated License Checking
+
+**Projects SHOULD automate license verification (recommended, not required: a project without `licenses.yml` is compliant, and the license rules apply either way):**
+
+```yaml
+# .github/workflows/licenses.yml
+name: License Check
+
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  workflow_dispatch:
+
+jobs:
+  check-licenses:
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/rust:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Check licenses
+        run: |
+          # Verify no GPL/AGPL/LGPL licenses (cargo-deny pre-installed in build image)
+          # Capture first — a scanner failure must fail the step, never read as "no match"
+          set -o pipefail
+          licenses=$(cargo deny list)
+          if echo "$licenses" | grep -iE 'GPL|AGPL|LGPL'; then
+            echo "ERROR: Copyleft license detected!" >&2
+            exit 1
+          fi
+
+      - name: Save license report
+        run: cargo deny list > "${RUNNER_TEMP}/third_party_licenses.txt"
+```
+
+### License Verification Script
+
+**Scan scope and reviewed overrides.** The scan covers the dependencies of the shipped binaries. A crate whose license `cargo-deny` cannot determine is resolved by a reviewed override in `deny.toml`, never by skipping the check, added only after a person read that crate's license file: one `[[licenses.clarify]]` entry with the `crate`, the SPDX `expression` and the `license-files` path and hash it was read from. The expression takes the place of the unknown license, so the copyleft check still sees it; a crate with no entry, and any copyleft license, still fails the scan, and a changed license file invalidates the entry.
+
+**Include in project repository:**
+
+```bash
+#!/bin/bash
+# scripts/verify-licenses.sh
+
+set -eo pipefail
+
+echo "Checking for incompatible licenses..."
+
+# Require cargo-deny — it is pre-installed in casjaysdev/rust:latest; never install inline.
+command -v cargo-deny >/dev/null 2>&1 || {
+    echo "ERROR: cargo-deny not found — run inside casjaysdev/rust:latest"
+    exit 1
+}
+
+# Check for copyleft licenses
+# Capture first — a scanner failure must abort (set -e), never read as "no match"
+echo "Scanning dependencies..."
+licenses=$(cargo deny list)
+if echo "$licenses" | grep -iE 'GPL|AGPL|LGPL'; then
+    echo "ERROR: Copyleft license detected!" >&2
+    echo "Remove the dependency or find an alternative." >&2
+    exit 1
+fi
+
+echo "✓ All licenses are compatible"
+
+# Generate license report
+echo "Generating license report..."
+# Reports are working files in the temp directory, removed on exit: never written into the repository (the root inventories are exhaustive)
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+LICDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
+trap 'rm -rf "$LICDIR"' EXIT
+cargo deny list > "$LICDIR/licenses.csv"
+
+echo "✓ License report generated:"
+cat "$LICDIR/licenses.csv"
+echo ""
+echo "Next steps:"
+echo "1. Review the report above"
+echo "2. Update LICENSE.md with any new dependencies (this report is deleted when the script exits)"
+```
 
 ### Embedded Datasets and Content (Provenance Before Embedding)
 
@@ -1530,6 +1623,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 ├── .github/                # GitHub Actions (if using GitHub)
 │   └── workflows/
 │       ├── release.yml     # Stable releases
+│       ├── licenses.yml    # License check (recommended)
 │       ├── beta.yml        # Beta releases
 │       ├── devel.yml       # Devel builds
 │       ├── docker.yml      # Docker images
@@ -1537,6 +1631,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 ├── .gitea/                 # Gitea Actions (if using Gitea)
 │   └── workflows/
 │       ├── release.yml     # Stable releases
+│       ├── licenses.yml    # License check (recommended)
 │       ├── beta.yml        # Beta releases
 │       ├── devel.yml       # Devel builds
 │       └── docker.yml      # Docker images
@@ -6905,7 +7000,7 @@ help:
 5. Tests all crates
 6. Container removed after completion (`--rm`)
 7. Then runs `./tests/run_tests.sh` (the basic tier of Phase 2): it builds the local-platform debug binaries and checks that the server starts without errors and that `--help`, `--version` and the CLI work
-8. A green `make test` proves the code-quality gates CI runs (vet, static analysis, vulnerability and shell checks, tests, coverage) for the same commit. The CI-only checks (the license check, which is its own workflow `licenses.yml` of "Automated License Checking" and not a job of `ci.yml`, secret scan, workflow policy, image scan, browser E2E) are not part of `make test`: each has its own local command (PART 28 and the testing part), and the pre-commit gate tests the tree being committed (uncommitted changes outside the commit are stashed, or a clean checkout of the commit is used), never a working tree that CI cannot see
+8. A green `make test` proves the code-quality gates CI runs (vet, static analysis, vulnerability and shell checks, tests, coverage) for the same commit. The CI-only checks (the license check, which, where the project automates it, is its own workflow `licenses.yml` of "Automated License Checking" and not a job of `ci.yml`, secret scan, workflow policy, image scan, browser E2E) are not part of `make test`: each has its own local command (PART 28 and the testing part), and the pre-commit gate tests the tree being committed (uncommitted changes outside the commit are stashed, or a clean checkout of the commit is used), never a working tree that CI cannot see
 
 **Test host and static linking.** The `casjaysdev/rust` image's host is `x86_64-unknown-linux-musl`, and a static-linked host cannot build proc-macro crates (`askama_derive`, `thiserror`, `serde_derive`, ...): Cargo stops with "cannot produce proc-macro for `...` as the target `x86_64-unknown-linux-musl` does not support these crate types". So `+crt-static` is NEVER set through `RUSTFLAGS`, `[build] rustflags` or a `[target.*]` entry that a command without `--target` reads; the unit-test commands (`cargo test`, `cargo clippy`, `cargo llvm-cov`) run with no static flag and no `--target`, which builds and runs the tests on the image's host (dynamic musl). The static flag belongs to the release and cross builds only: it lives in `.cargo/release-paths.toml`, which only a release command loads, and that command names `--target`, which keeps build scripts and proc-macros out of its reach, and the artifact is then checked static (`file`/`ldd`) as the build steps require. Verified in the image: a crate using `askama` tests green with no flag, fails with the error above under `RUSTFLAGS="-C target-feature=+crt-static"`, and builds and tests green with `--target x86_64-unknown-linux-musl` plus the flag given by `--config`; the same flag read from the `[target.x86_64-unknown-linux-musl]` table of `.cargo/release-paths.toml` reaches rustc together with the path remapping for the release command and is absent from a plain `cargo build`. Procedural macros, `build.rs` scripts and their build-dependencies are HOST tools, not part of the runtime target: they build on that dynamic host, so a rule such as "every crate compiles with `--target x86_64-unknown-linux-musl`" covers only the code that ships in the binary.
 
@@ -41008,7 +41103,7 @@ In addition to the workflows, every repository ships:
 
 **GitHub Actions job ordering (`needs:`):**
 - `ci.yml`: `lint` and `test` run in parallel → `build` needs: lint and test; coverage collection and the 60% enforcement are steps of the `test` job, never a separate job; security jobs (`secret-scan`, `workflow-policy`, `vuln-scan`, `image-scan`) run in parallel with each other
-- `licenses.yml`: the one `check-licenses` job, independent of `ci.yml` (on GitLab and Jenkins a project that automates the check runs the same `scripts/verify-licenses.sh` in the `security` stage and the `Security` stage); it is the GitHub, Gitea and Forgejo form of the check
+- `licenses.yml` (recommended, not required): the one `check-licenses` job, independent of `ci.yml` (on GitLab and Jenkins a project that automates the check runs the same `scripts/verify-licenses.sh` in the `security` stage and the `Security` stage); it is the GitHub, Gitea and Forgejo form of the check
 - `release.yml`: `build` → `release` (needs: build); release job always re-runs its own build inline
 - Cross-workflow ordering via branch protection; never `workflow_run`
 
@@ -41371,6 +41466,7 @@ If signing or attestation is required but keys/permissions are unavailable, stop
 | `devel.yml` | Daily at 3am UTC + eligible code-changing push to main (documentation-only pushes filtered) | Devel builds |
 | `docker.yml` | Eligible code-changing push to `main`, version tags, `*-beta` tags and the daily schedule | Docker images (`build-standard` + `build-devel` jobs) |
 | `docs.yml` | Push to `main` that changes `docs/**`, `mkdocs.yml` or the workflow itself, and `workflow_dispatch` (GitHub only) | MkDocs build; GitHub Pages deploy while the repository variable `DOCS_PAGES` is `true` (PART 25) |
+| `licenses.yml` | Code-changing push and pull request (documentation-only filtered), `workflow_dispatch` | Dependency license check (recommended, not required) |
 > **Note:** `ci.yml` and `release.yml` are required on every project. Rust projects never have `build-toolchain.yml` — `casjaysdev/rust:latest` is maintained externally. `beta.yml`, `devel.yml` and `docker.yml` are required on every project as well (all five providers ship the same set, PART 27): the table above is the one place that states each trigger: `beta.yml` runs only on the push of a `*-beta` tag, `devel.yml` only on the daily schedule and eligible code-changing pushes to `main`, and every workflow may also carry `workflow_dispatch` for a manual run, which changes none of its other triggers.
 
 **Branch push auto-cancel policy:** Any workflow triggered by pushes to `main` MUST use workflow concurrency to cancel older in-progress runs for the same ref. This applies to branch-based CI (for example `devel.yml`, `docker.yml`, and any project-specific branch-push workflow; `release.yml` and `beta.yml` run on tags and follow the tag policy below, not this one).
@@ -42616,6 +42712,7 @@ For self-hosted runners, change `runs-on: ubuntu-26.04` to your runner label.
 | `beta.yml` | Push of a `*-beta` tag | Beta releases |
 | `devel.yml` | Daily at 3am UTC + eligible code-changing push to main (documentation-only pushes filtered) | Devel builds |
 | `docker.yml` | Eligible code-changing push to `main`, version tags, `*-beta` tags and the daily schedule | Docker images (`build-standard` + `build-devel` jobs) |
+| `licenses.yml` | Code-changing push and pull request (documentation-only filtered), `workflow_dispatch` | Dependency license check (recommended, not required) |
 
 ## CI Workflow (Gitea/Forgejo Actions)
 
