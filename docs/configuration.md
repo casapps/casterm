@@ -6,7 +6,7 @@ selects the default directory when `--config` is absent.
 
 ```yaml
 server:
-  address: 127.0.0.1
+  address: "[::]"
   port: 64000
 ```
 

@@ -33,7 +33,7 @@ impl Default for ServerSection {
             }
         } else {
             Self {
-                address: "127.0.0.1".into(),
+                address: "::".into(),
                 port: 0,
             }
         }
@@ -55,11 +55,26 @@ impl ServerSettings {
             })?;
         }
         let config_dir = path.parent().unwrap_or_else(|| Path::new("."));
-        if !path.exists() {
+        migrate_config_file(&path)?;
+        let dropin_dir = migrate_dropin_directory(config_dir);
+        let environment_port = std::env::var("PORT").ok();
+        let environment_address = std::env::var("LISTEN").ok();
+        let port_shadowed = port_override.and_then(parse_port).is_some()
+            || environment_port.as_deref().and_then(parse_port).is_some();
+        let address_shadowed = address_override.and_then(parse_address).is_some()
+            || environment_address
+                .as_deref()
+                .and_then(parse_address)
+                .is_some();
+        let created_config = !path.exists();
+        if created_config {
             let settings = Self::default();
             let contents = serde_yaml::to_string(&settings).map_err(|error| {
                 CastermError::Config(format!("cannot encode server configuration: {error}"))
             })?;
+            let contents = format!(
+                "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n{contents}"
+            );
             write_private(&path, &contents)?;
         }
         let mut merged = serde_yaml::to_value(Self::default()).map_err(|error| {
@@ -67,62 +82,77 @@ impl ServerSettings {
                 "cannot encode default server configuration: {error}"
             ))
         })?;
-        merge_file(&mut merged, &path, true)?;
-        merge_dropins(&mut merged, config_dir)?;
+        merge_file(&mut merged, &path, true, port_shadowed, address_shadowed)?;
+        merge_dropins_from(&mut merged, &dropin_dir, port_shadowed, address_shadowed)?;
         let mut settings: Self = serde_yaml::from_value(merged).map_err(|error| {
             CastermError::Config(format!("invalid effective server configuration: {error}"))
         })?;
         let default_server = ServerSection::default();
-        let environment_port = std::env::var("PORT").ok();
-        if let Some(port) = port_override.or(environment_port.as_deref()) {
-            match parse_port(port) {
-                Some(port) => settings.server.port = port,
-                None => tracing::warn!(
-                    setting = if port_override.is_some() {
-                        "--port"
-                    } else {
-                        "PORT"
-                    },
-                    "ignoring invalid server port override"
-                ),
-            }
-        }
-        let environment_address = std::env::var("LISTEN").ok();
-        if let Some(address) = address_override.or(environment_address.as_deref()) {
-            match address.parse::<IpAddr>() {
-                Ok(_) => settings.server.address = address.to_owned(),
-                Err(_) => tracing::warn!(
-                    setting = if address_override.is_some() {
-                        "--address"
-                    } else {
-                        "LISTEN"
-                    },
-                    "ignoring invalid server address override"
-                ),
-            }
-        }
-        if settings.server.address.parse::<IpAddr>().is_err() {
+        if parse_address(&settings.server.address).is_none() {
             tracing::warn!(
                 setting = "server.address",
                 "ignoring invalid configured server address"
             );
-            settings.server.address = default_server.address;
+            settings.server.address = default_server.address.clone();
+        } else if let Some(address) = parse_address(&settings.server.address) {
+            settings.server.address = address.to_string();
         }
         if settings.server.port == 0 {
             settings.server.port = select_ephemeral_port(
-                settings
-                    .server
-                    .address
-                    .parse()
-                    .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+                parse_address(&settings.server.address)
+                    .unwrap_or(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)),
             )?;
-            let contents = serde_yaml::to_string(&settings).map_err(|error| {
-                CastermError::Config(format!("cannot encode server configuration: {error}"))
-            })?;
-            write_private_atomic(&path, &contents).map_err(|error| {
-                CastermError::Config(format!("cannot save selected server port: {error}"))
-            })?;
+            if created_config {
+                let contents = serde_yaml::to_string(&settings).map_err(|error| {
+                    CastermError::Config(format!("cannot encode server configuration: {error}"))
+                })?;
+                let contents = format!(
+                    "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n{contents}"
+                );
+                write_private_atomic(&path, &contents).map_err(|error| {
+                    CastermError::Config(format!("cannot save selected server port: {error}"))
+                })?;
+            }
         }
+        if let Some(port) = port_override {
+            match parse_port(port) {
+                Some(port) => settings.server.port = port,
+                None => tracing::warn!(setting = "--port", "ignoring invalid server port override"),
+            }
+        }
+        if port_override.and_then(parse_port).is_none() {
+            if let Some(port) = environment_port.as_deref() {
+                match parse_port(port) {
+                    Some(port) => settings.server.port = port,
+                    None => {
+                        tracing::warn!(setting = "PORT", "ignoring invalid server port override")
+                    }
+                }
+            }
+        }
+        if let Some(address) = address_override {
+            match parse_address(address) {
+                Some(_) => settings.server.address = address.to_owned(),
+                None => tracing::warn!(
+                    setting = "--address",
+                    "ignoring invalid server address override"
+                ),
+            }
+        }
+        if address_override.and_then(parse_address).is_none() {
+            if let Some(address) = environment_address.as_deref() {
+                match parse_address(address) {
+                    Some(_) => settings.server.address = address.to_owned(),
+                    None => tracing::warn!(
+                        setting = "LISTEN",
+                        "ignoring invalid server address override"
+                    ),
+                }
+            }
+        }
+        settings.server.address = parse_address(&settings.server.address)
+            .unwrap_or(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED))
+            .to_string();
         let (token, token_valid) = load_or_create_token(config_dir)?;
         settings.token = token;
         settings.token_valid = token_valid;
@@ -149,13 +179,70 @@ fn resolve_config_path(explicit_path: Option<&Path>) -> PathBuf {
     }
 }
 
+fn migrate_config_file(path: &Path) -> Result<()> {
+    if path.file_name().is_some_and(|name| name == "server.yml") && !path.exists() {
+        let legacy_path = path.with_file_name("server.yaml");
+        if legacy_path.exists() {
+            fs::rename(&legacy_path, path).map_err(|error| {
+                CastermError::Config(format!(
+                    "cannot migrate {} to {}: {error}",
+                    legacy_path.display(),
+                    path.display()
+                ))
+            })?;
+            tracing::info!(from = %legacy_path.display(), to = %path.display(), "migrated server configuration filename");
+        }
+    }
+    Ok(())
+}
+
+fn migrate_dropin_directory(config_dir: &Path) -> PathBuf {
+    let current = config_dir.join("server.d");
+    let legacy = config_dir.join("yaml.d");
+    if current.exists() {
+        if legacy.exists() {
+            tracing::warn!(path = %legacy.display(), "ignoring legacy yaml.d because server.d exists");
+        }
+        return current;
+    }
+    if !legacy.exists() {
+        return current;
+    }
+    match fs::rename(&legacy, &current) {
+        Ok(()) => {
+            tracing::info!(from = %legacy.display(), to = %current.display(), "migrated configuration drop-in directory");
+            current
+        }
+        Err(error) => {
+            tracing::warn!(path = %legacy.display(), %error, "cannot rename legacy yaml.d; reading it as server.d");
+            legacy
+        }
+    }
+}
+
 fn parse_port(value: &str) -> Option<u16> {
     value.parse::<u16>().ok().filter(|port| *port > 0)
 }
 
-fn merge_dropins(settings: &mut serde_yaml::Value, config_dir: &Path) -> Result<()> {
-    let dropin_dir = config_dir.join("server.d");
-    let entries = match fs::read_dir(&dropin_dir) {
+fn parse_address(value: &str) -> Option<IpAddr> {
+    value
+        .strip_prefix('[')
+        .and_then(|address| address.strip_suffix(']'))
+        .unwrap_or(value)
+        .parse()
+        .ok()
+}
+
+fn merge_dropins_from(
+    settings: &mut serde_yaml::Value,
+    dropin_dir: &Path,
+    port_shadowed: bool,
+    address_shadowed: bool,
+) -> Result<()> {
+    if dropin_dir.exists() {
+        enforce_private_directory(dropin_dir)?;
+    }
+    let entries = match fs::read_dir(dropin_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
@@ -177,12 +264,18 @@ fn merge_dropins(settings: &mut serde_yaml::Value, config_dir: &Path) -> Result<
         .collect::<Vec<_>>();
     files.sort();
     for file_path in files {
-        merge_file(settings, &file_path, false)?;
+        merge_file(settings, &file_path, false, port_shadowed, address_shadowed)?;
     }
     Ok(())
 }
 
-fn merge_file(target: &mut serde_yaml::Value, path: &Path, required: bool) -> Result<()> {
+fn merge_file(
+    target: &mut serde_yaml::Value,
+    path: &Path,
+    required: bool,
+    port_shadowed: bool,
+    address_shadowed: bool,
+) -> Result<()> {
     enforce_private_file(path)?;
     let content = match fs::read_to_string(path) {
         Ok(content) => content,
@@ -208,8 +301,60 @@ fn merge_file(target: &mut serde_yaml::Value, path: &Path, required: bool) -> Re
         tracing::warn!(file = %path.display(), "ignoring configuration layer that is not a YAML mapping");
         return Ok(());
     }
+    let layer = validate_server_layer(layer, path, port_shadowed, address_shadowed);
     merge_yaml(target, layer);
     Ok(())
+}
+
+fn validate_server_layer(
+    mut layer: serde_yaml::Value,
+    path: &Path,
+    port_shadowed: bool,
+    address_shadowed: bool,
+) -> serde_yaml::Value {
+    let Some(root) = layer.as_mapping_mut() else {
+        return layer;
+    };
+    let server_key = serde_yaml::Value::String("server".into());
+    if root
+        .get(&server_key)
+        .is_some_and(|server| !server.is_mapping())
+    {
+        tracing::warn!(file = %path.display(), key = "server", "ignoring invalid configuration value");
+        root.remove(&server_key);
+        return layer;
+    }
+    let Some(server) = root
+        .get_mut(&server_key)
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    else {
+        return layer;
+    };
+    let address_key = serde_yaml::Value::String("address".into());
+    if let Some(address) = server.get(&address_key) {
+        let valid = address
+            .as_str()
+            .is_some_and(|value| parse_address(value).is_some());
+        if !valid {
+            if !address_shadowed {
+                tracing::warn!(file = %path.display(), key = "server.address", "ignoring invalid configuration value");
+            }
+            server.remove(&address_key);
+        }
+    }
+    let port_key = serde_yaml::Value::String("port".into());
+    if let Some(port) = server.get(&port_key) {
+        let valid = port.as_u64().is_some_and(|value| value <= u16::MAX as u64);
+        if !valid {
+            if !port_shadowed {
+                tracing::warn!(file = %path.display(), key = "server.port", "ignoring invalid configuration value");
+            }
+            server.remove(&port_key);
+        } else if port.as_u64() == Some(0) && !port_shadowed {
+            tracing::warn!(file = %path.display(), key = "server.port", "port zero selects a random port in the default range");
+        }
+    }
+    layer
 }
 
 fn enforce_private_file(path: &Path) -> Result<()> {
@@ -243,6 +388,40 @@ fn enforce_private_file(path: &Path) -> Result<()> {
         }
         Err(CastermError::Config(format!(
             "configuration file {} is not private (expected mode 0600)",
+            path.display()
+        )))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+fn enforce_private_directory(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(path).map_err(|error| {
+            CastermError::Config(format!(
+                "cannot inspect configuration directory {}: {error}",
+                path.display()
+            ))
+        })?;
+        if !metadata.is_dir() {
+            return Err(CastermError::Config(format!(
+                "configuration drop-in path {} is not a directory",
+                path.display()
+            )));
+        }
+        if metadata.permissions().mode() & 0o077 == 0 {
+            return Ok(());
+        }
+        if fs::set_permissions(path, fs::Permissions::from_mode(0o700)).is_ok() {
+            return Ok(());
+        }
+        Err(CastermError::Config(format!(
+            "configuration directory {} is not private (expected mode 0700)",
             path.display()
         )))
     }
@@ -369,7 +548,11 @@ fn load_or_create_token(directory: &Path) -> Result<(String, bool)> {
         .and_then(serde_yaml::Value::as_mapping_mut)
         .ok_or_else(|| CastermError::Config("secrets.yml server value must be a mapping".into()))?;
     let token_key = serde_yaml::Value::String("token".into());
-    if let Some(token) = server.get(&token_key).and_then(serde_yaml::Value::as_str) {
+    if let Some(value) = server.get(&token_key) {
+        let Some(token) = value.as_str() else {
+            tracing::warn!(file = %path.display(), key = "server.token", "invalid operator token value; authentication is disabled");
+            return Ok((String::new(), false));
+        };
         let token = token.to_owned();
         return Ok((token.clone(), valid_token(&token)));
     }
@@ -460,6 +643,21 @@ mod tests {
     }
 
     #[test]
+    fn invalid_server_values_leave_the_lower_layer_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("20-invalid.yml");
+        let mut base: serde_yaml::Value =
+            serde_yaml::from_str("server:\n  address: 127.0.0.1\n  port: 64001\n").unwrap();
+        let layer: serde_yaml::Value =
+            serde_yaml::from_str("server:\n  address: 42\n  port: 70000\n").unwrap();
+
+        merge_yaml(&mut base, validate_server_layer(layer, &path, false, false));
+
+        assert_eq!(base["server"]["address"], "127.0.0.1");
+        assert_eq!(base["server"]["port"], 64001);
+    }
+
+    #[test]
     fn operator_token_uses_nested_secret_key() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("secrets.yml");
@@ -476,9 +674,62 @@ mod tests {
     }
 
     #[test]
+    fn invalid_typed_operator_token_fails_closed_without_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.yml");
+        let original = "server:\n  token: 42\n";
+        fs::write(&path, original).unwrap();
+
+        let (token, valid) = load_or_create_token(dir.path()).unwrap();
+
+        assert!(token.is_empty());
+        assert!(!valid);
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+    }
+
+    #[test]
     fn token_validation_rejects_invalid_shapes() {
         assert!(!valid_token("adm_short"));
         assert!(!valid_token("adm_0123456789ABCDEFGHIJKLMNOPQRSTU!"));
         assert!(!valid_token("0123456789ABCDEFGHIJKLMNOPQRSTUV"));
+    }
+
+    #[test]
+    fn parses_bracketed_ipv6_listen_addresses() {
+        assert_eq!(
+            parse_address("[::]"),
+            Some(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED))
+        );
+    }
+
+    #[test]
+    fn migrates_legacy_server_yaml_filename_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("server.yaml");
+        let current = dir.path().join("server.yml");
+        fs::write(&legacy, "server:\n  port: 64011\n").unwrap();
+
+        migrate_config_file(&current).unwrap();
+
+        assert!(!legacy.exists());
+        assert!(current.exists());
+        assert_eq!(
+            fs::read_to_string(current).unwrap(),
+            "server:\n  port: 64011\n"
+        );
+    }
+
+    #[test]
+    fn migrates_legacy_dropin_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("yaml.d");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("branding.yml"), "title: CASTERM\n").unwrap();
+
+        let current = migrate_dropin_directory(dir.path());
+
+        assert_eq!(current, dir.path().join("server.d"));
+        assert!(current.join("branding.yml").exists());
+        assert!(!legacy.exists());
     }
 }
