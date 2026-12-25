@@ -1624,6 +1624,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 │   ├── platform/               # OS-specific path/privilege/service integration (see PART 4)
 │   ├── state/                  # shared runtime state
 │   ├── support/                # cross-cutting helpers
+│   ├── vendor/                 # OPTIONAL: vendored or patched crates ([patch.crates-io] path), never a root vendor/
 │   └── assets.rs               # compile-time asset embedding (rust-embed / include_bytes!)
 ├── assets/                  # BUILD-TIME ONLY: source tree embedded into the binary at compile time
 ├── deps/                    # OPTIONAL: committed, project-specific support files not part of build/release output (e.g. scripts or Dockerfiles for building a dependency) — never a cache or temp/output dir
