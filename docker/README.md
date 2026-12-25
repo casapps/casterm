@@ -1,69 +1,52 @@
-# CASTERM Docker Setup
+# Docker
 
-## Building the Image
+All Rust commands run inside `casjaysdev/rust:latest` through the Makefile.
+Build outputs and Cargo caches stay in the project temp directory
+`${TMPDIR:-$HOME/.local/tmp}/casapps/casterm/`.
 
-```bash
-docker build \
-  --build-arg PROJECT_ORG=casapps \
-  --build-arg PROJECT_NAME=casterm \
-  -t ghcr.io/casapps/casterm:latest \
-  -f docker/Dockerfile .
+## Build and test
+
+```sh
+make build
+make test
+make release
+make docker
 ```
 
-## Running Tests
+`make build` writes the debug executable to the project temp directory.
+`make release` writes Linux, Windows, and macOS amd64/arm64 executables and
+aggregate SHA-256 and SHA-512 manifests to the release directory. `make docker`
+builds the Linux x86_64 runtime image locally and does not push it.
 
-```bash
-docker compose -f docker/docker-compose.test.yml run test
+## Run the GUI with X11
+
+Run this from an X11 or XWayland desktop after building the image with
+`make docker`:
+
+```sh
+xhost +SI:localuser:"$(id -un)"
+docker run --rm --no-healthcheck \
+  --name "casterm-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=2g --cpus=2 --user "$(id -u):$(id -g)" \
+  -e DISPLAY -e XAUTHORITY=/tmp/.docker.xauth \
+  -v /tmp/.X11-unix:/tmp/.X11-unix:ro \
+  -v "$XAUTHORITY":/tmp/.docker.xauth:ro \
+  --device /dev/dri casterm:latest --ui gui
+xhost -SI:localuser:"$(id -un)"
 ```
 
-## Development
+## Run the GUI with Wayland
 
-```bash
-# Start a dev shell with the Rust toolchain
-docker compose -f docker/docker-compose.dev.yml run dev
+Run this from a Wayland desktop after building the image with `make docker`:
 
-# Run the TUI
-docker compose -f docker/docker-compose.dev.yml run dev cargo run
-
-# Run with debug logging
-RUST_LOG=debug docker compose -f docker/docker-compose.dev.yml run dev cargo run
+```sh
+docker run --rm --no-healthcheck \
+  --name "casterm-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=2g --cpus=2 --user "$(id -u):$(id -g)" \
+  -e WAYLAND_DISPLAY -e XDG_RUNTIME_DIR=/tmp/xdg \
+  -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY":/tmp/xdg/"$WAYLAND_DISPLAY":ro \
+  --device /dev/dri casterm:latest --ui gui
 ```
 
-## GUI with X11 Forwarding
-
-```bash
-# Grant X11 access (scoped to current user only)
-xhost +SI:localuser:$(id -un)
-
-# Run with X11 forwarding
-docker compose -f docker/docker-compose.dev.yml run gui
-
-# Revoke access when done
-xhost -SI:localuser:$(id -un)
-```
-
-## GUI with Wayland Forwarding
-
-```bash
-docker compose -f docker/docker-compose.dev.yml run gui-wayland
-```
-
-## Cross-Compilation
-
-All targets are handled by `casjaysdev/rust:latest`:
-
-```bash
-# Linux x86_64 (musl)
-docker compose -f docker/docker-compose.dev.yml run dev \
-  cargo build --release --target x86_64-unknown-linux-musl
-
-# Linux aarch64 (musl)
-docker compose -f docker/docker-compose.dev.yml run dev \
-  cargo build --release --target aarch64-unknown-linux-musl
-```
-
-## Notes
-
-- All `docker run` invocations use `--rm` and a named container (`casterm-XXXXXXXX`)
-- The `docker-compose.test.yml` is the only compose file AI agents should use
-- `docker-compose.yml` and `docker-compose.dev.yml` are human-only
+The X11 access grant is scoped to the current user and is revoked immediately
+after the container exits. Do not use `xhost +`.

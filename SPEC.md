@@ -6,39 +6,22 @@ This file contains implementation rules that OVERRIDE the template (AI.md) or gl
 
 ## Web Client Implementation
 
-### Token Authentication
+### Listen Address
 
-**Auto-generation behavior:**
-- On first enable of web server (config `web_server_enabled: true`), if `web_server_token` is empty or unset, generate a cryptographically secure 32-byte token
-- Token format: Base64url-encoded 32 random bytes (43 characters, no padding)
-- Generation: `rand::rngs::OsRng` + `base64::engine::general_purpose::URL_SAFE_NO_PAD`
-- Token stored in config file (`~/.config/casterm/custom.yml`) with restrictive permissions (0600)
-- Token displayed once to user via stdout on first generation: `Web access token: {token}` — never logged to any file
+`server.address` defaults to `127.0.0.1` outside a container (overrides AI.md's `[::]`). The user may change it.
 
-**Authentication flow:**
-- Bearer token in `Authorization` header: `Authorization: Bearer {token}`
-- Query parameter fallback for WebSocket upgrade: `?token={token}` (WebSocket cannot send custom headers on initial handshake)
-- Token validation: constant-time comparison (`subtle::ConstantTimeEq`)
-- Failed auth: HTTP 401 with `WWW-Authenticate: Bearer realm="casterm"`, no body (enumeration mitigation)
-- Successful auth: session cookie set (HttpOnly, Secure, SameSite=Strict, 24h expiry) to avoid re-sending token on every request
+### Authentication
 
-**Token regeneration:**
-- CLI command: `casterm web --regenerate-token`
-- Invalidates all existing sessions immediately
-- Displays new token once to stdout
+The web client uses AI.md's per-system-user `sys_` tokens and login; casterm has no web token of its own. The WebSocket upgrade is authenticated by the login session cookie and checks `Origin`. A token is never accepted in a URL.
 
 ### TLS Requirements
 
 **Non-localhost connections:**
 - TLS required — plain HTTP rejected with 421 Misdirected Request and message: "TLS required for remote access"
-- Minimum TLS 1.2 (RFC 8446 compliance)
-- Certificate sources (checked in order):
-  1. User-provided cert/key in config: `web_server_cert`, `web_server_key`
-  2. ACME/Let's Encrypt auto-provisioning if `web_server_domain` is set and port 443 is available
-  3. Self-signed certificate generated on first enable (with loud warning to stdout)
+- Certificates and TLS settings follow AI.md
 
 **Localhost connections:**
-- Plain HTTP allowed (token still required)
+- Plain HTTP allowed (login still required)
 - `127.0.0.1` and `::1` only — not `0.0.0.0` or any other interface
 
 ### Web UI Design
@@ -46,12 +29,11 @@ This file contains implementation rules that OVERRIDE the template (AI.md) or gl
 **Dark-first, design token system:**
 - All colors from ui_ux_conventions.md design token system — no hardcoded hex values
 - Default theme: dark (`data-theme="dark"` on `<html>`)
-- Theme toggle: client-side JS updates `data-theme` and persists to localStorage
-- `@media (prefers-color-scheme: ...)` fallback for no-JS
+- Theme toggle and persistence follow AI.md
 
 **Server-side rendering:**
-- Go `html/template` for all HTML generation
-- Every page works without JavaScript (progressive enhancement)
+- Askama templates for all HTML generation, as AI.md defines
+- Every page except the live terminal view works without JavaScript (progressive enhancement)
 - No client-side routing, no SPA, no React/Vue/Angular
 - Terminal grid rendered as semantic HTML table with ARIA roles
 
@@ -69,7 +51,7 @@ This file contains implementation rules that OVERRIDE the template (AI.md) or gl
 - Cursor: CSS animation (ibeam shape, teal color per IDEA.md defaults)
 
 **WebSocket protocol:**
-- Endpoint: `/ws` (or `/ws?token={token}` for initial auth)
+- Endpoint: `/ws`
 - Binary frames for terminal I/O (raw bytes, not JSON)
 - Text frames for control messages (JSON):
   ```json
@@ -126,7 +108,7 @@ This file contains implementation rules that OVERRIDE the template (AI.md) or gl
 ### Error States
 
 - Connection lost: banner at top "Connection lost — reconnecting..." with retry countdown
-- Auth failed: redirect to token entry page (no session cookie = show form)
+- Auth failed: redirect to the login page (no session cookie = show form)
 - Session not found: 404 page with link to session list
 - Never `alert()` — toast notifications for transient errors, modal for blocking errors
 
@@ -144,19 +126,10 @@ This file contains implementation rules that OVERRIDE the template (AI.md) or gl
 
 ### Web-specific override: client-side JS allowed for terminal
 
-The global rule "no business logic in JS" is overridden for the web terminal client:
+For the live terminal view only, this overrides AI.md's closed JavaScript list and its works-without-JavaScript rule:
 - Terminal grid rendering (Canvas API)
 - Keyboard event capture and forwarding
 - WebSocket message handling
 - Cursor position tracking
 
 These are I/O concerns, not business logic. All validation, authentication, and session management remain server-side.
-
-### Token storage: exception to "never store tokens in plaintext"
-
-The web access token is stored in plaintext in the config file (`~/.config/casterm/custom.yml`). This is acceptable because:
-- The config file has 0600 permissions (owner-only read/write)
-- The token grants local-equivalent access — if an attacker can read the config, they already have local access
-- Hashing the token would require storing the hash AND the salt AND re-prompting the user on every restart
-
-The token is NEVER logged, NEVER included in error messages, and NEVER transmitted except over TLS (or localhost).
