@@ -6519,7 +6519,7 @@ This is the recommended starting point for satisfying common application and ser
 | Capability | Preferred (pure Rust) | Avoid (drags in C) |
 |------------|-----------------------|--------------------|
 | TLS | `rustls` | `openssl`, `native-tls` (when it picks OpenSSL) |
-| HTTP client | `reqwest` 0.12 with `rustls-tls-webpki-roots-no-provider` (no `default-features`; the app installs the `aws-lc-rs` provider once at start; the Mozilla roots are embedded and no system trust store is read; reqwest 0.13 is not used because its platform verifier links Apple frameworks, and the macOS targets are cross-built without an Apple SDK), `ureq` 3 or newer with `rustls` (`ureq` 2 pulls `ring` back in) | anything pulling `openssl-sys` |
+| HTTP client | `reqwest` 0.12 with `rustls-tls-webpki-roots-no-provider` (no `default-features`; the app installs the `aws-lc-rs` provider once at start; the Mozilla roots are embedded and no system trust store is read; reqwest 0.13 is not used because it verifies through the platform verifier, which reads the system trust store), `ureq` 3 or newer with `rustls` (`ureq` 2 pulls `ring` back in) | anything pulling `openssl-sys` |
 | HTTP/web server framework | `axum`, `actix-web` | frameworks that pull `openssl-sys` for TLS |
 | Crypto | `RustCrypto/*` (`sha2`, `aes-gcm`, `ed25519-dalek`, …); `aws-lc-rs` is acceptable (asm + C, statically linked, widely audited); `ring` is deprecated by `rustls` and is not used | system OpenSSL via `openssl-sys` |
 | WebAuthn / passkeys | `webauthn-rs` 0.6 or newer (its crypto is the pure-Rust RustCrypto `crypto-glue`) | `webauthn-rs` 0.5 and older (`webauthn-rs-core` pulls `openssl-sys`, which links `libssl` and `libcrypto` dynamically into the musl binary); vendored OpenSSL is not an accepted exception |
@@ -41020,7 +41020,7 @@ This binary is one deliverable with two consumption modes (PART 2 → "Applicati
 
 | Artifact class | Produced by | Where |
 |---|---|---|
-| Native per-platform binaries (7-target matrix: linux/darwin/windows × amd64/arm64 + freebsd/amd64 — `aarch64-unknown-freebsd` is Rust Tier 3 with no prebuilt std, so there is no FreeBSD ARM64 leg; darwin targets are pure-Rust/bundled-C only — the build image ships no Apple SDK, so crates linking macOS frameworks cannot build) | `cargo --config .cargo/release-paths.toml zigbuild --release --target $TARGET` | `release.yml` / `beta.yml` / `devel.yml` build job |
+| Native per-platform binaries (7-target matrix: linux/darwin/windows × amd64/arm64 + freebsd/amd64 — `aarch64-unknown-freebsd` is Rust Tier 3 with no prebuilt std, so there is no FreeBSD ARM64 leg; the build image ships no Apple SDK but stubs `CoreFoundation`, `Foundation`, `IOKit`, `OpenDirectory`, `Security`, `SystemConfiguration` and `libobjc` under its `SDKROOT`, so darwin links the crates this document names; another framework or symbol fails at the link step and is added to the image's stubs or the crate is not used) | `cargo --config .cargo/release-paths.toml zigbuild --release --target $TARGET` | `release.yml` / `beta.yml` / `devel.yml` build job |
 | Server-mode Docker image | `docker buildx build` against `docker/Dockerfile` | `docker.yml` |
 | Database migration check | Run migrations against a throwaway DB container before the image is tagged/pushed; fail the job on migration error (PART 10 → "Database") | `docker.yml` or a dedicated `migrate-check` job gating `build-standard` |
 
