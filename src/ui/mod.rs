@@ -67,7 +67,7 @@ impl Env {
 
     fn truthy(name: &str) -> bool {
         std::env::var(name)
-            .map(|v| !v.is_empty() && v != "0" && v.to_lowercase() != "false")
+            .map(|value| crate::config::is_truthy(&value))
             .unwrap_or(false)
     }
 }
@@ -95,7 +95,8 @@ pub fn detect_ui_mode(_config: &Config) -> UiMode {
         || !caps.stdout_tty
         || Env::is("TERM", "dumb")
         || Env::truthy("CI")
-        || (Env::truthy("NO_COLOR") && caps.tui_requires_formatting)
+        || (std::env::var("NO_COLOR").is_ok_and(|value| !value.is_empty())
+            && caps.tui_requires_formatting)
         || caps.machine_output_requested;
 
     // TUI mode: supported, interactive terminal

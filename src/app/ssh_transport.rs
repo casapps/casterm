@@ -110,9 +110,12 @@ impl client::Handler for SshClientHandler {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &PublicKey,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
-        Ok(verify_known_host(&self.host_label, server_public_key).unwrap_or(false))
+        let russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } = server_public_key else {
+            return Ok(false);
+        };
+        Ok(verify_known_host(&self.host_label, key).unwrap_or(false))
     }
 }
 
@@ -255,7 +258,12 @@ async fn authenticate_with_agent(
             .map_err(ssh_err)?
             .flatten();
         if let Ok(res) = handle
-            .authenticate_publickey_with(username, key, hash_alg, &mut agent)
+            .authenticate_publickey_with(
+                username,
+                key.public_key().as_ref().clone(),
+                hash_alg,
+                &mut agent,
+            )
             .await
         {
             if res.success() {
@@ -419,11 +427,12 @@ async fn run_session(
 mod tests {
     use super::*;
     use crate::app::ssh::ConnectionId;
-    use russh::keys::{Algorithm, PrivateKey};
+    use russh::keys::PrivateKey;
     use russh::server::{
         Auth, Config as ServerConfig, Handler as ServerHandler, Msg, Server as ServerTrait,
         Session as ServerSession,
     };
+    use ssh_key::private::{Ed25519Keypair, KeypairData};
     use std::net::SocketAddr;
     use std::time::{Duration, Instant};
 
@@ -459,9 +468,11 @@ mod tests {
         async fn channel_open_session(
             &mut self,
             _channel: russh::Channel<Msg>,
+            reply: russh::server::ChannelOpenHandle,
             _session: &mut ServerSession,
-        ) -> std::result::Result<bool, Self::Error> {
-            Ok(true)
+        ) -> std::result::Result<(), Self::Error> {
+            reply.accept().await;
+            Ok(())
         }
 
         async fn pty_request(
@@ -485,7 +496,7 @@ mod tests {
             session: &mut ServerSession,
         ) -> std::result::Result<(), Self::Error> {
             session.channel_success(channel)?;
-            session.data(channel, russh::CryptoVec::from_slice(b"banner\n"))?;
+            session.data(channel, b"banner\n".to_vec())?;
             Ok(())
         }
 
@@ -495,7 +506,7 @@ mod tests {
             data: &[u8],
             session: &mut ServerSession,
         ) -> std::result::Result<(), Self::Error> {
-            session.data(channel, russh::CryptoVec::from_slice(data))?;
+            session.data(channel, data.to_vec())?;
             Ok(())
         }
     }
@@ -525,8 +536,13 @@ mod tests {
                 let addr = listener.local_addr().expect("read bound test-server addr");
                 let _ = addr_tx.send(addr);
 
-                let key = PrivateKey::random(&mut rand_core::OsRng, Algorithm::Ed25519)
-                    .expect("generate test-server host key");
+                let mut seed = [0u8; 32];
+                getrandom::fill(&mut seed).expect("generate test-server host-key seed");
+                let key = PrivateKey::new(
+                    KeypairData::Ed25519(Ed25519Keypair::from_seed(&seed)),
+                    "test-server",
+                )
+                .expect("generate test-server host key");
                 let config = Arc::new(ServerConfig {
                     keys: vec![key],
                     ..Default::default()

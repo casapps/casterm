@@ -1,8 +1,11 @@
 //! Configuration loading and defaults
 
+pub mod bool;
 mod defaults;
+pub mod path;
 mod theme;
 
+pub use bool::{is_falsy, is_truthy, parse_bool, parse_bool_or_default};
 pub use defaults::*;
 pub use theme::*;
 

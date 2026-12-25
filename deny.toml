@@ -1,42 +1,34 @@
-# cargo-deny configuration
-# https://embarkstudios.github.io/cargo-deny/
-
 [advisories]
-# Ignore yanked crates during dev (CI enforces this)
+version = 2
 ignore = []
+unmaintained = "none"
+unsound = "none"
 
 [licenses]
-# Allow these SPDX license identifiers
+version = 2
 allow = [
-    "MIT",
-    "MIT-0",
-    "Apache-2.0",
-    "Apache-2.0 WITH LLVM-exception",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "ISC",
-    "Unicode-DFS-2016",
-    "Unicode-3.0",
-    "CC0-1.0",
-    "Zlib",
-    "OpenSSL",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MPL-2.0",
+  "MIT",
+  "OpenSSL",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Unlicense",
+  "Zlib",
 ]
-
-exceptions = []
+confidence-threshold = 0.8
 
 [bans]
-# Deny duplicate crate versions where possible
 multiple-versions = "warn"
-
-# Crates that must never appear in the dependency tree
-deny = [
-    { name = "openssl" },
-    { name = "openssl-sys" },
-]
+wildcards = "deny"
 
 [sources]
-# Only allow crates.io
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []

@@ -1,0 +1,29 @@
+# .dockerignore created on 12/24/26 at 18:46
+
+# version control
+.git/
+.gitignore
+.gitattributes
+
+# local and secret config
+.env
+app.env
+default.env
+.claude/
+
+# build artifacts
+binaries/
+releases/
+target/
+
+# runtime volume data
+volumes/
+docker/volumes/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# docs and metadata not needed by the image
+*.md
+LICENSE*

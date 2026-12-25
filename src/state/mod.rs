@@ -90,7 +90,7 @@ impl StateManager {
 
     /// Save a session state
     pub fn save_session(&mut self, state: SessionState) -> Result<()> {
-        let path = self.state_dir.join(format!("{}.json", &state.name));
+        let path = self.state_dir.join(format!("{}.json", state.name));
         let content = serde_json::to_string_pretty(&state)?;
         std::fs::write(&path, content)?;
         self.sessions.insert(state.name.clone(), state);

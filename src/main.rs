@@ -2,8 +2,9 @@
 
 mod app;
 mod assets;
-mod config;
+pub mod config;
 mod platform;
+mod server;
 mod state;
 mod support;
 mod ui;
@@ -28,8 +29,8 @@ pub mod build_info {
 
     pub const VERSION: &str = str_or(option_env!("APP_VERSION"), env!("CARGO_PKG_VERSION"));
     pub const OFFICIAL_SITE: &str = str_or(option_env!("APP_OFFICIAL_SITE"), "");
-    pub const COMMIT_ID: &str = str_or(option_env!("VERGEN_GIT_SHA"), "unknown");
-    pub const BUILD_DATE: &str = str_or(option_env!("VERGEN_BUILD_TIMESTAMP"), "unknown");
+    pub const COMMIT_ID: &str = str_or(option_env!("APP_COMMIT_ID"), "unknown");
+    pub const BUILD_EPOCH: &str = str_or(option_env!("APP_BUILD_EPOCH"), "0");
 }
 
 #[derive(Parser, Debug)]
@@ -40,12 +41,24 @@ pub mod build_info {
     long_about = None
 )]
 struct Cli {
+    /// Optional persona command (`serve` starts the embedded server)
+    #[arg(value_name = "PERSONA")]
+    persona: Option<String>,
+
+    /// Start the embedded web server
+    #[arg(long, alias = "serve")]
+    server: bool,
+
     /// Enable debug output
     #[arg(long)]
     debug: bool,
 
+    /// Runtime posture: production, development, or debug
+    #[arg(long, value_name = "MODE")]
+    mode: Option<String>,
+
     /// Color output mode
-    #[arg(long, value_name = "WHEN", default_value = "auto")]
+    #[arg(long, value_name = "WHEN", default_value = "auto", value_parser = parse_color_mode)]
     color: ColorMode,
 
     /// Force UI mode
@@ -55,6 +68,14 @@ struct Cli {
     /// Configuration file path
     #[arg(short, long, value_name = "FILE")]
     config: Option<std::path::PathBuf>,
+
+    /// Override the server listen port
+    #[arg(long, value_name = "PORT")]
+    port: Option<String>,
+
+    /// Override the server listen address
+    #[arg(long, value_name = "ADDRESS")]
+    address: Option<String>,
 
     /// Command to execute
     #[arg(short = 'e', long, value_name = "CMD")]
@@ -174,12 +195,27 @@ fn parse_serial_target(spec: &str) -> Result<app::serial::SerialConfig> {
     Ok(config)
 }
 
-#[derive(Clone, Debug, Default, clap::ValueEnum)]
+#[derive(Clone, Debug, Default)]
 enum ColorMode {
     #[default]
     Auto,
-    Yes,
-    No,
+    On,
+    Off,
+}
+
+fn parse_color_mode(value: &str) -> std::result::Result<ColorMode, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "auto" => Ok(ColorMode::Auto),
+        value => crate::config::parse_bool(value, false)
+            .map(|enabled| {
+                if enabled {
+                    ColorMode::On
+                } else {
+                    ColorMode::Off
+                }
+            })
+            .map_err(|_| format!("invalid color mode {value:?}; use auto, on, or off")),
+    }
 }
 
 #[derive(Clone, Debug, clap::ValueEnum)]
@@ -192,23 +228,61 @@ enum UiModeArg {
 /// Apply the `--color` flag by setting the standard color-control env vars
 /// that downstream terminal/formatting crates (tracing-subscriber, crossterm,
 /// ratatui) honor. `Auto` leaves the environment untouched (NO_COLOR/terminal
-/// detection stays in control); `Yes`/`No` force the outcome explicitly.
+/// detection stays in control); `On`/`Off` apply the requested preference.
 fn apply_color_mode(mode: &ColorMode) {
     match mode {
         ColorMode::Auto => {}
-        ColorMode::Yes => {
-            std::env::remove_var("NO_COLOR");
-            std::env::set_var("CLICOLOR_FORCE", "1");
+        ColorMode::On => {
+            use std::io::IsTerminal;
+            if std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+                && std::io::stdout().is_terminal()
+            {
+                std::env::set_var("CLICOLOR_FORCE", "1");
+            }
         }
-        ColorMode::No => {
+        ColorMode::Off => {
             std::env::remove_var("CLICOLOR_FORCE");
             std::env::set_var("NO_COLOR", "1");
         }
     }
 }
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let cli = Cli::parse();
+    let mode = resolve_runtime_mode(cli.mode.as_deref());
+    let debug = cli.debug
+        || std::env::var("DEBUG")
+            .map(|value| crate::config::parse_bool_or_default("DEBUG", &value, mode == "debug"))
+            .unwrap_or(mode == "debug");
+
+    if cli.server || matches!(cli.persona.as_deref(), Some("serve" | "server")) || mode == "server"
+    {
+        apply_color_mode(&cli.color);
+        let filter = if debug {
+            EnvFilter::new(Level::DEBUG.to_string())
+        } else {
+            EnvFilter::from_default_env().add_directive(Level::INFO.into())
+        };
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_target(false)
+            .init();
+        return server::run(
+            cli.config.as_deref(),
+            cli.port.as_deref(),
+            cli.address.as_deref(),
+        )
+        .await;
+    }
+
+    if let Some(persona) = cli.persona.as_deref() {
+        if !matches!(persona, "gui" | "tui" | "cli") {
+            return Err(crate::support::error::CastermError::Config(format!(
+                "unknown runtime persona: {persona}"
+            )));
+        }
+    }
 
     if cli.list_themes {
         let mut names = assets::list_themes();
@@ -222,7 +296,7 @@ fn main() -> Result<()> {
     apply_color_mode(&cli.color);
 
     // Initialize logging
-    let filter = if cli.debug {
+    let filter = if debug {
         EnvFilter::new(Level::DEBUG.to_string())
     } else {
         EnvFilter::from_default_env().add_directive(Level::INFO.into())
@@ -241,7 +315,12 @@ fn main() -> Result<()> {
         Some(UiModeArg::Gui) => UiMode::Gui,
         Some(UiModeArg::Tui) => UiMode::Tui,
         Some(UiModeArg::Cli) => UiMode::Cli,
-        None => ui::detect_ui_mode(&config),
+        None => match cli.persona.as_deref() {
+            Some("gui") => UiMode::Gui,
+            Some("tui") => UiMode::Tui,
+            Some("cli") => UiMode::Cli,
+            _ => ui::detect_ui_mode(&config),
+        },
     };
 
     tracing::info!(
@@ -267,5 +346,35 @@ fn main() -> Result<()> {
             serial_target,
         ),
         UiMode::Cli => ui::cli::run(&config, &cli.command, cli.directory.as_deref()),
+    }
+}
+
+fn resolve_runtime_mode(cli_mode: Option<&str>) -> String {
+    let requested = cli_mode
+        .map(str::to_owned)
+        .or_else(|| std::env::var("MODE").ok())
+        .unwrap_or_else(|| "production".into())
+        .to_ascii_lowercase();
+    match requested.as_str() {
+        "prod" | "production" => "production".into(),
+        "dev" | "devel" | "development" => "development".into(),
+        "debug" => requested,
+        _ => {
+            tracing::warn!(setting = "MODE", "ignoring invalid runtime mode");
+            "production".into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod runtime_mode_tests {
+    use super::resolve_runtime_mode;
+
+    #[test]
+    fn accepts_runtime_postures_and_rejects_server_as_a_mode() {
+        assert_eq!(resolve_runtime_mode(Some("prod")), "production");
+        assert_eq!(resolve_runtime_mode(Some("devel")), "development");
+        assert_eq!(resolve_runtime_mode(Some("debug")), "debug");
+        assert_eq!(resolve_runtime_mode(Some("server")), "production");
     }
 }

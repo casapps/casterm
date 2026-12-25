@@ -1,9 +1,5 @@
-# CASTERM Runtime Image
-# Two-stage: builder (casjaysdev/rust) + minimal Alpine runtime
-# Build args set at build time by CI — no hardcoded values
-
-ARG PROJECT_ORG=casapps
-ARG PROJECT_NAME=casterm
+ARG PROJECT_ORG
+ARG PROJECT_NAME
 ARG RUST_TARGET=x86_64-unknown-linux-musl
 
 FROM casjaysdev/rust:latest AS builder
@@ -11,8 +7,14 @@ FROM casjaysdev/rust:latest AS builder
 ARG PROJECT_ORG
 ARG PROJECT_NAME
 ARG RUST_TARGET
+ARG VERSION=devel
+ARG COMMIT_ID
+ARG BUILD_EPOCH
 
-WORKDIR /build
+WORKDIR /app
+ENV VERSION=${VERSION}
+ENV COMMIT_ID=${COMMIT_ID}
+ENV BUILD_EPOCH=${BUILD_EPOCH}
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo ./.cargo
@@ -20,33 +22,27 @@ COPY src ./src
 COPY build.rs ./
 COPY assets ./assets
 
-RUN cargo build --release --target "${RUST_TARGET}" \
-    && cp "target/${RUST_TARGET}/release/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}"
+RUN cargo --config .cargo/release-paths.toml build --release --target "${RUST_TARGET}" --bin "${PROJECT_NAME}" \
+    && install -m 0755 "target/${RUST_TARGET}/release/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}"
 
 FROM alpine:latest
 
+ARG PROJECT_ORG
 ARG PROJECT_NAME
 
-RUN apk add --no-cache \
-    ca-certificates \
-    tini \
-    gosu \
-    shadow \
-    && addgroup -g 1000 casterm \
-    && adduser -D -u 1000 -G casterm -h /home/casterm casterm
+ENV PROJECT_NAME=${PROJECT_NAME}
+
+RUN apk add --no-cache ca-certificates tini
 
 COPY --from=builder "/usr/local/bin/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}"
 COPY docker/rootfs/ /
 
-RUN chmod +x /usr/local/bin/entrypoint.sh
-
-USER casterm
-WORKDIR /home/casterm
+RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD pgrep -x casterm || exit 1
+    CMD pgrep -x "${PROJECT_NAME}" || exit 1
 
 ENTRYPOINT ["tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh"]
-CMD ["casterm"]
+CMD ["/bin/sh", "-c", "exec \"/usr/local/bin/$PROJECT_NAME\" --ui cli"]

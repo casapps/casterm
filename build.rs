@@ -1,37 +1,42 @@
 use std::{env, fs, path::Path, process::Command};
 
 fn main() {
-    // Re-run when metadata files change
     println!("cargo:rerun-if-changed=release.txt");
     println!("cargo:rerun-if-changed=site.txt");
+    println!("cargo:rerun-if-env-changed=VERSION");
+    println!("cargo:rerun-if-env-changed=COMMIT_ID");
+    println!("cargo:rerun-if-env-changed=BUILD_EPOCH");
 
     compile_terminfo();
 
-    // Version from release.txt
-    if Path::new("release.txt").exists() {
-        let version = fs::read_to_string("release.txt").unwrap();
-        println!("cargo:rustc-env=APP_VERSION={}", version.trim());
+    let version = env::var("VERSION")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            Path::new("release.txt")
+                .exists()
+                .then(|| fs::read_to_string("release.txt").ok())
+                .flatten()
+                .map(|value| value.trim().to_string())
+        });
+    if let Some(version) = version {
+        println!("cargo:rustc-env=APP_VERSION={version}");
     }
 
-    // Official site from site.txt
+    if let Ok(commit_id) = env::var("COMMIT_ID") {
+        println!("cargo:rustc-env=APP_COMMIT_ID={commit_id}");
+    }
+    if let Ok(build_epoch) = env::var("BUILD_EPOCH") {
+        println!("cargo:rustc-env=APP_BUILD_EPOCH={build_epoch}");
+    }
+
     if Path::new("site.txt").exists() {
         let site = fs::read_to_string("site.txt").unwrap();
         println!("cargo:rustc-env=APP_OFFICIAL_SITE={}", site.trim());
     }
-
-    // Build metadata via vergen
-    if let Err(e) = vergen_gitcl::Emitter::default()
-        .add_instructions(&vergen_gitcl::BuildBuilder::all_build().unwrap())
-        .and_then(|e| e.add_instructions(&vergen_gitcl::CargoBuilder::all_cargo().unwrap()))
-        .and_then(|e| e.add_instructions(&vergen_gitcl::RustcBuilder::all_rustc().unwrap()))
-        .and_then(|e| e.add_instructions(&vergen_gitcl::GitclBuilder::all_git().unwrap()))
-        .and_then(|e| e.emit())
-    {
-        eprintln!("vergen error: {e}");
-    }
 }
 
-/// Compile the bundled `casterm` terminfo source with `tic` and embed the
+/// Compile the bundled terminfo source with `tic` and embed the
 /// resulting compiled entry (via `include_bytes!` in `src/support/terminfo.rs`)
 /// so the release binary can advertise itself without any host-side install
 /// step. If `tic` is unavailable, an empty placeholder is written instead and
