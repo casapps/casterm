@@ -714,6 +714,7 @@ The Dracula palette is licensed under MIT; see the [official license](https://gi
 The Alacritty theme collection is licensed under Apache-2.0; see its [official license](https://github.com/alacritty/alacritty-theme/blob/master/LICENSE).
 Gruvbox declares MIT/X11; Flat Remix uses GPL-3.0; Thelovelace uses the Unlicense. See their [license declarations](https://github.com/morhetz/gruvbox#license), [license text](https://github.com/daniruiz/flat-remix/blob/master/LICENSE), and [license text](https://github.com/cseelus/vim-colors-lucid/blob/master/UNLICENSE).
 The Tomorrow themes are licensed under MIT; see the [upstream license](https://github.com/chriskempson/tomorrow-theme/blob/master/LICENSE.md).
+Nord and Solarized palettes are licensed under MIT; see the [Nord license](https://github.com/nordtheme/nord/blob/develop/license) and [Solarized license](https://github.com/altercation/solarized/blob/master/LICENSE).
 The other bundled theme sources and unresolved license records are tracked in
 [docs/theme-attributions.md](docs/theme-attributions.md). Their license and
 source revision review is incomplete.
