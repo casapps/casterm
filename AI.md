@@ -3636,7 +3636,7 @@ Two kinds of socket, with two jobs:
 |---|---|
 | Never executes | No method takes or runs a command, argument list, environment, script, plugin, URL or configuration value, and no message makes the holder start a program or open, read, write or delete a file it names. It never creates instances: a user creates their own, and the web UI does so through that user's relay |
 | Identity | The user is taken from the peer credential (`SO_PEERCRED` Linux, `LOCAL_PEERCRED` macOS/BSD, the pipe client token on Windows), never from a field. Root gets no extra method and no view of other users |
-| Input | Root reads bytes from any local user, so: one JSON object a line, at most 4 KiB; a fixed schema per method with unknown fields rejected; `name` matches `[a-z0-9._-]{1,64}`; `title` at most 256 bytes with control characters removed |
+| Input | Root reads bytes from any local user, so: one JSON object a line, at most 4 KiB; a fixed schema per method with unknown fields rejected; `name` matches `[A-Za-z0-9._-]{1,64}` and is not `server` or `admin` in any case; `title` at most 256 bytes with control characters removed |
 | Limits | 64 sockets per user, 10 requests a second per user, 4 open connections per socket owner beyond its registrations, 30 seconds to send a whole line |
 | Records | Stored on disk and kept across restarts ("Restart and Crash Recovery") |
 | Versions | `protocol` is an integer; the holder accepts the current and the previous one, because instances outlive an upgrade of the service |
@@ -3661,7 +3661,7 @@ Two kinds of socket, with two jobs:
 
 | Rule | Detail |
 |---|---|
-| Path | `{data_dir}/sockets/{name}.sock` of the user who runs it (directory 0700, socket 0600); `{name}` is the instance name, unique per user, a random lowercase hex ID when none is given. Windows: `\\.\pipe\{internal_name}-{username}-{name}`, DACL for that user and SYSTEM |
+| Path | `{data_dir}/sockets/{name}.sock` of the user who runs it (directory 0700, socket 0600); `{name}` is the socket's name (`Default`, for example), never `server.sock` itself, which only records it. It matches the `name` rule of "`server.sock` Security", keeps the case the user gave, is unique per user without regard to case, and is the default name IDEA.md declares, or a random lowercase hex ID, when none is given. Windows: `\\.\pipe\{internal_name}-{username}-{name}`, DACL for that user and SYSTEM |
 | Access | Accepts its owner only, checked by peer credential. Root and the service are refused like anyone else |
 | Methods | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`, `instance.close`, plus the project's own, each under its own prefix; output arrives as `instance.output` notifications |
 
@@ -3692,6 +3692,8 @@ The server persona runs in one of two deployment modes, selected by `--server` (
 |---|---|
 | `user` (default) | The invoking user's own configuration, data and directories, root and Administrator included: they are that user |
 | `system` | Requires root or Administrator (otherwise exit `77` with the reason on stderr). Uses the system `{config_dir}`, data and log directories of PART 3, holds the system `server.sock`, and runs the broker and the web server |
+
+**The system scope covers the server only:** `server.sock`, the socket registry, the token store, the one web server and their own configuration, TLS certificates, logs and state. It never makes users' sockets, instances, data or `cli.yml` system level, and CLI, TUI and GUI stay user level.
 
 The system service definitions start the binary with `--server system`; user-level services use the default. Wherever this document takes the system (privileged) paths or the root startup phase from "running as root", a HYBRID binary takes them from `--server system`. Commands that act on a server's configuration or state (`--maintenance`, `--service`) act on the system one only with `--server system`. Instances and UI commands find the running server the same way whatever the flag says: the system `server.sock` first, then the user one. Any other value is a usage error (exit `2`).
 
