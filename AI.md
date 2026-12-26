@@ -1384,7 +1384,7 @@ Both personas may make outbound network calls to remote services they consume (a
 They are the same binary and the same compiled `internal`/`src` package tree — not a client binary and a server binary shipped separately. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
 - **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `{internal_name}_server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
-- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system}` chooses the server (PART 4 → "`--server {user|system}`").
+- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system|agent}` chooses the server (PART 4 → "`--server {user|system|agent}`").
 
 PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect) and exact flag/subcommand names. The web UI is not a separate program or mode to start: it is part of whichever instance holds `{internal_name}_server.sock`, and every surface, the web UI included, reaches the other instances through the sockets.
 
@@ -3627,6 +3627,7 @@ Two kinds of socket, with two jobs:
 | `socket.list` | none | The peer user's own records, each `live`, `unconfirmed` or `gone` |
 | `token.set` | `hash` (SHA-256, hex), `scope` (`web` by default, or `agent`), `name` (agent only) | Stores or replaces a token hash of the peer's user, never of another |
 | `token.revoke` | `name` | Removes an agent token of the peer's user |
+| `token.list` | none | The peer user's agent records: name, created, last connected |
 | `server.status` | none | The public health document |
 
 | Rule | Detail |
@@ -3674,53 +3675,82 @@ To reach that user's sockets the holder starts a **relay**: the same binary, run
 
 ## Agent (only when IDEA.md declares `Component: agent`)
 
-**The agent lets one web UI reach a user's sockets on other machines.** It is the same `{project_name}` binary on the other machine, running as that user. It never drives the installed app by another path: it reads that machine's `{internal_name}_server.sock` to know which sockets exist and does the work on each `{name}.sock`. A project that does not declare the component has no agent command, route, page or table.
+**The agent is the server without the web UI and the API.** It runs on another machine as one user, does for that user's sockets what the server does locally (track, create, attach, close), and opens one outbound connection to a central web server, so that one web UI reaches every enrolled machine. It listens on nothing and serves no HTTP. It is the same `{project_name}` binary, run as `--server agent`. A project that does not declare the component has no agent command, route, page or token scope.
 
 | Rule | Detail |
 |---|---|
-| Direction | `both`: the agent opens the connection to the central web server (WebSocket over HTTPS, certificate verified; plain HTTP only to loopback) and listens on nothing |
-| User | The invoking user. Started as root or Administrator it exits `77`; an agent never serves a system |
-| Carries | Exactly `socket.list`, `instance.create` and the methods of `{name}.sock`, as the same JSON-RPC messages. No file transfer, command execution, install, update or configuration method of its own |
-| Token | A `sys_` token with scope `agent`, one per enrolled machine, created by the user in the web UI and shown once. It may only open the agent channel. Stored hashed like the web token; the user revokes it at any time, which closes the channel |
-| Ownership | A channel belongs to the token's user. Only that user's sessions see its sockets; nothing of one user reaches another |
-| Enrollment | `{project_name} agent enroll URL --token-file -`, the token on standard input, never an argument. Writes `agent.yml` and `agent.token` (0600) in the user's config directory |
-| Running | `{project_name} agent` in the foreground or as a user-level service. `{project_name} agent status` and `{project_name} agent remove` show and undo the enrollment |
-| Sockets | A long-running agent follows "First to bind" like any instance but never runs the web UI |
-| Reconnect | Heartbeat every 30 seconds; retries forever (1 s, doubling to 30 s). The central server keeps the enrollment and shows the machine as offline meanwhile |
-| Versions | The channel carries `protocol` like the sockets; the current and the previous version are accepted |
+| User only | It runs as the invoking user and serves only that user's sockets. Started as root or Administrator it exits `77`. There is no system-wide agent |
+| Local role | It follows "First to bind": with no `{internal_name}_server.sock` answering it holds the user one, otherwise it registers with the holder. It never runs the web UI |
+| Connection | Outbound only: a WebSocket over HTTPS to the central server, certificate verified; plain HTTP only to loopback |
+| One server | One enrollment per local user: `enroll` while enrolled is refused until `remove` |
+| Token | A `sys_` token with scope `agent`, one per machine, made by the central user and shown once. It may only open the agent channel. Stored hashed like the web token; revoking it closes the channel at once |
+| Ownership | The token names the central account that sees this machine's sockets. `status` shows that account, and only that account's sessions reach them |
+| Remote actions | List, create, attach, input, resize, detach and close, plus the project's own `{name}.sock` methods. No file transfer, command, install, update or configuration method of its own |
+| Offline | The central server keeps the enrollment and shows the machine and its last known sockets as offline |
 
-`agent.yml` keys (the complete list): `server.primary` (the central server URL, set at enrollment; `server.*` here always names the REMOTE server) and `name` (the machine name shown in the web UI, default the host name).
+### Agent Commands
+
+| Command (on the remote machine) | Does |
+|---|---|
+| `{project_name} --server agent` | Runs the agent in the foreground |
+| `{project_name} --server agent enroll URL --token-file -` | Writes `agent.yml` and `agent.token` (0600) in the user's config directory; the token comes on standard input, never as an argument |
+| `{project_name} --server agent status` | The central server and account, whether connected, and the local sockets |
+| `{project_name} --server agent remove` | Deletes the enrollment and its token |
+| `{project_name} --server agent --service --install` | Installs a USER service: systemd user unit, macOS LaunchAgent, Windows task at logon. Never a system service |
+
+| Command (on the central machine, as the user; also in the TUI and GUI) | Does |
+|---|---|
+| `{project_name} agent add NAME` | Creates the machine's token and prints it once with the enroll command. Warns when `web.enabled` is falsy, because agents connect to the web server |
+| `{project_name} agent list` | The user's machines: name, created, last connected |
+| `{project_name} agent revoke NAME` | Revokes the machine |
+
+A user service runs only while its user has a session. `--service --install` and `enroll` say so: on Linux they check lingering and name `loginctl enable-linger` when it is off; on macOS and Windows the agent runs while the user is logged in, and no password is stored to get around that.
+
+`agent.yml` keys (the complete list): `server.primary` (the central server URL, set at enrollment; `server.*` here always names the REMOTE server) and `name` (the machine name shown centrally, default the host name).
+
+### Agent Channel
+
+The channel carries the JSON-RPC messages of the local sockets, one per WebSocket text frame, at most 1 MiB.
+
+| Step | Message |
+|---|---|
+| Open | `GET /api/{api_version}/agents/channel` with the agent token; the central server asks its broker to resolve it |
+| Hello | The agent sends `agent.hello` with `protocol`, `name`, `version` and `os`; an unsupported `protocol` closes the channel with its number named |
+| Inventory | `socket.list`, then a `socket.changed` notification on every change |
+| Work | The central server sends `instance.*` and project methods with the socket `name`; `instance.attach` answers a `stream` id that `instance.input` and `instance.output` carry |
+| Keepalive | A ping every 30 seconds; the agent reconnects forever (1 s, doubling to 30 s) |
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/server/preferences/agents` | Web session | The user's enrolled machines: name, last seen, online or offline |
-| POST | `/server/preferences/agents` | Web session | Add a machine: create its token, shown once with the enroll command |
+| GET | `/server/preferences/agents` | Web session | The user's machines, online or offline |
+| POST | `/server/preferences/agents` | Web session | Add a machine |
 | POST | `/server/preferences/agents/{name}/revoke` | Web session | Revoke a machine |
 | GET | `/api/{api_version}/agents` | `sys_` token | List the user's machines |
-| POST | `/api/{api_version}/agents` | `sys_` token | Enroll a machine: returns its agent token once |
+| POST | `/api/{api_version}/agents` | `sys_` token | Add a machine: returns its token once |
 | DELETE | `/api/{api_version}/agents/{name}` | `sys_` token | Revoke a machine |
 | GET | `/api/{api_version}/agents/channel` | Agent token | The agent's WebSocket |
 
-The `agents` table holds `username`, `name`, `created_at`, `last_seen_at` and `status` (a per-user table, so it follows the "Per-user records" rule). The web server cannot write the token store: creating and revoking go through the user's relay with `token.set` and `token.revoke`.
+An agent's record (`name`, `created_at`, `last_seen_at`) lives with its token hash in the holder's token store, at most 32 per user. The web server cannot write that store: adding and revoking go through `token.set` and `token.revoke` as the user (from the web UI, through the user's relay).
 
 **Threat.** Attaching to a terminal or another live surface can run commands, so a compromised central web server can act on every connected machine as its user. Enroll a machine only with a central server you control; IDEA.md names this under `### Threat model & abuse cases`.
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
-The server persona runs in one of two deployment modes, selected by `--server` ("`--server {user|system}`" below); there is no config key for it:
+The server persona runs in one of two deployment modes, selected by `--server` ("`--server {user|system|agent}`" below); there is no config key for it:
 
 | Mode | Who starts it | Network binding | Serves |
 |---|---|---|---|
 | **Per-user mode** (`--server user`) | A user's instance that holds the user `{internal_name}_server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
 | **System service mode** (`--server system`) | The system service manager starts the binary as root per PART 22's service rules | ONE shared listener for the whole machine (a single port, or dual ports per PART 14) | Every enrolled system user |
 
-### `--server {user|system}`
+### `--server {user|system|agent}`
 
-`--server` says which server this process runs as or acts on. It never takes a URL.
+`--server` says which server this process runs as or acts on. It never takes a URL. **Everything about running or administering a server belongs under it** (`--service`, `--maintenance`, `--update`, `--status`, `--daemon`, `--pid`, `--port`, `--address`, `--baseurl`, `--mode` and the directory flags, listed under `--server` in `--help`); without `--server` they act as `--server user`. A command without any of these is CLI, TUI or GUI.
 
 | Value | Meaning |
 |---|---|
 | `user` (default) | The invoking user's own configuration, data and directories, root and Administrator included: they are that user |
+| `agent` | The invoking user's agent ("Agent"), only when IDEA.md declares `Component: agent` |
 | `system` | Requires root or Administrator (otherwise exit `77` with the reason on stderr). Uses the system `{config_dir}`, data and log directories of PART 3, holds the system `{internal_name}_server.sock`, and runs the broker and the web server |
 
 **The system scope covers the server only:** `{internal_name}_server.sock`, the socket registry, the token store, the one web server and their own configuration, TLS certificates, logs and state. It never makes users' sockets, instances, data or `cli.yml` system level, and CLI, TUI and GUI stay user level.
@@ -5697,7 +5727,7 @@ An explicit disable (`sslmode: disable` or `tls: false`) together with its CA fi
 
 | Mode | How Started | Port Restriction | Privilege Handling |
 |------|-------------|------------------|-------------------|
-| **Service (escalated)** | `sudo {project_name} --service --install` | Any port | Runs as root/admin, binary drops after binding |
+| **Service (escalated)** | `sudo {project_name} --server system --service --install` | Any port | Runs as root/admin, binary drops after binding |
 | **User ($USER)** | `{project_name}` | >= 1024 only | Runs as calling user, no escalation |
 
 #### Service Installation (One-Time Escalation)
@@ -5710,7 +5740,7 @@ An explicit disable (`sslmode: disable` or `tls: false`) together with its CA fi
 
 ```bash
 # Unix-like (Linux, macOS, FreeBSD)
-sudo {project_name} --service --install
+sudo {project_name} --server system --service --install
 # Binary creates service file for privileged startup + runtime privilege drop
 # Runtime stays on dedicated service account unless the project explicitly requires permanent root
 
@@ -5966,7 +5996,7 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
    Error: Cannot bind to port 80
 
    Port 80 requires elevated privileges. Options:
-     1. Install as service (requires admin): sudo {project_name} --service --install
+     1. Install as service (requires admin): sudo {project_name} --server system --service --install
      2. Use high port (no admin needed): {project_name} --port 8080
    ```
 
@@ -7529,7 +7559,7 @@ STOPSIGNAL SIGRTMIN+3
 # Health check — conservative image-level fallback for plain `docker run`;
 # compose files override with tighter production timings (90s/10s/5s), which are authoritative
 HEALTHCHECK --start-period=10m --interval=5m --timeout=15s --retries=3 \
-    CMD /usr/local/bin/{project_name} --status || exit 1
+    CMD /usr/local/bin/{project_name} --server system --status || exit 1
 
 # Use tini as init with signal propagation
 ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
@@ -7603,7 +7633,7 @@ set -f
 FLAGS="--port ${PORT:-80}"
 
 if [ -n "${LISTEN:-}" ]; then FLAGS="--address $LISTEN $FLAGS"; fi
-exec $APP_BIN $FLAGS "$@"
+exec $APP_BIN --server system $FLAGS "$@"
 ```
 
 | Feature | Description |
@@ -7838,7 +7868,7 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 | Log dir | `/data/log/{project_name}/` |
 | Backup dir | `/data/backups/{project_name}/` |
 | Binary | `/usr/local/bin/{project_name}` |
-| HEALTHCHECK | `{binary} --status` |
+| HEALTHCHECK | `{binary} --server system --status` |
 
 **Path Mapping (Container vs Local):**
 
@@ -7939,7 +7969,7 @@ services:
     ports:
       - "172.17.0.1:{port}:80"
     healthcheck:
-      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      test: ["CMD", "/usr/local/bin/{project_name}", "--server", "system", "--status"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -8018,7 +8048,7 @@ services:
       # Development: accessible from all interfaces, no 172.17.0.1 bind
       - "64580:80"
     healthcheck:
-      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      test: ["CMD", "/usr/local/bin/{project_name}", "--server", "system", "--status"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -8077,7 +8107,7 @@ services:
       # host port is chosen at run time by the test script (a free port in 64xxx exported as TEST_HOST_PORT), never a fixed number
       - "172.17.0.1:${TEST_HOST_PORT}:80"
     healthcheck:
-      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      test: ["CMD", "/usr/local/bin/{project_name}", "--server", "system", "--status"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -8865,7 +8895,7 @@ Shell Integration:
 --shell --help                         - Show shell help
 
 Server Configuration:
---server {user|system}                 - Which server to run or act on (default: user)
+--server {user|system|agent}           - Server to run or act on; server flags and commands go here (default: user)
 --mode {production|development|debug}  - Application mode (default: production)
 --config DIR                           - Config directory
 --data DIR                             - Data directory
@@ -9908,7 +9938,7 @@ myapp is running (PID 12345)
 **Used for Docker/compose healthcheck:**
 ```yaml
 healthcheck:
-  test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+  test: ["CMD", "/usr/local/bin/{project_name}", "--server", "system", "--status"]
   interval: 10s
   timeout: 5s
   retries: 3
@@ -37641,7 +37671,7 @@ ls -lh /usr/local/bin/${PROJECT_NAME}
 file /usr/local/bin/${PROJECT_NAME}
 
 echo "=== [$INIT_MODE] Service install (--service --install also enables and starts) ==="
-${PROJECT_NAME} --service --install
+${PROJECT_NAME} --server system --service --install
 check "service file installed at ${UNIT_FILE}" test -f "$UNIT_FILE"
 if [ "$INIT_MODE" = "openrc" ]; then
     check "init script starts with #!/sbin/openrc-run" sh -c "head -1 '$UNIT_FILE' | grep '^#!/sbin/openrc-run' >/dev/null"
@@ -37657,16 +37687,16 @@ check "web server child runs as the service account" sh -c "ps -o user= --ppid $
 
 echo "=== [$INIT_MODE] Service restart ==="
 OLD_PID=$(svc_pid)
-${PROJECT_NAME} --service restart
+${PROJECT_NAME} --server system --service restart
 check "service active after restart" wait_for 30 svc_active
 check "health endpoint answers after restart" wait_for 60 healthz_up
 check "restart replaced the process" test "$(svc_pid)" != "$OLD_PID"
 
 echo "=== [$INIT_MODE] Service stop and start ==="
-${PROJECT_NAME} --service stop
+${PROJECT_NAME} --server system --service stop
 check "service stopped" wait_for 30 svc_stopped
 check_not "health endpoint is down while stopped" curl -q -LSsf --max-time 3 "$(api)"
-${PROJECT_NAME} --service start
+${PROJECT_NAME} --server system --service start
 check "service active after start" wait_for 30 svc_active
 check "health endpoint answers after start" wait_for 60 healthz_up
 
@@ -37729,19 +37759,19 @@ check "service came back after reboot" wait_for 120 svc_active
 check "health endpoint answers after reboot" wait_for 120 healthz_up
 
 echo "=== [$INIT_MODE] Service disable (keeps the service file) ==="
-${PROJECT_NAME} --service --disable
+${PROJECT_NAME} --server system --service --disable
 check_not "service not enabled after --disable" svc_enabled
 check "service not active after --disable" wait_for 30 svc_stopped
 check "service file kept after --disable" test -f "$UNIT_FILE"
 
 echo "=== [$INIT_MODE] Service re-install ==="
-${PROJECT_NAME} --service --install
+${PROJECT_NAME} --server system --service --install
 check "service enabled again" svc_enabled
 check "service active again" wait_for 30 svc_active
 check "health endpoint answers again" wait_for 60 healthz_up
 
 echo "=== [$INIT_MODE] Service uninstall (confirmation prompt answered with y) ==="
-printf 'y\n' | ${PROJECT_NAME} --service --uninstall
+printf 'y\n' | ${PROJECT_NAME} --server system --service --uninstall
 check_not "service file removed" test -e "$UNIT_FILE"
 check_not "service not enabled" svc_enabled
 check "service not active" wait_for 30 svc_stopped
@@ -43841,7 +43871,7 @@ chmod +x {project_name}-linux-amd64
 ## Systemd Service
 
 ```bash
-sudo ./{project_name} --service --install
+sudo ./{project_name} --server system --service --install
 # operator action on the target machine — not an AI-executed command during development
 sudo systemctl start {project_name}
 # operator action on the target machine — not an AI-executed command during development
@@ -43891,6 +43921,7 @@ Every start: `PORT`, `LISTEN`, `DOMAIN`, `HOSTNAME` (read only as the hostname f
 ```bash
 PORT=8080 DOMAIN=example.com {project_name}
 ```
+
 ````
 
 #### docs/api.md
@@ -43927,6 +43958,7 @@ GraphiQL route: `/server/docs/graphql` (link only when an explicit deployment UR
 ```graphql
 # ... (GraphQL schema)
 ```
+
 ```
 
 #### docs/security.md
