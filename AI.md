@@ -52732,7 +52732,7 @@ Every IDEA.md has exactly three top-level sections, in this order:
 
 1. `## Project description` — free-form prose: what the project is, who uses it, what problem it solves
 2. `## Project variables` — `key: value` lines that provide the canonical values AI.md resolves for `project_name`, `project_org`, `internal_name`, `internal_org`, etc.
-3. `## Business logic` — features, data models, business rules, user flows, endpoints, platform constraints (WHAT, not HOW)
+3. `## Business logic` — the seven required subsections (scope and non-goals, roles, data model and sensitivity, trust boundaries, threat model, security decisions, API routes), plus the conditional ones that apply: WHAT, not HOW
 
 See "IDEA.md Required Layout" at the top of this file for the authoritative rules: variable-key naming, the stable `internal_name` / `internal_org` rule, the missing-value setup flow, and the migration procedure for legacy `CLAUDE.md` files.
 
@@ -52754,7 +52754,6 @@ project_name:     {project_name}
 project_org:      {project_org}
 # STABLE — equals project_name on first install; change only on an explicit rename or fork reset
 internal_name:    {project_name}
-internal_org:     {project_org}
 # STABLE — equals project_org on first install; change only on an explicit rename or fork reset
 internal_org:     {project_org}
 app_name:         {App/Server Display Name}
@@ -52765,6 +52764,8 @@ maintainer_name:  {Maintainer Name — defaults to {project_org} if unset}
 maintainer_email: {maintainer@example.com — or empty; used only if set}
 
 ## Business logic
+
+### Product scope & non-goals
 
 **Target users:**
 - {User type 1}
@@ -52785,23 +52786,26 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 - **{Feature category 1}**: {brief description}
 - **{Feature category 2}**: {brief description}
 
-**Data models:**
-- {Entity}: {fields and meaning, where stored}
-
 **User flows:**
 - {Flow}: {step 1 → step 2 → outcome}
-
-**Business rules:**
-- {Validation, constraint, invariant}
-
-**Endpoints (WHAT, not paths — reference PART 13 for HOW):**
-- {What this endpoint does}
 
 **Platform constraints:**
 - {OS support, hardware requirements}
 
-**Outbound network use (if any — see PART 11 → "Security-First Design"):**
-- {Remote service consumed, purpose, auth model}
+**Non-goals:**
+- {What the product deliberately does not do}
+
+### Roles & permissions
+
+- {Role}: {what it may do}
+
+### Data model & sensitivity
+
+**Data models:**
+- {Entity}: {fields and meaning, in words; which fields are sensitive}
+
+**Business rules:**
+- {Validation, constraint, invariant}
 
 **Data sources:**
 - {Where data comes from, update frequency}
@@ -52809,8 +52813,27 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 **Stored data location (see PART 3 → "OS-Specific Paths"):**
 - {What is stored, and at which path}
 
+### Trust boundaries & external services
+
+- {Trusted and untrusted inputs}
+
+**Outbound network use (if any — see PART 11 → "Security-First Design"):**
+- {Remote service consumed, purpose, auth model}
+
+### Threat model & abuse cases
+
+- {Assets, attacker goals, abuse cases and the defense or non-goal for each}
+
+### Security decisions & exceptions
+
+- {Decision and reason, or "None."}
+
 **License exceptions (only if an AGPL or vendored-C dep is used — see PART 25 → "License Compliance"):**
 - {crate, upstream license, rationale, `distribution_license` consequence if applicable}
+
+### API routes
+
+- {METHOD} {path}: {auth requirement; purpose; request and response summary} (write `No project-defined routes.` when there are none)
 
 ### Terminology
 
@@ -52823,7 +52846,8 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 
 **Rules for the example contents above:**
 
-- No hardcoded routes — say "Get random joke", not `/api/v1/jokes/random`. AI.md PART 13 defines route patterns.
+- The examples below are condensed: they use short labels and omit some of the required `## Business logic` subsections for brevity; a real IDEA.md MUST use the `###` subsections of the template above (see "IDEA.md Required Layout").
+- Routes appear only under `### API routes` and `### Page routes` (server-rendered pages and form actions), and only the routes the project defines beyond the template's own (AI.md PART 13); everywhere else describe the behavior ("Get random joke"), not the path.
 - No implementation details — describe behavior, not algorithms or libraries. AI.md PARTs 0–29 define HOW; compliance verification is covered in PART 30.
 - This specification targets the HYBRID model: a single static Rust binary that is both a full server (web frontend + REST + GraphQL) and, together with its companion client, a CLI/TUI surface (PART 2 → "Application & Server Model").
 - Cross-reference AI.md PARTs by number for any pattern that already exists there (database → PART 10, security → PART 11, scheduler → PART 17, license exceptions → PART 25, etc.).
@@ -52834,7 +52858,7 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 
 ## IDEA.md Examples
 
-The six examples below are carried forward from the two source templates this HYBRID spec unifies: three application-flavored examples (GUI/TUI/CLI, no server surface) and three server-flavored examples (web frontend + API, no GUI/TUI). All six use the same unified template above — an example simply leaves the fields that don't apply to it out, or marks them "no" / "none". A real HYBRID project's IDEA.md typically lands somewhere between these, declaring whichever surfaces (web frontend, REST, GraphQL, CLI, TUI) it actually ships.
+The six examples below are carried forward from the two source templates this HYBRID spec unifies: three application-flavored examples (GUI/TUI/CLI, no server surface) and three server-flavored examples (web frontend + API, no GUI/TUI). All six describe projects of the unified template above in condensed form — an example simply leaves the fields that don't apply to it out, or marks them "no" / "none". A real HYBRID project's IDEA.md typically lands somewhere between these, declaring whichever surfaces (web frontend, REST, GraphQL, CLI, TUI) it actually ships.
 
 ### Application-Flavored Examples
 
