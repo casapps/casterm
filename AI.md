@@ -1383,7 +1383,7 @@ Both personas may make outbound network calls to remote services they consume (a
 They are the same binary and the same compiled `internal`/`src` package tree — not a client binary and a server binary shipped separately. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
 - **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
-- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command and no `--server` flag.
+- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system}` chooses the server (PART 4 → "`--server {user|system}`").
 
 PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect) and exact flag/subcommand names. The web UI is not a separate program or mode to start: it is part of whichever instance holds `server.sock`, and every surface, the web UI included, reaches the other instances through the sockets.
 
@@ -3393,6 +3393,8 @@ dscl . -create /Users/{internal_name} IsHidden 1
     <key>ProgramArguments</key>
     <array>
         <string>/usr/local/bin/{project_name}</string>
+        <string>--server</string>
+        <string>system</string>
     </array>
 
     <!-- No UserName/GroupName - starts as root, binary drops to {internal_name} user -->
@@ -3502,7 +3504,7 @@ pw useradd -n {internal_name} -u {id} -g {id} \
 | Administrator | HIGH privileges | ❌ Avoid |
 | Logged-in User | User privileges | ❌ Avoid |
 
-**Default: Virtual Service Account (VSA)**
+**Default: Virtual Service Account (VSA).** HYBRID exception: the `--server system` service runs as LocalSystem, as the command below leaves it.
 
 Virtual Service Accounts are automatically managed by Windows, require no password management, and have minimal privileges. They are created automatically when the service is installed.
 
@@ -3511,14 +3513,13 @@ Virtual Service Accounts are automatically managed by Windows, require no passwo
 ```powershell
 # Create service with Virtual Service Account (automatic)
 New-Service -Name "{internal_name}" `
-  -BinaryPathName "C:\Program Files\{internal_org}\{internal_name}\{project_name}.exe" `
+  -BinaryPathName '"C:\Program Files\{internal_org}\{internal_name}\{project_name}.exe" --server system' `
   -DisplayName "{project_name}" `
   -Description "{project_name} service" `
   -StartupType Automatic
 
-# New-Service alone runs the service as LocalSystem, so set the Virtual Service Account explicitly (no password needed)
-sc.exe config "{internal_name}" obj= "NT SERVICE\{internal_name}"
-# No user creation needed - Windows manages the account
+# HYBRID: the service stays LocalSystem. Only LocalSystem can take a signed-in user's token to start a relay;
+# the web server child runs under a restricted token (PART 4 -> "Privilege Separation")
 ```
 
 **Directory Permissions:**
@@ -3618,7 +3619,7 @@ Two kinds of socket, with two jobs:
 | First to bind | With neither answering, a long-running instance binds the user `server.sock` (first-to-bind wins). A one-shot command never binds it and never registers |
 | Holder exit | A surviving long-running instance re-binds the user `server.sock` and takes over the web UI |
 | System service starts later | A user holder notices the system `server.sock` at its next heartbeat, closes its web listener, removes its own `server.sock` and registers with the system one. When the system service stops, instances fall back to the user scope the same way |
-| Trusting it | System socket directory 0755 and owned by root, socket 0666 (the pipe allows authenticated users). Before sending anything, an instance or command checks that its peer is root or the service user (SYSTEM or Administrator on Windows) and refuses any other |
+| Trusting it | System socket directory 0755 and owned by root, socket 0666 (the pipe allows authenticated users), so every local user can read and write it. Before sending anything, an instance or command checks that its peer is root or the service user (SYSTEM or Administrator on Windows) and refuses any other |
 
 ### `server.sock` Security
 
@@ -3629,7 +3630,7 @@ Two kinds of socket, with two jobs:
 | `socket.register` | `name`, `surface`, `pid`, `title`, `version`, `protocol` | Records a new socket for the peer's user |
 | `socket.heartbeat` | `name`, `title` | Keeps the record alive |
 | `socket.deregister` | `name` | Removes a record of the peer's user |
-| `socket.list` | none | The peer user's own records |
+| `socket.list` | none | The peer user's own records, each `live`, `unconfirmed` or `gone` |
 | `token.set` | `hash` (SHA-256, hex) | Stores or replaces the web token hash of the peer's user, never of another |
 | `server.status` | none | The public health document |
 
@@ -3639,8 +3640,24 @@ Two kinds of socket, with two jobs:
 | Identity | The user is taken from the peer credential (`SO_PEERCRED` Linux, `LOCAL_PEERCRED` macOS/BSD, the pipe client token on Windows), never from a field. Root gets no extra method and no view of other users |
 | Input | Root reads bytes from any local user, so: one JSON object a line, at most 4 KiB; a fixed schema per method with unknown fields rejected; `name` matches `[a-z0-9._-]{1,64}`; `title` at most 256 bytes with control characters removed |
 | Limits | 64 sockets per user, 10 requests a second per user, 4 open connections per socket owner beyond its registrations, 30 seconds to send a whole line |
-| Records | Held in memory only and rebuilt as instances register again; stale ones (dead PID or failed connect) are dropped |
+| Records | Stored on disk and kept across restarts ("Restart and Crash Recovery") |
 | Versions | `protocol` is an integer; the holder accepts the current and the previous one, because instances outlive an upgrade of the service |
+
+### Restart and Crash Recovery
+
+**No record of a socket is lost when the holder restarts, crashes or the machine goes down.**
+
+| Rule | Detail |
+|---|---|
+| Stored | The registry is a file: `--server system`: `/var/lib/{internal_org}/{internal_name}/sockets.json` (root, 0600; macOS, BSD and Windows: the system data directory); user scope: `{data_dir}/sockets/registry.json` (0600) |
+| Record | User (from the peer credential), `name`, `surface`, `title`, `pid`, `version`, `protocol`, the boot ID, started time and state |
+| Writing | On every register, deregister and title change, before the reply: temporary file, `fsync`, rename, `fsync` of the directory |
+| Start | The holder removes a stale `server.sock` only after nothing answers it, loads the registry and marks every record `unconfirmed`. It opens no path named in a record |
+| Reconnect | Every instance notices the lost connection and retries forever (1 s, doubling to 30 s), then registers again: its record is `live` again |
+| Gone | A record from an earlier boot, or whose process no longer exists, is `gone`. It is kept and listed, so the user sees what existed and can restore or remove it |
+| Removal | Only `socket.deregister` removes a record: from the instance on a clean exit, or by its user from any UI. At the per-user limit the oldest `gone` record is dropped first and logged |
+| Damaged file | It is renamed to `sockets.json.corrupt`, logged as an error and never overwritten; the registry rebuilds as instances register again |
+| Stale socket files | An instance that starts with the name of a `gone` record removes the dead `{name}.sock` after a connect to it fails |
 
 ### `{name}.sock`
 
@@ -3662,12 +3679,23 @@ To reach that user's sockets the holder starts a **relay**: the same binary, run
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
-The server persona runs in one of two deployment modes, selected by the effective UID at startup; there is no flag or config key for it:
+The server persona runs in one of two deployment modes, selected by `--server` ("`--server {user|system}`" below); there is no config key for it:
 
 | Mode | Who starts it | Network binding | Serves |
 |---|---|---|---|
-| **Per-user mode** | A regular user's instance that holds the user `server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
-| **System service mode** | The system service manager starts the binary as root per PART 22's service rules | ONE shared listener for the whole machine (a single port, or dual ports per PART 14) | Every enrolled system user |
+| **Per-user mode** (`--server user`) | A user's instance that holds the user `server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
+| **System service mode** (`--server system`) | The system service manager starts the binary as root per PART 22's service rules | ONE shared listener for the whole machine (a single port, or dual ports per PART 14) | Every enrolled system user |
+
+### `--server {user|system}`
+
+`--server` says which server this process runs as or acts on. It never takes a URL.
+
+| Value | Meaning |
+|---|---|
+| `user` (default) | The invoking user's own configuration, data and directories, root and Administrator included: they are that user |
+| `system` | Requires root or Administrator (otherwise exit `77` with the reason on stderr). Uses the system `{config_dir}`, data and log directories of PART 3, holds the system `server.sock`, and runs the broker and the web server |
+
+The system service definitions start the binary with `--server system`; user-level services use the default. Wherever this document takes the system (privileged) paths or the root startup phase from "running as root", a HYBRID binary takes them from `--server system`. Commands that act on a server's configuration or state (`--maintenance`, `--service`) act on the system one only with `--server system`. Instances and UI commands find the running server the same way whatever the flag says: the system `server.sock` first, then the user one. Any other value is a usage error (exit `2`).
 
 ### Privilege Separation
 
@@ -3681,7 +3709,7 @@ PART 22's rule, bind and then drop to the `{internal_name}` service user, applie
 
 The web server asks the broker for one thing only, "resolve this token and start its relay". The broker checks the token itself and takes the user from its own store, so a compromised web server cannot pick a user. The broker starts its relay with the fixed arguments of the binary: `setgroups` → `setgid` → `setuid` (verified, not reversible), a fresh environment from the user's account, the user's home as working directory. If any step fails nothing is started and the attempt is audited.
 
-On Windows the service takes the user's token from their logged-on session (`CreateProcessAsUser`); a user with no session cannot be served by the system service, and the service never asks for or stores a password.
+On Windows the service takes the user's token from their logged-on session (`CreateProcessAsUser`); a user with no session cannot be served by the system service, and the service never asks for or stores a password. For this the broker runs as LocalSystem, and the web server child runs under a restricted token.
 
 Restarting or upgrading the service never ends instances: an instance started through a relay is detached into its own session (systemd: `KillMode=process`).
 
@@ -8913,6 +8941,7 @@ Shell Integration:
 --shell --help                         - Show shell help
 
 Server Configuration:
+--server {user|system}                 - Which server to run or act on (default: user)
 --mode {production|development|debug}  - Application mode (default: production)
 --config DIR                           - Config directory
 --data DIR                             - Data directory
@@ -9346,7 +9375,7 @@ PHASE 5: Server startup (actual server start)
 
 7b. IF ROOT (Unix; on Windows the service is never elevated, so its step 7b only consumes the attempt marker and the elevated `--update yes` process performs recovery, "Windows recovery"; a per-user install runs this step as its own UID, "Per-user installs"): unless this start carries the matching update attempt (the environment marker, or the `.attempt` file it consumes, "Rollback After an Unhealthy Update"), first finalize or roll back `{current_binary}.update-pending.json`; then, if `{data_dir}/update/` holds a staged update, verify and apply it NOW before any other root-phase work (the mode check of the configuration files in step 7 is the only earlier action: it opens no file and runs first, so the `update.branch` read of this step never reads an unsafe file), then re-execute the new binary (see "Update Privileges" and "Rollback After an Unhealthy Update")
 
-8. IF RUNNING AS ROOT - the root phase, on EVERY start, in this order (the "Start Checklist"). Every step is idempotent and checks and repairs the real state each time, so nothing a previous start, an update, a restore or an operator left behind stays stale; dropping privileges (8h) is always the LAST root step, so no later step can hit a permission or bind problem:
+8. IF `--server system` (root required) - the root phase, on EVERY start, in this order (the "Start Checklist"). Every step is idempotent and checks and repairs the real state each time, so nothing a previous start, an update, a restore or an operator left behind stays stale; dropping privileges (8h) is always the LAST root step, so no later step can hit a permission or bind problem: In HYBRID the drop applies to the web server process; the broker stays root (PART 4 → "Privilege Separation").
    a. Check/create system user and group (every start):
       ├─ Group {internal_name} missing → create it; user {internal_name} missing → create it in that group (see PART 4)
       └─ Both exist → use them as they are
@@ -9389,7 +9418,7 @@ PHASE 5: Server startup (actual server start)
    i. Verify privilege drop succeeded (getuid() != 0)
    j. Verify, as the service user, that {backup_dir} accepts a write (create and remove a probe file). A failure logs ONE error naming the path, its owner and mode and the service user, and the server still starts; the backup task then reports backup.failed with the same detail. It NEVER falls back silently to another directory, because existing backups would be orphaned
 
-9. IF RUNNING AS USER (non-root) - setup user directories:
+9. IF `--server user` (the default, root included) - setup user directories:
    ├─ Create {config_dir} (~/.config/{internal_org}/{internal_name}/)
    ├─ Create {data_dir} (~/.local/share/{internal_org}/{internal_name}/) with the subdirectories of step 8b
    ├─ Create {cache_dir} (~/.cache/{internal_org}/{internal_name}/) and {cache_dir}/tmp/
@@ -9398,7 +9427,7 @@ PHASE 5: Server startup (actual server start)
    ├─ Set permissions on EVERY start, recursively except {backup_dir} (only the directory itself): 0700 dirs and 0600 files (user-only access); nothing is group- or world-writable
    ├─ Daemonize (manual start only; skipped for `--service start` and containers): when `--daemon` was not given, read ONLY `server.daemonize` from the merged config view (same peek rules as step 8e: read-only, a missing or unparsable value means false) and, when daemonizing, re-execute as in step 8e2 and exit the parent before step 10
    ├─ DNS key file (only when `ssl.letsencrypt.dns_credentials.DNSUPDATE_TSIG_FILE` is set): read and parsed as in step 8d4, as that user, with the same read-only rule
-   └─ Note: port must be >= 1024 (user mode cannot bind privileged ports)
+   └─ Note: port must be >= 1024 unless the process runs as root
 
 10. Initialize logging:
     ├─ Open {log_dir}/server.log for writing
@@ -38185,7 +38214,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/{project_name}
+ExecStart=/usr/local/bin/{project_name} --server system
 Restart=on-failure
 # Exit code 75 after a staged update is a failure exit, so on-failure restarts the service (as root, which applies the update)
 RestartSec=5
@@ -38234,7 +38263,7 @@ name="{internal_name}"
 description="{app_name}"
 # actual binary (may differ from {internal_name} after rename)
 command="/usr/local/bin/{project_name}"
-command_args=""
+command_args="--server system"
 # No command_user: the service starts as root so the binary can bind privileged ports, then drops to
 # {internal_name}:{internal_name} in-process (PART 8). start_pre creates the pid and log directories for that user.
 # OpenRC's own supervisor pid file. It must NOT be the server's own PID file (/var/run/{internal_org}/{internal_name}/{internal_name}.pid): OpenRC would write its supervisor PID there and the server would find it and exit "already running"
@@ -38372,7 +38401,7 @@ sudo service {internal_name} start
 **run script:**
 ```bash
 #!/bin/sh
-exec /usr/local/bin/{project_name} 2>&1
+exec /usr/local/bin/{project_name} --server system 2>&1
 ```
 
 **log/run script:**
@@ -38405,7 +38434,7 @@ The service is enabled by linking it into the scan directory of the running syst
 **run script:**
 ```bash
 #!/bin/sh
-exec /usr/local/bin/{project_name} 2>&1
+exec /usr/local/bin/{project_name} --server system 2>&1
 ```
 
 **log/run script:**
@@ -38444,7 +38473,7 @@ rcvar="{internal_name}_enable"
 pidfile="/var/run/{internal_org}-{internal_name}.pid"
 # daemon(8) backgrounds and supervises the foreground server and writes the supervisor pid to ${pidfile}
 command="/usr/sbin/daemon"
-command_args="-P ${pidfile} -r -f /usr/local/bin/{project_name}"
+command_args="-P ${pidfile} -r -f /usr/local/bin/{project_name} --server system"
 start_precmd="{internal_name}_prestart"
 
 # /var/run is cleared at boot, so create the per-service directories before every start
@@ -38471,6 +38500,8 @@ run_rc_command "$1"
     <key>ProgramArguments</key>
     <array>
         <string>/usr/local/bin/{project_name}</string>
+        <string>--server</string>
+        <string>system</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
