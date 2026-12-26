@@ -3604,7 +3604,7 @@ There is exactly ONE `server.sock` for the instances it covers. Its holder is th
 | Scope | When | `server.sock` | Holder | Covers |
 |---|---|---|---|---|
 | **System** | The system service is running | Linux, macOS, BSD: `/var/run/{internal_org}/{internal_name}/server.sock`; Windows: `\\.\pipe\{internal_name}-server` | The system service (root or Administrator) | Every user's instances |
-| **User** | No system service answers | `{data_dir}/sockets/server.sock` of that user; Windows: `\\.\pipe\{internal_name}-{username}-server` | The user's first long-running instance (or user-level service) | That user's instances |
+| **User** | No system service answers | `{data_dir}/sockets/server.sock` of that user (directory 0700, socket 0600, owned by the user); Windows: `\\.\pipe\{internal_name}-{username}-server`, DACL for that user and SYSTEM | The user's first long-running instance (or user-level service) | That user's instances |
 
 | Rule | Detail |
 |---|---|
@@ -3612,8 +3612,9 @@ There is exactly ONE `server.sock` for the instances it covers. Its holder is th
 | First to bind | With neither answering, a long-running instance binds the user `server.sock` (first-to-bind wins). A one-shot command never binds it and never registers |
 | Holder exit | A surviving long-running instance re-binds the user `server.sock` and takes over the web UI |
 | System service starts later | An instance holding a user `server.sock` notices the system one at its next heartbeat, closes its web listener, removes its `server.sock` and registers with the system one. When the system service stops, instances fall back to the user scope the same way |
-| Instance sockets | `{data_dir}/sockets/{instance_id}.sock` in the data directory of the user who runs it (directory 0700, socket 0600); `{instance_id}` is a random lowercase hex ID (6+ chars) made at start. Windows: `\\.\pipe\{internal_name}-{username}-{instance_id}` |
-| System socket access | Its directory is 0755 and owned by root; the socket is 0666 (the pipe allows authenticated users). Access is decided per connection by peer credentials, never by file mode |
+| Instance sockets | `{data_dir}/sockets/{instance_id}.sock` in the data directory of the user who runs it (directory 0700, socket 0600); `{instance_id}` is a random lowercase hex ID (6+ chars) made at start. Windows: `\\.\pipe\{internal_name}-{username}-{instance_id}`. It accepts its own user only: the server and root are refused |
+| Relay | An instance keeps the connection it registered on open. The server sends `instance.attach`, `instance.input`, `instance.close` and the rest to it over that connection and gets `instance.output` back on it; the server never connects to an instance socket |
+| System socket access | Its directory is 0755 and owned by root and the socket is 0666 (the pipe allows authenticated users), so every user can connect; who may see or do what is decided per connection by peer credentials. Before sending anything, an instance or command checks that the peer of the system socket is root or the service user (SYSTEM or Administrator on Windows) and refuses any other |
 
 ### Socket Protocol
 
@@ -3623,7 +3624,7 @@ Every socket speaks JSON-RPC 2.0, one message per line (UTF-8, newline-delimited
 |---|---|
 | Registry (instance to `server.sock`) | `instance.register`, `instance.heartbeat`, `instance.deregister` |
 | Control (any UI or command to `server.sock`) | `instance.list`, `instance.create`, `instance.close`, `token.enroll`, `token.rotate`, `server.status`, `tor.status`, `tor.validate`, `tor.restart`, `tor.regenerate`, `tor.vanity.start`, `tor.vanity.stop`, `tor.vanity.apply`, `tor.import_keys` |
-| Attach (to an instance socket, or relayed by the server) | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`; output arrives as `instance.output` notifications |
+| Attach (same user, on an instance socket; or relayed by the server over the registration connection) | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`; output arrives as `instance.output` notifications |
 
 IDEA.md features add their methods under their own prefix, and CLI, TUI, GUI and web UI offer them alike. A command that needs the running server (`--status`, `--maintenance tor`) asks it over `server.sock` and never over HTTP, so it works with `web.enabled` falsy and in HTTPS-only mode. `server.status` returns the health document; `server.*` and `tor.*` answer only the user who runs the server, root, or the service user.
 
@@ -3638,18 +3639,20 @@ Each long-running instance registers with the server and keeps its record:
 | `pid` | Process ID |
 | `started_at` | RFC 3339 start timestamp |
 | `title` | Human-readable label (active document/workspace/session name; falls back to the surface name) |
-| `socket` | Absolute path of the instance socket |
+| `socket` | Absolute path of the instance socket, for commands of the same user |
 | `version` | Binary version string |
 
-The owning user is never a field: the server takes it from the peer credentials of the connection, and refuses a `socket` path that the same user does not own. Heartbeat every 30 seconds; deregister on clean exit; the server drops stale records (dead PID or failed connect). The registry holds no durable state and is rebuilt as instances register again.
+The owning user is never a field: the server takes it from the peer credentials of the connection. Heartbeat every 30 seconds; deregister on clean exit; the server drops stale records (dead PID or failed connect). The registry holds no durable state and is rebuilt as instances register again.
 
 ### Identity & Trust (Kernel Peer Credentials)
 
-Every connection on every socket is verified with kernel peer credentials — `SO_PEERCRED` (Linux), `LOCAL_PEERCRED` (macOS/BSD), the client token of a named pipe (Windows). A peer lists, attaches to, creates and closes only instances of its own user, root included. An instance socket accepts its own user and the system service. **The peer credential IS the identity proof: no password or token is exchanged over a local socket.** A user-scope server accepts only its own user.
+Every connection on every socket is verified with kernel peer credentials — `SO_PEERCRED` (Linux), `LOCAL_PEERCRED` (macOS/BSD), the client token of a named pipe (Windows). A peer lists, attaches to, creates and closes only instances of its own user, root included. **The peer credential IS the identity proof: no password or token is exchanged over a local socket.** A user-scope server accepts only its own user.
+
+**No user reaches another user's instances or web UI, root included.** The app has no administrator view of other users, no impersonation and no "log in as": root and the service user get no method that lists, attaches to or controls another user's instances, `token.enroll` and `token.rotate` act only for the peer's own user, and no web session of one account can select another. This is the app's behavior, not a defense against the machine's administrator, who can become any user or read process memory.
 
 ### Web UI
 
-The web UI is served by the holder of `server.sock`. A web session authenticates with a `sys_` token (PART 8 → "Per-System-User Tokens"), which resolves to exactly one user; from then on the session can do what that user can do with CLI, TUI or GUI, on that user's instances only (PART 15 → "Instance Switcher"). It NEVER crosses users.
+The web UI is served by the holder of `server.sock`. Accounts are the system's own user accounts; there are no application accounts. A web session authenticates with a `sys_` token (PART 8 → "Per-System-User Tokens"), which resolves to exactly one user; from then on the session can do what that user can do with CLI, TUI or GUI, on that user's instances only (PART 15 → "Instance Switcher"). It NEVER crosses users.
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
@@ -3667,7 +3670,7 @@ System service mode exists so a multi-user machine needs ONE `server.sock` and o
 1. A browser or API client connects to the shared port and presents a `sys_` token (PART 8 → "Per-System-User Tokens")
 2. The service hashes the token (SHA-256) and looks it up in `system_users` → resolves exactly one system user; unknown/revoked tokens get `401` with no hint of which users exist
 3. The service looks up that user's instances in its registry; an instance appears there because it registered over the system `server.sock` with that user's peer credential
-4. The web UI's Instance Switcher (PART 15) lists them, and attach traffic goes over the chosen instance's socket
+4. The web UI's Instance Switcher (PART 15) lists them, and attach traffic is relayed over the chosen instance's registration connection
 5. The response returns through the same path — the service relays instance traffic opaquely and never interprets it as its own commands
 
 In system service mode, user instances bind no TCP port and no `server.sock`; Unix sockets and named pipes are their only transport. The socket registry and protocol above are the complete contract between the service and every user's instances.
@@ -3686,7 +3689,7 @@ If privilege drop fails at any step, the spawn is aborted and audited — the se
 
 ### Privilege Model (Exception to PART 22's Drop Rule)
 
-PART 22's default — bind, then drop to the `{internal_name}` service user — CANNOT apply in system service mode: connecting to instance sockets in each user's 0700 directory and spawning instances as arbitrary users both require root. System service mode therefore follows the **sshd model** and is the spec-level exception to PART 22's privilege-drop rule (no IDEA.md declaration needed — it is inherent to HYBRID):
+PART 22's default — bind, then drop to the `{internal_name}` service user — CANNOT apply in system service mode: spawning instances as arbitrary users requires root. System service mode therefore follows the **sshd model** and is the spec-level exception to PART 22's privilege-drop rule (no IDEA.md declaration needed — it is inherent to HYBRID):
 
 - The listener/relay process retains root for its whole lifetime
 - Work that does not need root never runs as root: spawned instances always fully drop privileges (above), and request parsing is defensive, size-limited, and free of user-controlled code paths
@@ -3696,7 +3699,7 @@ PART 22's default — bind, then drop to the `{internal_name}` service user — 
 
 - The root process only ever: binds the shared port(s), terminates TLS (PART 14), verifies tokens, relays socket traffic, and spawns-with-privilege-drop — it executes no application/business logic on behalf of a user as root
 - Token → system user resolution is the ONLY authorization input; no header, query parameter, or client claim can select a target user
-- A session authenticated as `alice` can never enumerate, attach to, spawn, or signal `bob`'s instances — enforced at the service before any socket connect, and again by socket ownership
+- A session authenticated as `alice` can never enumerate, attach to, spawn, or signal `bob`'s instances — enforced at the service on every request, and again by socket ownership
 - All data read from user sockets is untrusted input to the service: parsed defensively, size-limited, never evaluated
 - Everything else about the server persona (config, health, API, TLS, logging) is unchanged between the two modes — PARTs 5, 11, 12, 13, 14 apply identically; only who binds the port and how requests reach instances differs
 
@@ -25016,7 +25019,7 @@ Startup (for configured FQDN)
 |---|---|
 | Placement | Header widget next to the theme toggle; keyboard shortcut cycles instances |
 | Listing | One row per registered instance: title, surface badge (GUI/TUI/CLI/headless), started time (human-readable, e.g. "2 hours 15 minutes ago"), and a live/stale indicator |
-| Switching | Selecting an instance attaches the web session to that instance's socket and renders/relays it in the browser; the previous attachment detaches cleanly |
+| Switching | Selecting an instance attaches the web session to it through the server and renders it in the browser; the previous attachment detaches cleanly |
 | New instance | The switcher offers "New instance" (`instance.create`), which starts an instance as that user; "Close" ends one (`instance.close`) |
 | Isolation | The switcher shows ONLY the authenticated system user's instances — never another user's (enforced server-side via peer-credential-scoped enumeration, PART 4) |
 | Empty state | With no running instances, the switcher shows a clear empty state with the "New instance" action — never an error |
