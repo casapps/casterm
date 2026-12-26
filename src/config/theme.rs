@@ -129,7 +129,6 @@ impl ThemeCatalog {
         "bluish",
         "catppuccin",
         "challenger_deep",
-        "citylights",
         "Cobalt2",
         "cyber_punk_neon",
         "dark_pastels",

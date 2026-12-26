@@ -11,7 +11,7 @@
   terminal assets, session sharing, runtime detection, and graceful service
   lifecycle behavior.
 - Verify third-party theme licenses, source revisions, retrieval dates, and
-  palette changes for the 93 bundled themes. Restore source provenance for the
+  palette changes for the 92 bundled themes. Restore source provenance for the
   22 themes without recorded upstream URLs. `docs/theme-attributions.md` lists
   the known upstream project references and marks unresolved records.
 - Review 10 allowed unmaintained-crate advisories from `cargo audit` and

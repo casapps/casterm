@@ -18,7 +18,6 @@ CASTERM bundles the following third-party theme files. The source URLs below are
 | `bluish.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `catppuccin.toml` | [Upstream project](https://github.com/catppuccin/catppuccin) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `challenger_deep.toml` | [Upstream project](https://github.com/challenger-deep-theme/vim) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
-| `citylights.toml` | [Upstream project](https://citylights.xyz/) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `cyber_punk_neon.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `dark_pastels.toml` | [Upstream project](https://github.com/alacritty/alacritty-theme) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `dark_pride.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
@@ -97,3 +96,10 @@ CASTERM bundles the following third-party theme files. The source URLs below are
 | `wombat.toml` | [Upstream project](https://github.com/djjcast/iterm2-wombat) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `xterm.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `zenburn.toml` | [Upstream project](https://github.com/jnurmine/Zenburn) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
+
+## Excluded Theme
+
+`citylights.toml` was removed from the bundle after its upstream publisher
+identified the theme as CC BY-NC-ND 4.0. That license does not permit
+distribution of modified material. See the [publisher's theme listing](https://marketplace.visualstudio.com/items?itemName=Yummygum.city-lights-theme)
+and the [CC BY-NC-ND 4.0 terms](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.en).
