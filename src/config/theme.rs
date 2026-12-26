@@ -110,7 +110,6 @@ impl ThemeCatalog {
         "everforest",
         "github",
         "gruvbox",
-        "kimbie",
         "one",
         "papercolor",
         "pencil",

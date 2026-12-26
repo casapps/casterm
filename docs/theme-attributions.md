@@ -46,8 +46,6 @@ CASTERM bundles the following third-party theme files. The source URLs below are
 | `inferno.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `iris.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `iterm.toml` | [Upstream project](https://iterm2.com/) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
-| `kimbie_dark.toml` | [Upstream project](https://github.com/dnamsons/Kimbie-Dark-Plus) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
-| `kimbie_light.toml` | [Upstream project](https://github.com/dnamsons/Kimbie-Dark-Plus) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `kitty.toml` | [Upstream project](https://sw.kovidgoyal.net/kitty/) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `konsole_linux.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `linux.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
@@ -105,3 +103,8 @@ and the [CC BY-NC-ND 4.0 terms](https://creativecommons.org/licenses/by-nc-nd/4.
 
 `monokai.toml` was removed because the [official Monokai license](https://monokai.pro/license)
 identifies the theme extensions as proprietary and prohibits redistribution.
+
+`kimbie_dark.toml` and `kimbie_light.toml` were removed because their
+[upstream project](https://github.com/dnamsons/Kimbie-Dark-Plus) uses CC
+BY-NC-SA 4.0, which restricts commercial use and requires share-alike terms
+for adaptations. CASTERM cannot apply those terms to these bundled palettes.
