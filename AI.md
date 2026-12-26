@@ -1434,7 +1434,6 @@ src/
 │   ├── routes.rs
 │   ├── middleware.rs
 │   └── template/            # server-rendered HTML templates (frontend)
-├── client/                  # optional dedicated CLI client for talking to a running server (PART 8)
 ├── state/                   # app state and persistence adapters
 └── support/                 # logging, errors, utilities
 ```
@@ -1445,7 +1444,6 @@ src/
 - Core behavior MUST live in shared modules, not be duplicated across GUI/TUI/CLI or between frontend and backend
 - UI layers are adapters over the same business rules; the web frontend and the JSON backend are two views over the same server-side handlers, not separately maintained logic (PART 0 → "Full Web Application Architecture": every web route has a corresponding API route)
 - Optional `src/bin/*.rs` utilities are allowed only for real auxiliary tools, not as a substitute for clean architecture
-- `src/client/` (PART 8) exists only when the project warrants a dedicated client build — a thin way to operate a running server from the command line, distinct from the primary binary's own CLI surface
 
 ## Binary Model
 
@@ -1498,14 +1496,14 @@ A HYBRID project's application persona may implement one, two, or all three of G
 | Windows double-click | Opens a console window showing server/app status as appropriate to the persona started |
 | Embedded assets | Templates, static web assets, fonts, icons, i18n locales, default config — embedded via `include_bytes!`/`include_str!`/`rust-embed` (PART 0) |
 | External runtime data | GeoIP/blocklist/CVE/Trivy databases — explicitly excluded from embedding, scheduler-downloaded on first run (PART 0, PART 17, PART 18) |
-| Setup wizard | The CLI surface is the persona that carries an interactive first-run setup wizard (see PART 8); the server persona presents status only on its console, never an interactive prompt — though when the project implements server admin it additionally serves the one-time token-based web setup wizard over HTTP (PART 28) |
+| First run | No surface asks for a server: the binary creates its defaults and works over the local sockets. When the project implements server admin, the web server serves the one-time token-based web setup wizard (PART 28) |
 
 ## Binary-Specific Behavior
 
 | Persona | Interactive UI? | Behavior |
 |---|---|---|
 | Server (frontend + backend) | No | Foreground process with a status banner and structured logs; not interactive; the only way to configure it is `server.yml` and CLI flags/env (PART 5), never an in-process prompt |
-| CLI | Yes | Full interactive application, including the first-run setup wizard; falls back to a clear error (not a hang) when invoked in a headless context that requires interactivity it doesn't have |
+| CLI | Yes | Full interactive application; falls back to a clear error (not a hang) when invoked in a headless context that requires interactivity it doesn't have |
 | TUI | Yes (when a suitable terminal is attached) | Full interactive application per PART 4's terminal-capability detection |
 | GUI | Yes (when a display is attached) | Full interactive application per PART 4's display detection |
 
@@ -4640,8 +4638,8 @@ impl CreateResourceRequest {
 | `DEBUG` | Truthy value turns the debug flag on (`--debug` wins; precedence and the `/debug/*` endpoints are defined in PART 6 → Debug Flag). Independent of `MODE`: `MODE=debug` only defaults the flag on |
 | `PID_FILE` | PID file path (`--pid`; precedence: the flag, then `PID_FILE`, then the platform default; PART 8); an operational path with no configuration key, see "Which variables are read when" |
 | `TZ` | The server timezone (default `America/New_York`; PART 26 → "Time zone for formatting"); a process setting, never stored |
-| `{PROJECT_NAME}_OUTPUT_COLOR` | Every binary (server, CLI client, agent) reads it at every start for its own terminal output: loaded as `output.color` (PART 8 output policy) |
-| `{PROJECT_NAME}_OUTPUT_EMOJI` | Every binary (server, CLI client, agent) reads it at every start for its own terminal output: loaded as `output.emoji` (PART 8 output policy) |
+| `{PROJECT_NAME}_OUTPUT_COLOR` | Every surface reads it at every start for its own terminal output: loaded as `output.color` (PART 8 output policy) |
+| `{PROJECT_NAME}_OUTPUT_EMOJI` | Every surface reads it at every start for its own terminal output: loaded as `output.emoji` (PART 8 output policy) |
 
 **URL Variable Resolution (Reverse Proxy Preferred):**
 - `{fqdn}`: Reverse Proxy Headers (trusted proxy peer only) → request `Host` (valid hostname, and in the `DOMAIN` list when `DOMAIN` is set) → `DOMAIN` → `gethostname()` → `$HOSTNAME` → Global IP; when nothing resolves it stays EMPTY (one startup WARN), never `localhost`
@@ -4815,7 +4813,7 @@ metrics:
 - A key of a PROJECT-SPECIFIC feature (a raw-service port, a limit on the project's own content) is not in these tables: the project lists it in IDEA.md `## Business logic` under a section named for the feature, with its default and meaning, and it follows the rules of this list; it is not an unknown key, and a key this specification defines is never redefined there. The key may sit inside a section the specification defines (an option of one compliance standard, for example) as long as no key of that name is defined here.
 - Keys follow "Key Layout and Examples": up to four levels, short singular sections, a group for related settings, `_` only inside one setting's name.
 - Secrets (`*.password`, `*.token`, `*.api_key`, `*_secret_key`, `security.encryption_key`, `ssl.letsencrypt.dns_credentials`) belong in `secrets.yml`, which uses the same key paths. The one entry of `ssl.letsencrypt.dns_credentials` that is not a secret is the key file path `DNSUPDATE_TSIG_FILE`: a path is no credential, so it stays in `server.yml` or a drop-in and never moves to `secrets.yml` ("Secrets File").
-- Client keys (`cli.yml`) are defined in "Client Configuration Key Reference" (PART 29), never in these tables.
+- Client keys (`cli.yml`) are defined in "cli.yml Key Reference" (PART 8), never in these tables.
 - Reload: every key is live-reloadable except the restart-required settings of "Smart Config Reload" (a listener, a directory, the database connection, and the process-level keys `server.mode` (fixed at start), `server.daemonize`, `server.pid`, `log.audit.group` and `log.audit.file`), which apply at the next start.
 
 #### `server.*`: Server identity
@@ -5280,7 +5278,6 @@ metrics:
 | `update.branch` | `stable` | Release channel |
 | `update.auto_install` | `false` | Install updates the update check finds (false: notify only) |
 | `update.defer_days` | `0` | Adopt a release only after it is this many days old (0-365) |
-| `update.cli_min_version` | `""` | Lowest CLI version the server accepts; empty = no minimum |
 
 #### `tor.*`: Tor
 
@@ -6715,21 +6712,18 @@ The project produces two possible binaries, both single static Rust binaries bui
 | Binary | Local Build | Distribution |
 |--------|------------|--------------|
 | **HYBRID (server+GUI/TUI/CLI)** | `{project_name}` | `{project_name}-{os}-{arch}` |
-| **Client** (optional, `src/client/` present) | `{project_name}-cli` | `{project_name}-cli-{os}-{arch}` |
 
 ### Examples
 
 | Binary | Local | Linux AMD64 | Windows AMD64 |
 |--------|------|-------------|---------------|
 | HYBRID | `jokes` | `jokes-linux-amd64` | `jokes-windows-amd64.exe` |
-| Client | `jokes-cli` | `jokes-cli-linux-amd64` | `jokes-cli-windows-amd64.exe` |
 
 ### Binary Output Directory Structure
 
 ```
 $PROJECT_TMP_DIR/rust/bin/
 ├── {project_name}                      # Local HYBRID binary (GUI/TUI/CLI + server)
-├── {project_name}-cli                  # Local client binary (if src/client/ exists)
 ├── {project_name}-linux-amd64          # HYBRID distributions
 ├── {project_name}-linux-arm64
 ├── {project_name}-darwin-amd64
@@ -6737,8 +6731,6 @@ $PROJECT_TMP_DIR/rust/bin/
 ├── {project_name}-windows-amd64.exe
 ├── {project_name}-windows-arm64.exe
 ├── {project_name}-freebsd-amd64
-├── {project_name}-cli-linux-amd64      # Client distributions (if applicable)
-├── {project_name}-cli-linux-arm64
 ├── ...
 ```
 
@@ -6892,7 +6884,6 @@ build: clean
 		echo "Building local binary..."; \
 		cargo build --target x86_64-unknown-linux-musl; \
 		cp target/x86_64-unknown-linux-musl/debug/$(PROJECT_NAME) $(BINDIR)/$(PROJECT_NAME); \
-		if [ -d src/client ]; then cp target/x86_64-unknown-linux-musl/debug/$(PROJECT_NAME)-cli $(BINDIR)/$(PROJECT_NAME)-cli; fi; \
 		for platform in $(PLATFORMS); do \
 			OS=$${platform%/*}; \
 			ARCH=$${platform#*/}; \
@@ -6912,11 +6903,6 @@ build: clean
 			rustup target add $$TARGET 2>/dev/null || true; \
 			cargo zigbuild --target $$TARGET; \
 			cp target/$$TARGET/debug/$(PROJECT_NAME)$$EXT $(BINDIR)/$(PROJECT_NAME)-$$OS-$$ARCH$$EXT; \
-			if [ -d src/client ]; then \
-				echo "Building CLI $$OS/$$ARCH..."; \
-				cargo zigbuild --target $$TARGET --bin $(PROJECT_NAME)-cli; \
-				cp target/$$TARGET/debug/$(PROJECT_NAME)-cli$$EXT $(BINDIR)/$(PROJECT_NAME)-cli-$$OS-$$ARCH$$EXT; \
-			fi; \
 			if [ -d src/agent ]; then \
 				echo "Building agent $$OS/$$ARCH..."; \
 				cargo zigbuild --target $$TARGET --bin $(PROJECT_NAME)-agent; \
@@ -6959,11 +6945,6 @@ release:
 			rustup target add $$TARGET 2>/dev/null || true; \
 			cargo --config .cargo/release-paths.toml zigbuild --release --target $$TARGET; \
 			cp target/$$TARGET/release/$(PROJECT_NAME)$$EXT $(RELDIR)/$(PROJECT_NAME)-$$OS-$$ARCH$$EXT; \
-			if [ -d src/client ]; then \
-				echo "Building CLI $$OS/$$ARCH..."; \
-				cargo --config .cargo/release-paths.toml zigbuild --release --target $$TARGET --bin $(PROJECT_NAME)-cli; \
-				cp target/$$TARGET/release/$(PROJECT_NAME)-cli$$EXT $(RELDIR)/$(PROJECT_NAME)-cli-$$OS-$$ARCH$$EXT; \
-			fi; \
 			if [ -d src/agent ]; then \
 				echo "Building agent $$OS/$$ARCH..."; \
 				cargo --config .cargo/release-paths.toml zigbuild --release --target $$TARGET --bin $(PROJECT_NAME)-agent; \
@@ -7198,7 +7179,7 @@ make release
 ## Release Artifacts
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined above — single statically linked file, `-musl`/vendor/ABI tokens stripped
-- Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-freebsd-amd64` (the 7-platform matrix; freebsd/arm64 is excluded as a Rust Tier 3 target; a subset is acceptable only when IDEA.md narrows platform scope); CLI client artifacts (`{project_name}-cli-*`) are published for the same platform matrix when `src/client/` exists
+- Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-freebsd-amd64` (the 7-platform matrix; freebsd/arm64 is excluded as a Rust Tier 3 target; a subset is acceptable only when IDEA.md narrows platform scope)
 - A static-linkage verification step is part of release: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against an allowlist (kernel vDSO, Apple system frameworks, Windows kernel32/user32 etc.) — anything outside the allowlist fails the release
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include two aggregate checksum manifests covering every release asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets, never per-artifact sidecar files; computed LAST, after `version.txt`/source-archive/SBOM are added to the binaries directory, over the full and identical file list (`FILES="$(ls)"` captured once, reused for both manifests) so the two manifests always cover the same asset set and never hash each other
@@ -7222,13 +7203,6 @@ make release
 
 | File | Description |
 |------|-------------|
-| `{project_name}-cli-linux-amd64` | Linux AMD64 client binary |
-| `{project_name}-cli-linux-arm64` | Linux ARM64 client binary |
-| `{project_name}-cli-darwin-amd64` | macOS AMD64 client binary |
-| `{project_name}-cli-darwin-arm64` | macOS ARM64 (Apple Silicon) client binary |
-| `{project_name}-cli-windows-amd64.exe` | Windows AMD64 client binary |
-| `{project_name}-cli-windows-arm64.exe` | Windows ARM64 client binary |
-| `{project_name}-cli-freebsd-amd64` | FreeBSD AMD64 client binary |
 
 ### Metadata Files (Always)
 
@@ -8575,7 +8549,7 @@ fn main() {
 
 **Build date format:** uses build system timezone or `TZ` env var.
 
-**OfficialSite usage:** public-site metadata, and the DEFAULT server of the CLI client and the agent. Their server is resolved in the order of "Server Address Resolution" (`--server`, the server environment variable, `DOMAIN` with `PORT`, the config's `server.primary`, then the embedded `OfficialSite`); every candidate must pass the `/api/autodiscover` check, and when none does an interactive CLI opens the setup wizard while noninteractive use and the agent stop with ONE error naming `--server`. A server found through the embedded `OfficialSite` is used, never written to `cli.yml` by itself (the setup wizard may offer to save it). `--help` shows it as the default when it is set.
+**OfficialSite usage:** public-site metadata only. No binary uses it to find a server: local surfaces use the sockets (PART 4 → "Instance Registry & Sockets").
 
 ## Rust Dependency Caching
 
@@ -8595,29 +8569,27 @@ All Docker builds use persistent Rust crate caching to avoid re-downloading depe
 
 # PART 8: SERVER BINARY CLI & CLIENT
 
-**These are the command-line flags for the SERVER binary (`{project_name}`), NOT the client (`{project_name}-cli`).**
+**These are the command-line flags of the `{project_name}` binary.**
 
 ## Binary Types
 
 | Binary | Default Name | Purpose | Key Flags |
 |--------|--------------|---------|-----------|
 | **Server** | `{project_name}` | Runs the HTTP server | `--config`, `--data`, `--port`, `--mode` |
-| **Client** | `{project_name}-cli` | User interface to server | `--server`, `--token`, `--format` |
 
 **Shared flags (ALL binaries):** `--help`, `--version`, `--shell`, `--debug`, `--color`, `--lang`
 
-**Binary naming rules (ALL binaries: server, client):**
+**Binary naming rules:**
 
 | Binary | Default Name | User-Agent |
 |--------|--------------|------------|
 | Server | `{project_name}` | `{project_name}/{version}` |
-| Client | `{project_name}-cli` | `{project_name}-cli/{version}` |
 
 Every outbound HTTP request a binary makes (remote URL fetches, webhooks, database and blocklist downloads, update checks, IP lookups, ACME) sends exactly that binary's User-Agent from this table, with `{version}` the running build's version: never a fixed version string, a bare project name or the visitor's User-Agent.
 
 **ALL binaries can be renamed by users. Must show ACTUAL binary name in:**
 - PID identity checks ("Process identity"): the process behind a PID file is compared with the running executable's own name, so a renamed server is still recognized as itself
-- `--help` and `--version` output: the leading name (the `--version` first line, the `--help` header and usage lines) is the running executable's name, `{binary_name}`; the examples in this document that write `{project_name}`, `{project_name}-cli` or `{project_name}-agent` in those positions show the unrenamed binary
+- `--help` and `--version` output: the leading name (the `--version` first line, the `--help` header and usage lines) is the running executable's name, `{binary_name}`; the examples in this document that write `{project_name}` in those positions show the unrenamed binary
 - Error messages showing "run X --help"
 - Any user-facing documentation/instructions
 
@@ -8648,7 +8620,7 @@ User-Agent: jokes/1.0.0             # Hardcoded project name
 Default config: /etc/apimgr/jokes/  # Hardcoded project name
 ```
 
-**For client flags, see PART 8, "Client" subsection.**
+**The flags of the CLI, TUI and GUI surfaces are the binary's own flags.**
 
 ## Flag Parsing (Server Binary)
 
@@ -8711,7 +8683,6 @@ if let Some(name) = command_help(&args, &["shell", "service", "maintenance", "up
 }
 ```
 
-The client binary applies the same pre-scan to its own command flags (PART 29). Plain `--help` / `-h` with no command flag still prints the main help.
 
 ## Output Streams & Exit Codes (ALL Binaries and Scripts)
 
@@ -8756,7 +8727,7 @@ One table for every binary and script of every project. Codes `65`-`78` are the 
 | **Most specific code** | A command returns the most specific code above; `1` is the fallback. `64` (`EX_USAGE`) is not used: `2` is the usage code |
 | **Reserved** | `126` (found but not executable), `127` (not found) and `128+n` (killed by signal `n`, for example `130` Ctrl+C and `143` SIGTERM) belong to the shell; a program never returns them on purpose |
 | **Container health** | `--status` returns only `0` or `1`: Docker's `HEALTHCHECK` defines exactly `0` healthy and `1` unhealthy, and reserves `2` |
-| **Documented** | `--help` lists every code above `2` that the command can return, in an `Exit Codes` block that is the last thing its help text prints (a closing line such as the `Run '...' --help` pointer or the `Shells:` note comes before the block, never after it; a command that can return no code above `2` prints no block, and a command that prints data, such as `--shell completions` and `--shell init`, lists `74` because its stdout can fail), as the sample outputs of "--help Output" show: the top-level `--help` of a binary lists the codes of the whole binary, and a command's own `--help` (`--maintenance --help`, `--service --help`) lists the codes of that command |
+| **Documented** | `--help` lists every code above `2` that the command can return, in an `Exit Codes` block that is the last thing its help text prints (a closing line such as the `Run '...' --help` pointer or the `Shells:` note comes before the block, never after it; a command that can return no code above `2` prints no block, and a command that prints data, such as `--shell completions` and `--shell init`, lists `74` because its stdout can fail), as the sample outputs of "Server --help Output" show: the top-level `--help` of a binary lists the codes of the whole binary, and a command's own `--help` (`--maintenance --help`, `--service --help`) lists the codes of that command |
 | **Init scripts** | SysV and OpenRC init scripts follow the LSB action codes: `status` returns `0` running and `3` not running, and an unknown action prints the usage to stderr and returns `2` |
 | **Scripts** | `0` every check passed; `1` one or more checks failed (the script runs every check, then exits `1` and names the count: a failure is never only printed); `2` usage; `69` the script cannot run here (no Docker, Incus, hypervisor or `/dev/kvm`), with the reason on stderr |
 | **SKIP** | One check that cannot run in this environment (for example no outbound network) prints `SKIP: {reason}` on stderr and does not fail; the opt-in `REQUIRE_*=1` variable of that check turns the skip into a failure. A whole script that cannot run at all exits `69`, never `0` |
@@ -12130,202 +12101,19 @@ pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
 ---
 
 
-## Client
+## CLI, TUI and GUI
 
-In HYBRID projects the server binary is a self-contained deployable that can also act as its own client — one build talking to a remote instance of itself over the network using its own API, with no separate binary required. Some projects instead benefit from a thin, separate client mode or a dedicated client build (a distinct CLI/TUI binary) when the operational split between "runs the server" and "talks to a server" is large enough to warrant it. Choose whichever fits the project's actual usage pattern; the guidance below applies either way.
+**CLI, TUI and GUI are the one `{project_name}` binary. There is no separate client binary, no `src/client/`, and no connection to a server URL.** They always run as the invoking user and reach other instances only over the local sockets (PART 4 → "Instance Registry & Sockets"): no HTTP, no token, no web API. The web UI is their extension in a browser.
 
-### Overview
+| Surface | Starts when |
+|---|---|
+| CLI | A command or arguments are given, or output is piped |
+| TUI | No command, an interactive terminal, and no usable display |
+| GUI | No command, a usable display, and GUI support built in |
 
-**Every project MUST provide client access to the server — either the server binary acting as its own client or a dedicated client build (see the intro above); the dedicated `src/client/` build itself is OPTIONAL.**
+Everything a user can do with their instances (list, switch, create, close, and the project's own actions) works in all three and in the web UI. A command that needs a running instance which does not exist exits `69` with the reason on stderr.
 
-The client provides terminal-based access to all server functionality and is essential for:
-- Scripting and automation
-- Headless/SSH environments
-- CI/CD pipelines
-- Power users who prefer terminal
-
-When a project includes a client, it provides a terminal-based interface for interacting with the server. The client supports both standard command-line usage and an interactive TUI (Terminal User Interface) mode.
-
-| Attribute | Value |
-|-----------|-------|
-| Default binary name | `{project_name}-cli` |
-| Versioning | Same as main application |
-| Build | Part of same Makefile (`make build` produces both binaries) |
-| Config location (Unix) | `~/.config/{internal_org}/{internal_name}/cli.yml` |
-| Config location (Windows) | `%APPDATA%\{internal_org}\{internal_name}\cli.yml` |
-
-### Binary Naming Rules
-
-**Same rules apply to ALL binaries (server, client). See PART 8 for full details.**
-
-| Rule | Display | Internal |
-|------|---------|----------|
-| Binary name | ACTUAL name (`std::env::args().next()`) | Hardcoded `{project_name}` |
-| `--help` output | Shows actual binary name | - |
-| `--version` output | Shows actual binary name | - |
-| User-Agent | - | `{project_name}-cli/{version}` (hardcoded) |
-| Config paths | - | User-scope CLI paths under the invoking user's home/profile (see CLI directory rules below) |
-
-```rust
-// Display: use actual binary name
-let binary_name = std::env::args().next()
-    .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
-    .unwrap_or_default();
-
-// Internal: hardcoded project name (compiled via env! macro or build.rs)
-const PROJECT_NAME: &str = "{project_name}";
-let user_agent = format!("{}-cli/{}", PROJECT_NAME, version);
-```
-
-### CLI Open API Access
-
-**The server is an open API — no authentication is required to use public endpoints. The CLI connects to the server URL and calls endpoints directly. Tokens exist for OWNERSHIP: creating an object may return a token, and a valid token (via `--token`, `{PROJECT_NAME}_TOKEN`, or `auth.token` in cli.yml) authorizes edit/delete of the objects it owns. Operator actions additionally require the operator token (`server.token`). See the Authentication section below.**
-
-| Flag | Description |
-|------|-------------|
-| `--server URL` | Server base URL; when unset, the other sources of "Server Address Resolution" are tried, and the interactive CLI opens the setup wizard when none passes the `/api/autodiscover` check |
-
-**Server sources:** the order, the `/api/autodiscover` check and the save and error rules of "Server Address Resolution" (`--server`, `{PROJECT_NAME}_SERVER_PRIMARY`, `DOMAIN` with `PORT`, `server.primary` in `cli.yml`, then the embedded `OfficialSite`; the setup wizard when none passes). This list does not repeat or change them.
-
-**Usage:**
-```bash
-{project_name}-cli list
-{project_name}-cli --server https://api.example.com list
-```
-
-### CLI Config File Permissions
-
-**`cli.yml` contains server connection config and may hold an API token (`auth.token`). Create with user-only permissions:**
-
-| Path | Required perms |
-|------|----------------|
-| `~/.config/{internal_org}/{internal_name}/cli.yml` (Unix) | `0600` |
-| `%APPDATA%\{internal_org}\{internal_name}\cli.yml` (Windows) | Default ACL |
-
-### CLI Auto-Update (Same Pattern as Server Self-Update)
-
-**The CLI follows the same flow as the server's self-update (PART 21): check version via autodiscover, download from the server, verify SHA-256, atomic replace, restart.**
-
-| Step | Action |
-|------|--------|
-| 1. Discover | CLI's `/api/autodiscover` response includes `cli_versions: { "linux-amd64": {"version": "1.2.3", "sha256": "..."}, ... }` and `cli_min_version` (the value of `update.cli_min_version`; omitted or empty means no minimum is enforced). CLI checks on every start (it's short-lived; no separate poll loop needed) and additionally on `{project_name}-cli --update check`. |
-| 2. Decide | Compare versions using the channel-aware rules below. If an update is available, prompt the user (interactive) OR auto-update silently (when `update.auto: true` AND the run is non-interactive; `update.auto` is the consent and nothing earlier is required). If below `cli_min_version`, refuse further requests until updated and print the existing upgrade message. |
-| 3. Download | Fetch `/api/{api_version}/cli/binaries/{filename}` (`{filename}` is `{project_name}-cli-{os}-{arch}[.exe]`) over HTTPS. Save to a tmp path (`${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/cli.update.tmp` per the spec's tmp-dir rules). Before the replacement, the verified file is copied into the installed binary's OWN directory as `.{binary}.new` (mode of the installed binary, flushed to disk), because the staging directory and the installed executable can be on different filesystems and `rename` across them fails with `EXDEV`: `replaceBinary` always renames a file that is in the same directory as the target, which is atomic. If the copy fails (no space, no permission) the update stops with the old binary intact and one error. |
-| 4. Verify SHA-256 | Same `verify_checksum()` from PART 21 — match against the `sha256` from autodiscover. Mismatch → delete temp, abort with stderr error. |
-| 5. Atomic swap | Same platform-specific `replace_binary()` from PART 21. The CLI is user-installed (typically `/usr/local/bin/` or `~/bin/`) — if the user lacks write permission to the install path, CLI prints "you do not have permission to update {binary_path}; ask your admin or move the binary to a writable path" and exits cleanly. |
-| 6. Re-exec | After successful replace, CLI re-execs the new binary with the original argv to continue the in-progress command. (Server restarts via service manager; CLI just re-execs since it's foreground.) |
-
-**Channel-aware version comparison:** the CLI follows the server's published channel. For `stable`, parse `X.Y.Z` as numeric SemVer and compare major, minor, then patch; for `beta`, parse `YYYYMMDDHHMMSS-beta` (fixed-width UTC) and compare the 14-digit timestamps numerically, or `MAJOR.MINOR.PATCH-beta` and compare the version before `-beta` as numeric SemVer; betas of different forms are incomparable, so a CLI on the other beta form is offered the update to the server's published artifact as in step 2; for `devel`, short commit IDs have no ordering, so a different published ID means an update is available and `cli_min_version` is an exact required-ID match. A non-empty `cli_min_version` must use the active channel's format; invalid or cross-channel values are rejected as configuration errors. Never lexically or numerically order a devel commit ID. A CLI whose OWN version is not in the server channel's format (a devel build talking to a stable server, a stable build talking to a beta server) cannot be ordered against `cli_min_version`: it is not refused by the minimum, it prints one warning (`this CLI is on another channel than the server; the minimum version cannot be checked`) and is offered the update to the server's channel as in step 2.
-
-**Configuration (`cli.yml`):**
-
-```yaml
-update:
-  # default false: auto-updates silently only in non-interactive runs; interactive runs prompt unless --update yes is explicitly passed, which updates without prompting.
-  # The server's equivalent is update.auto_install (default false).
-  auto: false
-  # There is no check_interval key: the CLI is short-lived and checks once per command, with no background poll
-  # The CLI follows the channel of the server it talks to (autodiscover serves that channel's cli_versions); there is no CLI-side channel setting
-```
-
-**Server-side endpoints:**
-
-| Endpoint | Method | Auth | Purpose |
-|----------|--------|------|---------|
-| `/api/autodiscover` | GET | None or bearer | Returns `cli_versions` (each entry has `version` + `sha256`) and `cli_min_version` (from `update.cli_min_version`) alongside `name`, `version`, `api`, `urls` and the exposed `onion` and `i2p` addresses |
-| `/api/{api_version}/cli/binaries/{filename}` | GET | None (public — CLIs are user-distributed) OR bearer if `cli.binary_download.require_auth: true` is set | Streams the binary |
-
-**Why CLI download default is unauthenticated:** the CLI is the entry point for new users. Forcing auth on the download means they need a token before they can install the tool that obtains the token. Operators who run a private deployment can flip `cli.binary_download.require_auth` to `true`.
-
-**Autodiscover response.** `/api/autodiscover` follows the standard envelope like every JSON route (it is unversioned, not unenveloped): `{"ok": true, "data": {...}}`. `data.api.current_version` is the API version prefix the server serves (for example `v1`); `data.cli_versions` and `data.cli_min_version` are described below; the rest of `data` is exactly `name` (the project name), `version` (the running version), `urls` (an array of public origins, each `scheme://host[:port]` with no path: the origin of this request first, then every other configured `DOMAIN` entry and learned reverse-proxy host, without duplicates; an empty array when no origin resolves; the `.onion` and `.b32.i2p` addresses are never in it, they have their own fields), and `onion` and `i2p` (the hidden-service addresses, present only when that overlay is enabled with `tor.expose` / `i2p.expose` set to `true`, default `false`). The server publishes no settings, no config schema and no option list: the CLI carries its own configuration (`cli.yml`). A client, and every test helper, reads these fields under `data`.
-
-**CLI binaries: where they come from.** The binaries the server distributes live in `{data_dir}/cli/` (override: `cli.binary_download.dir`) and are provisioned by the OPERATOR, or by the image or package build, by copying the files of a release into it: `{project_name}-cli-{os}-{arch}[.exe]`, `version.txt` and `sha256.txt` (the release already produces all three: "Release Artifacts"). The directory holds ONE channel's release, the channel the server itself follows; `cli_versions` and `version.txt` describe that channel only and there are no per-channel subdirectories. The server never builds, downloads or edits them. At start, and whenever the directory changes, it derives what it publishes itself: the platforms are the `{os}-{arch}` of the files present, `version` is the line of `version.txt`, and `sha256` is read from `sha256.txt` AND recomputed from the file; a file whose hash does not match is not published and a WARN names it. An empty or missing directory publishes `cli_versions: {}`, `/api/{api_version}/cli/binaries/*` answers `404 NOT_FOUND`, and the CLI reports that no update is available. `cli_min_version` comes only from `update.cli_min_version`.
-
-**Configuration (`server.yml` or a `server.d/` drop-in, PART 5 "Configuration Files"):**
-
-```yaml
-cli:
-  binary_download:
-    # Directory holding the release files the server distributes (default {data_dir}/cli)
-    dir: "{data_dir}/cli"
-    # false (default): the CLI binary download is public; true: it needs an Authorization: Bearer token
-    require_auth: false
-```
-
-**Audit events (added to PART 11 taxonomy):**
-
-| Event | Producer | Description |
-|-------|----------|-------------|
-| `cli.update_started` | Server | A CLI binary download was served: logged with the OS-arch, the served version and the client IP |
-| `cli.token_rejected` | Server | The server answered `401 TOKEN_INVALID` to a bearer request from a CLI (User-Agent `{project_name}-cli/...`): logged with `token_prefix_sha256[:8]` (the stable hash, never a plaintext prefix), never the token; the event records no cause, because a revoked, an expired and an unknown token get the same answer and the same event |
-| `cli.update_completed` | CLI | The CLI restarted on the new version (old version, new version, OS-arch) |
-| `cli.update_checksum_invalid` | CLI | The SHA-256 did not match the published checksum (versions, OS-arch) |
-| `cli.update_forced` | CLI | The CLI is below `cli_min_version` and refuses further requests (current version, minimum) |
-
-**Where they are recorded:** server events go to the server audit log (PART 11). CLI events are written to the CLI's own log file (`log.file`; empty is `{log_dir}/cli.log`) as audit-format lines (timestamp, event, the fields above) and printed to stderr. The CLI sends no telemetry and no endpoint exists to report them, so the server audit log never contains them.
-
-
-#### Flag-to-Config Save Rules
-
-**Flags only update config if current value is empty or invalid.** This governs what is PERSISTED, never which value the current run uses: an explicit flag whose value fails validation (including an invalid `--server`) is a usage error for that run (exit code `2`), nothing is saved and there is no silent fallback to the saved value.
-
-```rust
-// save_if_empty_or_invalid updates config only when appropriate
-fn save_if_empty_or_invalid(
-    current: &str,
-    flag_value: &str,
-    validate: impl Fn(&str) -> bool,
-) -> String {
-    // Flag not provided - keep current
-    if flag_value.is_empty() {
-        return current.to_string();
-    }
-
-    // Validate flag value
-    if !validate(flag_value) {
-        // Invalid flag value: never saved; the caller has already rejected the run with a usage error (exit 2)
-        return current.to_string();
-    }
-
-    // Current is empty - save new value
-    if current.is_empty() {
-        // Save to config (empty or invalid current is replaced)
-        return flag_value.to_string();
-    }
-
-    // Current is invalid - replace with valid flag value
-    if !validate(current) {
-        // Save to config (empty or invalid current is replaced)
-        return flag_value.to_string();
-    }
-
-    // Current is valid - use flag for session only, don't save
-    // Use but don't persist
-    flag_value.to_string()
-}
-```
-
-| Current Config | Flag Value | Result |
-|----------------|------------|--------|
-| Empty | Valid | **Save to config** |
-| Empty | Invalid | Keep empty, warn |
-| Valid | Valid | Use flag (don't save) |
-| Valid | Invalid | Keep current, warn |
-| Invalid | Valid | **Save to config** |
-| Invalid | Invalid | Keep current, warn |
-
-**Example:**
-```bash
-# First run: no server configured
-{project_name}-cli --server https://api.example.com list
-# → Saves to cli.yml (was empty)
-
-# Second run: server already configured
-{project_name}-cli --server https://staging.example.com list
-# → Uses staging for THIS command, but cli.yml still has api.example.com
-
-# To permanently change: edit cli.yml directly
-```
+Per-user interface preferences live in `cli.yml` in that user's config directory (0600), created on first use with the defaults below. It never holds a server address or a token.
 
 ### Modes
 
@@ -12378,40 +12166,36 @@ display:
 | Interactive terminal + config flags only, no display (or GUI not built in) | TUI mode |
 | Interactive terminal + command/args | CLI mode |
 | Piped/redirected output, with a command | Plain output (no TUI) |
-| Non-interactive (cron, scripts), with a command | Plain output; without a command it is DisplayModeHeadless: usage error, exit `2` |
+| Non-interactive (cron, scripts, a service), with a command | Plain output; without a command it runs headless (PART 4 → "Headless") |
 
 **Exit-immediately flags (NEVER launch TUI):**
 ```bash
 # Print help, exit
-{project_name}-cli -h
+{project_name} -h
 # Print help, exit
-{project_name}-cli --help
+{project_name} --help
 # Print version, exit
-{project_name}-cli -v
+{project_name} -v
 # Print version, exit
-{project_name}-cli --version
+{project_name} --version
 ```
 
 **Config flags (still launch TUI):**
 ```bash
 # TUI mode
-{project_name}-cli
+{project_name}
 # TUI mode (with dev.yml)
-{project_name}-cli --config dev
-# TUI mode (with server)
-{project_name}-cli --server https://example.com
-# TUI mode (with token)
-{project_name}-cli --token abc123
+{project_name} --config dev
 ```
 
 **Command/args (CLI mode):**
 ```bash
 # CLI mode
-{project_name}-cli list
+{project_name} list
 # CLI mode (search)
-{project_name}-cli rust tutorials
+{project_name} rust tutorials
 # CLI mode (paste file)
-{project_name}-cli notes.txt
+{project_name} notes.txt
 ```
 
 ```rust
@@ -12764,320 +12548,7 @@ if env.is_auto_detect_display_mode_gui() {
 | **DisplayModeGUI** | 1 | Native display, no remote | Launch native GUI (GTK/Cocoa/Win32) |
 | **DisplayModeTUI** | 2 | Interactive terminal | Launch ratatui TUI |
 | **DisplayModeCLI** | 3 | Command provided or piped | Text output; ANSI and emojis only when stdout is a TTY and policy allows them |
-| **DisplayModeHeadless** | 4 | No display, no TTY and NO command given | Error with the usage text, exit `2` (the interactive app cannot run); when a command is given, a headless run is DisplayModeCLI and prints plain output |
-
-#### Mode Selection by Binary
-
-| Binary | GUI | TUI | CLI | Headless |
-|--------|-----|-----|-----|----------|
-| **Server** | None (no window) | Status banner | Commands | Default (foreground; a daemon only with `--daemon` or `server.daemonize: true`) |
-| **CLI** | ✅ Full app | ✅ Full app (default) | ✅ Commands | ❌ Error |
-
-**Server just shows status banners. CLI is the only full-featured TUI/GUI app.**
-
-#### First-Run / Double-Click Behavior
-
-**What happens when user downloads a binary and runs it with no arguments:**
-
-| Binary | First Run | Configuration Method |
-|--------|-----------|---------------------|
-| **Server** | Generate default `server.yml` if absent, show status banner | Edit `server.yml` directly |
-| **CLI** | Setup wizard (GUI/TUI) | Setup wizard (no WebUI for CLI) |
-
-#### Server: Status Banner Only
-
-**Server detects environment and shows appropriate status banner:**
-
-| Environment | Banner Type |
-|-------------|-------------|
-| **Terminal** | Console banner (the startup lines and URLs; never ASCII art) |
-| **DE (has display)** | Console banner (the server binary has no GUI mode, window or tray, PART 7; a desktop session changes nothing) |
-| **Remote (SSH/Mosh)** | Console banner |
-| **Container** | Log output only |
-| **Headless/daemon** | Log to file |
-
-**No built-in TUI/GUI wizard for the Server binary.** It just runs:
-- **Server**: Configured by editing `server.yml` directly; generates a default `server.yml` on first run
-
-
-#### CLI: Full TUI/GUI App with Setup Wizard
-
-**CLI is the ONLY binary with a full TUI/GUI application and setup wizard.**
-
-Why CLI needs a setup wizard:
-- No WebUI available for CLI configuration
-- Must connect to a server to be useful
-- Needs to store server URL and credentials
-
-**CLI must work 100% with entire server functionality.**
-
-#### Container Environment (Docker/Incus/LXC)
-
-**Containers have no interactive display.** Configuration via environment variables or mounted config.
-
-| Detection | Method |
-|-----------|--------|
-| Docker | `/.dockerenv` exists |
-| Incus/LXD | `container=incus` or `container=lxc` in environment |
-| Podman | `container=podman` in environment |
-
-**Container behavior:**
-
-| Binary | Container Behavior | Configuration Source |
-|--------|-------------------|---------------------|
-| **Server** | Start immediately, log output | Env vars, mounted config, or defaults |
-| **CLI** | Requires `--server` flag | Flag, env var, or mounted config |
-
-#### GUI/TUI Requirements for CLI (NON-NEGOTIABLE)
-
-**CLI's GUI and TUI must be professional, fully functional interfaces:**
-
-| Requirement | GUI | TUI |
-|-------------|-----|-----|
-| **Professional UI/UX** | Native look (GTK/Cocoa/Win32) | Clean ratatui interface |
-| **Full server functionality** | 100% feature coverage | 100% feature coverage |
-| **Keyboard navigation** | Tab, Enter, Escape | Full keyboard support |
-| **Real-time validation** | Input validation | Input validation |
-| **Error handling** | Clear error dialogs | Clear error messages |
-| **Accessibility** | Platform a11y support | Every TUI action also exists as a plain CLI command, which is the screen-reader path; the full-screen TUI is not required to work with screen readers (PART 26 → "Screen readers") |
-| **Theming** | Follow system theme | Follow terminal colors |
-
-**What "100% of server functionality" means:** the feature inventory is the CLI command tree (`{project_name}-cli --help`). Every CLI command and subcommand that talks to the server has exactly one screen in the GUI and one view in the TUI, reached from the main menu in the same order as the help output. Machine-only endpoints (the token check, MCP, autodiscover) and server-binary actions (`--service`, `--maintenance`) are not client features in the CLI, the GUI or the TUI. A CLI command that lacks either its GUI screen or its TUI view is a defect, and the test suite lists the screen and the view for every CLI command.
-
-**Interaction contract:** every control is reachable with Tab and Shift+Tab, activated with Enter or Space, and dialogs close with Escape; the focused control is always visible; an error opens a modal dialog (TUI: a status line) whose text is the API `message`, which takes focus and returns it to the control that triggered it; an action that changes data on the server shows its result the same way. Where the GUI toolkit has no accessibility API for a control, the CLI commands are the accessible path (the full-screen TUI is not, "Screen readers" in the Accessibility section) and the gap is stated in the README.
-
-**GUI must NOT be:**
-- Electron or web-based (use native toolkits only)
-- Feature-incomplete compared to TUI
-- A wrapper around TUI (fully native)
-
-#### Display Detection
-
-| Environment | Server | CLI |
-|-------------|--------|-----|
-| **Local display** (and `TERM` is not `dumb`) | Console banner (never a window) | Full GUI app |
-| **Terminal** | Console banner | Full TUI app |
-| **Remote (SSH/Mosh)** | Console banner | Full TUI app |
-| **Container** | Log output | Requires flags |
-| **Headless** | Daemon/service | Error |
-
-`TERM=dumb` is an explicit request for plain output and wins over a local display: the CLI binary then runs in CLI mode (PART 7), never GUI or TUI; its first-run setup is the inline wizard ("Inline wizard").
-
-#### CLI First-Run Flow
-
-```
-User double-clicks {project_name}-cli:
-
-1. SETUP WIZARD (GUI or TUI based on environment)
-   ┌─────────────────────────────────────────────────────────────┐
-   │  {PROJECT_NAME} CLI Setup                                [X] │
-   ├─────────────────────────────────────────────────────────────┤
-   │                                                             │
-   │  Connect to a {project_name} server:                         │
-   │                                                             │
-   │  Server URL:                                                │
-   │  [https://                                           ] [?]  │
-   │                                                             │
-   │  Authentication (optional):                                 │
-   │  API Token:                                                 │
-   │  [                                                   ] [?]  │
-   │                                                             │
-   │  Options:                                                   │
-   │    ☑ Save to configuration                                  │
-   │    ☐ Set as default server                                  │
-   │                                                             │
-   │                       [Test Connection]                     │
-   │                                                             │
-   │  ─────────────────────────────────────────────────────────  │
-   │                              [Cancel]  [Connect →]          │
-   └─────────────────────────────────────────────────────────────┘
-
-2. CONNECTION TEST
-   - Validates server URL format
-   - Tests connection to server
-   - Validates authentication (if provided) with `GET /api/{api_version}/server/auth/check`: `200` shows the token kind, `401` reports an invalid token; without a token this step is skipped
-   - Shows server info (name, version)
-
-3. NORMAL OPERATION
-   - Launches full TUI or GUI application
-   - User can now manage server via CLI interface
-```
-
-**Detection priority for setup wizard:**
-
-```rust
-fn select_setup_mode() -> SetupMode {
-    let env = display::detect_display_env();
-
-    // PRIORITY 1: Remote sessions ALWAYS use TUI
-    // Even if X11 forwarding is available (DISPLAY set), we use TUI because:
-    // - X11 forwarding is slow and laggy over network
-    // - Mosh doesn't support X11 at all
-    // - Users SSHing in expect terminal interfaces
-    // - TUI provides better UX over remote connections
-    if env.is_ssh || env.is_mosh {
-        return SetupMode::TUI;
-    }
-
-    // PRIORITY 2: Local display → GUI
-    // Only reaches here if NOT a remote session
-    if env.has_display {
-        return SetupMode::GUI;
-    }
-
-    // PRIORITY 3: Terminal without display → TUI
-    if env.is_terminal {
-        return SetupMode::TUI;
-    }
-
-    // No display, no terminal → cannot do interactive setup
-    SetupMode::Error
-}
-```
-
-**Why remote sessions skip GUI (even with X11 forwarding):**
-
-| Reason | Explanation |
-|--------|-------------|
-| **Performance** | X11 over network is slow, laggy, and frustrating |
-| **Mosh** | Doesn't support X11 forwarding at all |
-| **User expectation** | SSH users expect terminal-based tools |
-| **Reliability** | TUI works on any terminal, X11 can fail |
-| **Bandwidth** | TUI uses minimal bandwidth vs GUI rendering |
-
-**GUI Setup Wizard (Native - GTK/Cocoa/Win32):**
-
-**One shared setup flow:** the GUI, TUI and inline-prompt wizards expose the same connection and persistence options (server URL, optional API token, Save to configuration, Set as default server). The GUI wizard adds exactly one extra, Start automatically on login (an OS autostart entry), which has no TUI or inline equivalent.
-
-**Persistence.** `Save to configuration` writes the server URL to `server.primary` and the token to `auth.token` of the `cli.yml` in use: the default one, or the file named by `--config {file}` for a named profile (the wizard never asks for a profile name; the profile is the file). `Set as default server` matters only when the wizard runs with `--config {file}`: it also writes the same two values to the default `cli.yml`, so a run without `--config` uses that server; without `--config` both options write the same file and the second changes nothing. With `Save to configuration` unchecked nothing is written and the values apply to this run only.
-
-**Inline wizard.** The wizard runs inline when the terminal cannot draw a full-screen UI: wherever the detection above returns TUI but the terminal has fewer than 40 columns, and under `TERM=dumb`, where the mode is CLI (never TUI) and a first run with no server configured on an interactive terminal still starts this inline wizard instead of failing (its prompts are plain lines with no escape sequences). It asks the same things as sequential prompts: server URL, API token (hidden input, an empty answer is allowed), `Save to configuration [Y/n]` and `Set as default server [y/N]`, then runs the same connection test and applies the same persistence rules. With no terminal on stdin or stdout (a script, cron, a pipe) no wizard runs: the CLI exits with a usage error (exit `2`) that names `server.primary` of `cli.yml` as the way to configure it.
-
-**Start automatically on login (GUI wizard only).** Supported platforms and entries, all per-user and needing no privileges: Linux `~/.config/autostart/{project_name}-cli.desktop` (XDG Autostart), macOS `~/Library/LaunchAgents/{project_org}.{project_name}-cli.plist`, Windows the value `{project_name}-cli` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The entry launches the absolute path of the running binary with no arguments, so the normal display detection applies. The checkbox shows checked while the entry exists and unchecking it removes the entry; a failed write is one warning and leaves the option off; nothing is created without the checkbox. On any other platform the option is not shown.
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  {PROJECT_NAME} Setup                                    [X] │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  Welcome! Let's configure your server.                      │
-│                                                             │
-│  Server URL:  [https://                              ] [?]  │
-│  API Token (optional):                                      │
-│  [                                                   ] [?]  │
-│                                                             │
-│  ☑ Save configuration                                       │
-│  ☐ Set as default server                                    │
-│  ☐ Start automatically on login   (GUI only)                │
-│                                                             │
-│                    [Test Connection]                        │
-│                                                             │
-│  ─────────────────────────────────────────────────────────  │
-│                              [Cancel]  [Continue →]         │
-└─────────────────────────────────────────────────────────────┘
-```
-
-**TUI Setup Wizard (Terminal - ratatui):**
-
-```
-╔══════════════════════════════════════════════════════════════════════╗
-║                      {PROJECT_NAME} CLI SETUP                          ║
-╠══════════════════════════════════════════════════════════════════════╣
-║                                                                      ║
-║   No server configured. Let's set one up!                            ║
-║                                                                      ║
-║   Server URL: [https://                                    ]         ║
-║   API Token (optional): [                                ]           ║
-║                                                                      ║
-║   [x] Save to configuration                                          ║
-║   [ ] Set as default server                                          ║
-║                                                                      ║
-║                        [Test Connection]                             ║
-║                                                                      ║
-╚══════════════════════════════════════════════════════════════════════╝
-```
-
-**CLI Setup Wizard Flow:**
-
-```
-User double-clicks {project_name}-cli:
-
-1. Check for config file (cli.yml)
-   ├─ Config exists with valid server URL?
-   │   └─ YES → Proceed to TUI/GUI app
-   └─ NO config or no server URL?
-       └─ Launch setup wizard
-
-2. Setup wizard:
-   a. Prompt for server URL
-   b. Test connection to server
-      ├─ Success → Save to config, proceed
-      └─ Fail → Show error, retry or exit
-   c. Optional: authenticate (if server requires)
-   d. Save configuration
-
-3. Launch full TUI/GUI application
-```
-
-
-**Platform-Specific Double-Click Behavior:**
-
-| Platform | Server | CLI |
-|----------|--------|-----|
-| **Windows** | Console opens, banner shown, runs in foreground | Console opens, setup wizard or TUI |
-| **macOS (Terminal)** | Banner shown, runs in foreground | Setup wizard or TUI |
-| **macOS (Finder)** | ⚠️ Opens Terminal briefly, closes | ⚠️ Opens Terminal briefly, closes |
-| **Linux (Terminal)** | Banner shown, runs in foreground | Setup wizard or TUI |
-| **Linux (File Manager)** | Depends on DE settings | Depends on DE settings |
-
-**macOS Finder Note:** Raw binaries don't persist when double-clicked from Finder. Users should either:
-1. Run from Terminal: `./projectname-cli`
-2. Use the `.app` bundle (if GUI build is available)
-3. Install via Homebrew and run from Terminal
-
-**Setup Wizard Implementation:**
-
-```rust
-// src/client/setup/wizard.rs
-
-use anyhow::Result;
-
-// run_setup_wizard launches interactive setup if no server configured
-pub async fn run_setup_wizard() -> Result<()> {
-    let cfg = config::load_cli_config();
-    if let Ok(cfg) = cfg {
-        if !cfg.server.primary.is_empty() {
-            // Config exists with server - skip wizard
-            return Ok(());
-        }
-    }
-
-    // Launch TUI setup wizard
-    let result = tui::run_setup_model().await?;
-
-    if result.cancelled {
-        return Err(anyhow::anyhow!("setup cancelled"));
-    }
-
-    // Save configuration
-    config::save_cli_config(&config::CLIConfig {
-        server: config::ServerConfig {
-            primary: result.server_url,
-            ..Default::default()
-        },
-        // ... other settings from wizard
-    })
-}
-
-// Called at CLI startup only
-pub async fn ensure_configured() -> Result<()> {
-    let cfg = config::load_cli_config().ok();
-    if cfg.as_ref().map_or(true, |c| c.server.primary.is_empty()) {
-        return run_setup_wizard().await;
-    }
-    Ok(())
-}
-```
+| **DisplayModeHeadless** | 4 | No display, no TTY and no command given | Runs headless (PART 4 → "Headless") |
 
 #### GUI Mode Requirements
 
@@ -13091,7 +12562,7 @@ pub async fn ensure_configured() -> Result<()> {
 | **BSD** | GTK4 or Qt6 | Same as Linux |
 
 ```rust
-// src/client/gui/mod.rs
+// src/ui/gui/mod.rs
 // GUI is conditionally compiled
 // Build with: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl --features gui
 
@@ -13259,7 +12730,7 @@ fn is_remote_session() -> bool {
 #### CLI Theme Configuration
 
 ```yaml
-# cli.yml - the one theme key ("Client Configuration Key Reference")
+# cli.yml - the one theme key ("cli.yml Key Reference")
 tui:
   # dark (default), light, system
   theme: dark
@@ -13268,7 +12739,7 @@ tui:
 #### TUI Styles from Palette
 
 ```rust
-// src/client/tui/styles.rs
+// src/ui/tui/styles.rs
 
 use ratatui::style::{Color, Modifier, Style};
 use crate::common::theme::TerminalPalette;
@@ -13311,7 +12782,7 @@ fn ansi_color(index: &str) -> Color {
 #### CLI Colored Output
 
 ```rust
-// src/client/cli/output.rs
+// src/ui/cli/output.rs
 
 use crate::common::theme::TerminalPalette;
 
@@ -13429,7 +12900,7 @@ fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
 **TUI uses `terminal::SizeMode` from common/terminal (see PART 8) for size detection.**
 
 ```rust
-// src/client/tui/layout.rs
+// src/ui/tui/layout.rs
 
 use crate::common::terminal;
 
@@ -13725,10 +13196,10 @@ When command arguments are provided:
 
 ```bash
 # Standard CLI output (your project)
-{project_name}-cli create --file notes.txt --expire 24h
-{project_name}-cli get abc123 --format json
-{project_name}-cli list --limit 10
-{project_name}-cli search --query "keyword"
+{project_name} create --file notes.txt --expire 24h
+{project_name} get abc123 --format json
+{project_name} list --limit 10
+{project_name} search --query "keyword"
 ```
 
 #### TUI Mode (Automatic)
@@ -13738,7 +13209,7 @@ When launched with no arguments in an interactive terminal:
 ```bash
 # Launch TUI (no arguments needed)
 # Opens TUI automatically
-{project_name}-cli
+{project_name}
 
 # TUI provides:
 # - Interactive menus
@@ -13750,347 +13221,12 @@ When launched with no arguments in an interactive terminal:
 
 **TUI Library:** Use `ratatui` + `crossterm` for TUI implementation.
 
-### Configuration
+#### cli.yml Key Reference
 
-#### Directory Structure
-
-**client runtime state is always user-scope. The CLI binary may be installed system-wide, but config/data/cache/logs MUST stay in the invoking user's XDG/profile directories.**
-
-The CLI binary:
-- Runs in the invoking user's context without privilege escalation
-- Uses user/home/profile directories exclusively, even if the invoking user happens to be root/Administrator
-- May be installed in a shared system PATH location (for example `/usr/local/bin`) so one binary is available to all users
-- Creates all directories and files itself (no external scripts/installers)
-- Sets permissions and ownership before creating any files
-- Works identically across all platforms (Linux, macOS, Windows)
-
-The client uses the same user directory structure as the server in user mode. This allows the client to share configuration with a locally running server when appropriate.
-
-##### Linux / macOS
-
-| Directory | Path | Purpose |
-|-----------|------|---------|
-| Config | `~/.config/{internal_org}/{internal_name}/` | Configuration files |
-| Config File | `~/.config/{internal_org}/{internal_name}/cli.yml` | CLI configuration |
-| Data | `~/.local/share/{internal_org}/{internal_name}/` | Persistent data |
-| Cache | `~/.cache/{internal_org}/{internal_name}/` | Temporary/cached data |
-| Logs | `~/.local/log/{internal_org}/{internal_name}/` | Log files |
-| Log File | `~/.local/log/{internal_org}/{internal_name}/cli.log` | CLI log output |
-
-##### Windows
-
-| Directory | Path | Purpose |
-|-----------|------|---------|
-| Config | `%APPDATA%\{internal_org}\{internal_name}\` | Configuration files |
-| Config File | `%APPDATA%\{internal_org}\{internal_name}\cli.yml` | CLI configuration |
-| Data | `%LOCALAPPDATA%\{internal_org}\{internal_name}\data\` | Persistent data |
-| Cache | `%LOCALAPPDATA%\{internal_org}\{internal_name}\cache\` | Temporary/cached data |
-| Logs | `%LOCALAPPDATA%\{internal_org}\{internal_name}\log\` | Log files |
-| Log File | `%LOCALAPPDATA%\{internal_org}\{internal_name}\log\cli.log` | CLI log output |
-
-##### Directory Usage
-
-| Directory | Contents | Backup? |
-|-----------|----------|---------|
-| Config | `cli.yml`, connection profiles, preferences | Yes |
-| Data | Downloaded data, local databases, saved items | Yes |
-| Cache | API response cache, temp files, thumbnails | No (recreatable) |
-| Logs | `cli.log`, debug logs | Optional |
-
-**NEVER use OS system directories for CLI runtime state:**
-- `/etc/{internal_org}/{internal_name}/` (Linux system config)
-- `/var/lib/{internal_org}/{internal_name}/` (Linux system data)
-- `/var/log/{internal_org}/{internal_name}/` (Linux system logs)
-- `C:\ProgramData\` (Windows system data)
-- Any other system-owned directory for CLI config/data/cache/logs
-
-**User-selected paths are the exception.** The ban covers the CLI's own default state locations. A path the user names with `--config` or `log.file` may be anywhere the invoking user can read (config) or write (log), including `/etc/...`, and does not move the CLI's state into a system directory. For such a path the CLI never escalates privileges, never changes its owner or mode, and never creates directories outside `{config_dir}` or `{log_dir}`. `--config` is read-only: a missing file outside `{config_dir}` is an error (a new file is created only inside `{config_dir}`); on Unix the CLI refuses a config file that is writable by group or others, and warns once when a file holding a token or password is readable by group or others. `log.file` takes an absolute path whose parent directory already exists and is writable (else the CLI warns once and logs to `{log_dir}/cli.log`); the CLI creates the file with mode `0600` and rotates it by the `log` settings.
-
-##### CLI Startup Sequence
-
-**The CLI binary handles ALL initialization. No external scripts, no installers, no manual setup.**
-
-On every startup, the CLI MUST:
-
-1. **Ensure directories exist** (create if missing):
-   ```
-   ├─ {config_dir}/           (~/.config/{internal_org}/{internal_name}/)
-   ├─ {data_dir}/             (~/.local/share/{internal_org}/{internal_name}/)
-   ├─ {cache_dir}/            (~/.cache/{internal_org}/{internal_name}/)
-   └─ {log_dir}/              (~/.local/log/{internal_org}/{internal_name}/)
-   ```
-
-2. **Set correct permissions** (user-only access):
-   - Directories: `0700` (rwx------)
-   - Config files: `0600` (rw-------)
-   - Log files: `0600` (rw-------)
-
-3. **Verify ownership** (current user):
-   - All directories and files owned by the invoking user account for that run
-   - Never require system ownership or privileged/system directories just because the invoking user is root/admin
-
-```rust
-// src/client/init.rs
-
-use std::fs;
-use std::path::Path;
-use anyhow::Result;
-
-// ensure_dirs creates all CLI directories with correct permissions.
-// Called on every startup before any file operations.
-pub fn ensure_dirs() -> Result<()> {
-    let dirs = [
-        paths::config_dir(),
-        paths::data_dir(),
-        paths::cache_dir(),
-        paths::log_dir(),
-    ];
-
-    for dir in &dirs {
-        fs::create_dir_all(dir)
-            .map_err(|e| anyhow::anyhow!("create dir {}: {}", dir.display(), e))?;
-        // Set permissions (platform-specific)
-        set_dir_permissions(dir)
-            .map_err(|e| anyhow::anyhow!("set permissions {}: {}", dir.display(), e))?;
-    }
-    Ok(())
-}
-
-// --- permissions_unix.rs ---
-// #[cfg(not(target_os = "windows"))]
-
-pub fn set_dir_permissions(dir: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    // Unix: ensure 0700 (user-only access)
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
-
-pub fn set_file_permissions(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    // Unix: ensure 0600 (user-only read/write)
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    Ok(())
-}
-
-// --- permissions_windows.rs ---
-// #[cfg(target_os = "windows")]
-
-pub fn set_dir_permissions(_dir: &Path) -> Result<()> {
-    // Windows: ACLs are inherited from parent by default in user directories
-    // %APPDATA% and %LOCALAPPDATA% already have user-only access
-    // No explicit ACL modification needed for user directories
-    Ok(())
-}
-
-pub fn set_file_permissions(_path: &Path) -> Result<()> {
-    // Windows: files inherit ACLs from directory
-    // For sensitive files, we could set explicit ACLs, but for user
-    // directories this is not needed as they inherit from %APPDATA%
-    Ok(())
-}
-
-// ensure_file creates parent dirs and sets permissions before writing.
-// MUST be called before any file creation.
-pub fn ensure_file(path: &Path) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)
-            .map_err(|e| anyhow::anyhow!("create parent dir: {}", e))?;
-    }
-    Ok(())
-}
-```
-
-**CLI initialization order:**
-1. Parse CLI flags
-2. Call `ensure_dirs()` - create all directories
-3. Load/create config file (`cli.yml`)
-4. Initialize logging (`cli.log`)
-5. Execute command
-
-##### Path Resolution (Rust)
-
-```rust
-// src/client/paths/mod.rs
-
-use std::path::PathBuf;
-
-const INTERNAL_ORG: &str = "{internal_org}";
-const INTERNAL_NAME: &str = "{internal_name}";
-
-// config_dir returns the CLI config directory
-pub fn config_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        let appdata = std::env::var("APPDATA").unwrap_or_default();
-        PathBuf::from(appdata).join(INTERNAL_ORG).join(INTERNAL_NAME)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let home = dirs::home_dir().unwrap_or_default();
-        home.join(".config").join(INTERNAL_ORG).join(INTERNAL_NAME)
-    }
-}
-
-// data_dir returns the CLI data directory
-pub fn data_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        let localappdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        PathBuf::from(localappdata).join(INTERNAL_ORG).join(INTERNAL_NAME).join("data")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let home = dirs::home_dir().unwrap_or_default();
-        home.join(".local").join("share").join(INTERNAL_ORG).join(INTERNAL_NAME)
-    }
-}
-
-// cache_dir returns the CLI cache directory
-pub fn cache_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        let localappdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        PathBuf::from(localappdata).join(INTERNAL_ORG).join(INTERNAL_NAME).join("cache")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let home = dirs::home_dir().unwrap_or_default();
-        home.join(".cache").join(INTERNAL_ORG).join(INTERNAL_NAME)
-    }
-}
-
-// log_dir returns the CLI log directory
-pub fn log_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        let localappdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        PathBuf::from(localappdata).join(INTERNAL_ORG).join(INTERNAL_NAME).join("log")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let home = dirs::home_dir().unwrap_or_default();
-        home.join(".local").join("log").join(INTERNAL_ORG).join(INTERNAL_NAME)
-    }
-}
-
-// config_file returns the CLI config file path
-pub fn config_file() -> PathBuf {
-    config_dir().join("cli.yml")
-}
-
-// log_file returns the CLI log file path
-pub fn log_file() -> PathBuf {
-    log_dir().join("cli.log")
-}
-```
-
-#### --config Flag (Config File Selection)
-
-**The `--config` flag loads a specific config file instead of the default `cli.yml`.**
-
-| Input | Resolution |
-|-------|------------|
-| `--config test` | `{config_dir}/test.yml` |
-| `--config dev.yml` | `{config_dir}/dev.yml` |
-| `--config test.yaml` | `{config_dir}/test.yaml` |
-| `--config ~/testing/app.yml` | Absolute path: `~/testing/app.yml` |
-| `--config /etc/myapp/prod.yml` | Absolute path: `/etc/myapp/prod.yml` |
-| (not specified) | Default: `{config_dir}/cli.yml` |
-
-**Resolution rules:**
-1. If path is absolute (starts with `/` or `~`) → expand, then check extension
-2. If path is relative → resolve relative to `{config_dir}`
-3. If extension is `.yml` or `.yaml` → use as-is
-4. If no extension → auto-detect: check `.yml` first, then `.yaml`, default to `.yml`
-5. File must exist or error (a new config is created only inside `{config_dir}`, defaulting to `.yml`; a path outside it must already exist). An absolute path may name a system location such as `/etc/myapp/prod.yml`: it is read-only for the CLI (see "User-selected paths are the exception")
-
-```rust
-// resolve_config_path resolves --config flag to absolute path
-fn resolve_config_path(config_flag: &str) -> anyhow::Result<PathBuf> {
-    if config_flag.is_empty() {
-        // Default: cli.yml
-        return Ok(paths::config_file());
-    }
-
-    let config_flag = if config_flag.starts_with("~/") {
-        let home = dirs::home_dir().unwrap_or_default();
-        home.join(&config_flag[2..])
-    } else {
-        PathBuf::from(config_flag)
-    };
-
-    // Absolute path - check extension detection
-    if config_flag.is_absolute() {
-        return Ok(resolve_yaml_extension(&config_flag));
-    }
-
-    // Relative path - resolve to configdir
-    let path = paths::config_dir().join(&config_flag);
-
-    Ok(resolve_yaml_extension(&path))
-}
-
-// resolve_yaml_extension auto-detects .yml or .yaml extension
-// If no extension provided, checks for existing .yml then .yaml
-// Defaults to .yml if neither exists (for new configs)
-fn resolve_yaml_extension(path: &Path) -> PathBuf {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-
-    // Already has yaml extension - use as-is
-    if ext == "yml" || ext == "yaml" {
-        return path.to_path_buf();
-    }
-
-    // No extension - auto-detect
-    if ext.is_empty() {
-        // Check .yml first
-        let yml = path.with_extension("yml");
-        if yml.exists() {
-            return yml;
-        }
-        // Check .yaml second
-        let yaml = path.with_extension("yaml");
-        if yaml.exists() {
-            return yaml;
-        }
-        // Default to .yml for new configs
-        return path.with_extension("yml");
-    }
-
-    // Non-yaml extension - use as-is (user knows what they're doing)
-    path.to_path_buf()
-}
-```
-
-**Example usage:**
-```bash
-# Use different configs for different environments
-# Uses ~/.config/.../dev.yml
-{project_name}-cli --config dev list
-# Uses ~/.config/.../staging.yml
-{project_name}-cli --config staging list
-# Uses absolute path
-{project_name}-cli --config ~/work/prod.yml list
-
-# Config profiles allow different servers/tokens without flags
-# dev.yml:     server.primary: https://dev.example.com, auth.token: dev-token
-# staging.yml: server.primary: https://staging.example.com, auth.token: staging-token
-```
-
-#### Client Configuration Key Reference
-
-**This is the single definition of every `cli.yml` key and default. The `cli.yml` example, the environment table, the flag tables and every other mention agree with it, and when one differs, this table wins.** `cli.yml` is the client's own file and its own namespace: `server.*` here names the REMOTE server the client talks to (it is not the server's `server.*` identity section), and nothing in this table is ever read from `server.yml`. Keys follow the same level rule as `server.yml`.
+**This is the single definition of every `cli.yml` key and default. The `cli.yml` example, the environment table, the flag tables and every other mention agree with it, and when one differs, this table wins.** `cli.yml` is the interface preference file and its own namespace: `server.*` here names the REMOTE server the client talks to (it is not the server's `server.*` identity section), and nothing in this table is ever read from `server.yml`. Keys follow the same level rule as `server.yml`.
 
 | Key | Default | Flag | Environment | Description |
 |-----|---------|------|-------------|-------------|
-| `server.primary` | `""` | `--server` | `{PROJECT_NAME}_SERVER_PRIMARY`, `DOMAIN` + `PORT` | The server URL ("Server Address Resolution"); the flag saves it only while the key is empty or invalid ("Server Address Resolution") |
-| `server.api_version` | `v1` | - | - | API version prefix; must match the server |
-| `server.timeout` | `30s` | - | `{PROJECT_NAME}_SERVER_TIMEOUT` | Request timeout |
-| `server.retry` | `3` | - | - | Retries after the first attempt (`3` means at most 4 attempts) of an idempotent request that failed with a network error or `408`, `429`, `502`, `503`, `504` ("Retry scope", PART 9); a non-idempotent `POST` only when it provably never reached the peer (DNS failure, connection refused, TLS failure before the request is written) |
-| `server.retry_delay` | `1s` | - | - | Base of the exponential backoff: the wait before retry n is the delay times 2^(n-1), capped at 30 seconds, with jitter; a `Retry-After` header wins ("Retry scope", PART 9) |
-| `auth.token` | `""` | `--token` | `{PROJECT_NAME}_TOKEN`, `TOKEN` | API token; the flag saves it only under "Token validity and replacement" ("Authentication"), and an environment token is never saved |
-| `auth.token_file` | `""` | `--token-file` | - | File holding the token; a relative path resolves under `{config_dir}` |
 | `output.format` | `table` | `--format` | `{PROJECT_NAME}_OUTPUT_FORMAT` | `table`, `json` or `plain` |
 | `output.color` | `auto` | `--color` | `{PROJECT_NAME}_OUTPUT_COLOR` | `auto`, or any truthy or falsey value |
 | `output.emoji` | unset | - | `{PROJECT_NAME}_OUTPUT_EMOJI` | Truthy or falsey forces emojis on or off; unset is automatic |
@@ -14106,10 +13242,6 @@ fn resolve_yaml_extension(path: &Path) -> PathBuf {
 | `log.file` | `""` | - | - | Log file; empty is `{log_dir}/cli.log` |
 | `log.rotate` | `weekly,50MB` | - | - | Rotation policy, the server's default for every non-access log |
 | `log.keep` | `none` | - | - | Rotated files kept |
-| `cache.enabled` | `true` | - | - | Response caching |
-| `cache.ttl` | `5m` | - | - | Cache lifetime |
-| `cache.max_size` | `100MB` | - | - | Cache size cap |
-| `update.auto` | `false` | `--update yes` (one run) | - | `true` installs updates silently in non-interactive runs; there is no `check_interval` key, the client checks once per invocation |
 | `debug` | `false` | `--debug` | `{PROJECT_NAME}_DEBUG` | Debug output |
 | `defaults.lang` | `auto` | `--lang` | - | Output language; `auto` detects it from `LANG` |
 | `defaults.{flag}` | per flag | the project flag of that name | - | The default of a project-specific flag (`defaults.public`, `defaults.expire`, `defaults.limit`); a project adds one row per flag |
@@ -14117,7 +13249,6 @@ fn resolve_yaml_extension(path: &Path) -> PathBuf {
 **Rules for this table:**
 - A key without a flag has no flag, and a key without an environment variable has none: the environment table in "cli.yml Configuration" is the complete list.
 - Every flag with a stored default has a key here ("Flag Defaults from Config"); the exceptions are the flags that name a file, a profile or a one-run action (`--config`, `--shell`, `--help`, `--version`).
-- The client never writes `auth.token`, `server.primary` or any other key silently, except the documented cases: the flag rule in the rows above and the owner token ("Authentication").
 
 #### cli.yml Configuration
 
@@ -14125,27 +13256,6 @@ fn resolve_yaml_extension(path: &Path) -> PathBuf {
 
 ```yaml
 # ~/.config/{internal_org}/{internal_name}/cli.yml
-# client configuration - ALL options with defaults
-server:
-  # Empty: the embedded OfficialSite when its /api/autodiscover answers as this project ("Server Address Resolution")
-  # With that empty too, an interactive CLI prompts and noninteractive use requires an explicit connection URL
-  primary: ""
-  # API version prefix (default: v1, must match server)
-  api_version: v1
-  # Request timeout (match server default)
-  timeout: 30s
-  # Retry attempts for a transient failure of an idempotent request
-  retry: 3
-  # Base of the exponential backoff (doubles each attempt, at most 30s)
-  retry_delay: 1s
-
-# Authentication
-auth:
-  # API token (see PART 11)
-  token: ""
-  # Read token from file instead
-  token_file: ""
-
 # Output preferences
 output:
   # table, json or plain (the same set as the --format flag)
@@ -14188,20 +13298,6 @@ log:
   # Rotated files to keep (the server's default)
   keep: none
 
-# Cache
-cache:
-  # Enable response caching
-  enabled: true
-  # Cache TTL (5 minutes)
-  ttl: 5m
-  # Max cache size
-  max_size: 100MB
-
-# Self-update (see "CLI Auto-Update")
-update:
-  # false: interactive runs prompt, non-interactive runs only report; true: non-interactive runs update silently
-  auto: false
-
 # Debug
 # Enable debug mode (same as --debug)
 debug: false
@@ -14230,240 +13326,11 @@ defaults:
 
 | Variable | Config key |
 |----------|------------|
-| `{PROJECT_NAME}_SERVER_PRIMARY` | `server.primary` |
-| `{PROJECT_NAME}_SERVER_TIMEOUT` | `server.timeout` |
-| `{PROJECT_NAME}_TOKEN` | `auth.token` (never saved to `cli.yml`) |
-| `DOMAIN` | The server host, or a full URL, when `{PROJECT_NAME}_SERVER_PRIMARY` is unset: a host becomes `https://{DOMAIN}`, or `https://{DOMAIN}:{PORT}` with `PORT` (`http://` when `PORT` is `80`); never saved. The same names the server's own container uses, so a CLI in the same compose project or CI job reaches it with no extra variable |
-| `PORT` | The port for `DOMAIN` (ignored without `DOMAIN` or when `DOMAIN` is a full URL) |
-| `TOKEN` | `auth.token` when `{PROJECT_NAME}_TOKEN` is unset (never saved to `cli.yml`) |
 | `{PROJECT_NAME}_OUTPUT_FORMAT` | `output.format` |
 | `{PROJECT_NAME}_OUTPUT_COLOR` | `output.color` |
 | `{PROJECT_NAME}_OUTPUT_EMOJI` | `output.emoji` |
 | `{PROJECT_NAME}_DEBUG` | `debug` |
 
-**`{PROJECT_NAME}_SERVER_PRIMARY` or `DOMAIN`?** Both name the server for ONE run and neither is ever saved. `{PROJECT_NAME}_SERVER_PRIMARY` is this project's own variable: a full URL, checked before `DOMAIN`, for choosing this project's server explicitly (a CI job that talks to several projects). `DOMAIN` (with `PORT`) is the generic name the SERVER reads for its own host: a host or a full URL, checked after `{PROJECT_NAME}_SERVER_PRIMARY`, so a CLI in the same container, compose project or CI job as the server finds it with no extra variable. Because `DOMAIN` is generic, a value set for another tool may point elsewhere: the `/api/autodiscover` check rejects a host that does not answer as this project and names it in the error. `TOKEN` is the same pair for the token: `{PROJECT_NAME}_TOKEN` first, `TOKEN` second.
-
-#### Server Address Resolution
-
-**Priority order (highest to lowest):**
-
-1. `--server` flag (if provided)
-2. `{PROJECT_NAME}_SERVER_PRIMARY` environment variable (if set; nothing is saved)
-3. `DOMAIN`, with `PORT` when set (the container and CI/CD variables, "Environment variables"; nothing is saved)
-4. `server.primary` in `cli.yml` (if set)
-5. The embedded `OfficialSite` ("OfficialSite usage")
-6. Interactive CLI: the setup wizard; noninteractive use: fail with setup instructions
-
-**Every candidate is checked with `GET {url}/api/autodiscover`** (the endpoint exists for exactly this: CLI, agents and joining nodes). The URL is this project's server only when the answer is this project's discovery document (`ok: true` and its `name` is `{project_name}`); a repository page, another site, an HTML error or no answer means it is not the server. An explicit source (`--server`, a variable) that fails the check is an error naming it; a configured or default source that fails is skipped and the next one is tried; when none is left, an interactive CLI opens the setup wizard and noninteractive use fails naming every URL tried. A URL is saved only after it passed the check.
-
-**Behavior:**
-
-| Scenario | Result |
-|----------|--------|
-| `--server` flag used | Use that server, **save to `server.primary` in cli.yml** |
-| `{PROJECT_NAME}_SERVER_PRIMARY` set (and no `--server`) | Use that server; nothing is saved |
-| `DOMAIN` (and `PORT`) set | Use that server; nothing is saved |
-| `server.primary` in cli.yml | Use configured primary server |
-| Only the embedded `OfficialSite` is left and it passes the check | Use it; nothing is saved (the setup wizard may offer to) |
-| No server URL resolves and CLI has an interactive TTY | The setup wizard: ask for a URL, check it with `/api/autodiscover`, then save to `server.primary` only if that value is empty or invalid |
-| No server URL resolves in noninteractive use | Fail with setup instructions; require `--server`, `{PROJECT_NAME}_SERVER_PRIMARY`, `DOMAIN`, `server.primary` or an `OfficialSite` that passes the check |
-
-**Config save rule: Validate everything, only save valid, never clear valid.**
-
-```rust
-// save_if_empty saves value to config only if current is empty and new is valid
-fn save_if_empty(
-    current: &str,
-    new_value: &str,
-    validate: impl Fn(&str) -> bool,
-) -> anyhow::Result<String> {
-    if new_value.is_empty() {
-        return Ok(current.to_string());
-    }
-    if !validate(new_value) {
-        return Err(anyhow::anyhow!("invalid value: {}", new_value));
-    }
-    if current.is_empty() {
-        // Save to config (empty or invalid current is replaced)
-        return Ok(new_value.to_string());
-    }
-    // Use for session, don't save (current preserved)
-    Ok(new_value.to_string())
-}
-```
-
-| Principle | Rule |
-|-----------|------|
-| **Validate everything** | Always validate before use or save |
-| **Only save valid** | Never save invalid values to config |
-| **Never clear valid** | Don't overwrite existing valid config |
-
-**No server URL resolves:** when no candidate of "Server Address Resolution" (the embedded `OfficialSite` included) passes the `/api/autodiscover` check, the interactive CLI opens the setup wizard and saves a checked answer only when `server.primary` is empty or invalid. Noninteractive use fails with setup instructions and never prompts.
-
-**Help behavior:** `--help` shows the embedded `OfficialSite` as the `--server` default when it is set (it is still checked with `/api/autodiscover` before use, "Server Address Resolution"), and no default when it is empty. Never derive a connection URL from `{project_name}`, the org, an FQDN guess or a git remote.
-
-**Public-site metadata as the default server.** `site.txt`, `OFFICIAL_SITE` and IDEA.md `official_site` are public-site metadata; embedded as `OfficialSite`, the value is also the LAST candidate of "Server Address Resolution", used only when its `/api/autodiscover` answers as this project. Connection URLs otherwise come from `--server`, `{PROJECT_NAME}_SERVER_PRIMARY`, `DOMAIN`/`PORT` and `server.primary`. If none passes the check, the interactive CLI opens the setup wizard and saves a checked URL only when `server.primary` is empty or invalid; noninteractive use fails with setup instructions.
-
-**What official-site metadata affects:**
-- README.md and documentation links/examples when a public URL is explicitly supplied
-- Build metadata that explicitly consumes `site.txt` or `OFFICIAL_SITE`; these values never configure CLI or Agent server connections
-
-**What official-site metadata does NOT affect:**
-- CLI or Agent server connection defaults
-- Docker labels (use `{project_org}`, `{project_name}`, `{fqdn}`)
-- Runtime connection behavior
-
-For public-site metadata, use a URL explicitly supplied by the user. `site.txt` may override documentation URL examples; embedded as `OfficialSite`, it is the CLI and agent default server only when its `/api/autodiscover` answers as this project ("OfficialSite usage"). If no public URL is supplied, leave the metadata unset.
-
-**Metadata rule:** `site.txt` and IDEA.md `official_site` have documentation/build metadata roles and may differ. Do not change either value merely to make them match, and never use either as a server connection URL.
-
-**Public project URL metadata:** If IDEA.md `official_site` is unset, ask whether to include the exact source-repository URL or public project homepage. It may be a repository URL; allow the user to leave it unset. Never invent a URL. This value configures the CLI and agent connection only as the conditional, last candidate of "Server Address Resolution", used when its `/api/autodiscover` answers as this project.
-
-### Standard Flags
-
-#### Universal Flags (ALL Binaries)
-
-| Flag | Short | Description |
-|------|-------|-------------|
-| `--help` | `-h` | Show help |
-| `--version` | `-v` | Show version |
-| `--color {auto\|on\|off}` | — | Color output (default: auto, respects `NO_COLOR`) |
-| `--lang CODE` | — | Language for output (default: auto-detect from `LANG` env) |
-
-**Only `-h` and `-v` have short forms. Everything else is long-form only.**
-
-- **No escalation** — help at every level (main, subcommand, nested) must never call `sudo`, require root/admin, or check privilege state; exit immediately with the help text.
-
-#### Boolean/Truthy-Falsey Handling (CLI)
-
-**The CLI binary uses the SAME truthy/falsey parsing as the server.**
-
-See PART 5: Boolean Handling for the complete implementation.
-
-| Truthy | Falsey |
-|--------|--------|
-| `true`, `yes`, `on`, `1`, `always`, `enable`, `enabled` | `false`, `no`, `off`, `0`, `never`, `none`, `disable`, `disabled` (the common words; PART 5 holds the complete list) |
-
-**Usage in flags:**
-```bash
-# Boolean flag (true)
-{project_name}-cli --public
-# Explicit truthy
-{project_name}-cli --public=yes
-# Explicit falsey
-{project_name}-cli --public=no
-# Falsey = no expiration
-{project_name}-cli --expire=0
-# Falsey = no expiration
-{project_name}-cli --expire=disabled
-```
-
-**Config file (cli.yml):**
-```yaml
-tui:
-  # Truthy
-  mouse: yes
-  # Falsey
-  unicode: no
-update:
-  # Truthy
-  auto: enabled
-```
-
-**ALL boolean inputs MUST use the helpers of "Boolean Handling" (`config::parse_bool_or_default()` for configuration input (files, environment variables, flags), `config::parse_bool()` for request input, and `config::is_truthy()` / `config::is_falsy()` only where an empty or invalid value simply means no), never `str::parse::<bool>()`.**
-
-#### Common Optional Flags (if needed)
-
-| Flag | When to Include |
-|------|-----------------|
-| `--server` | Always: the server URL for this run ("Server Address Resolution"); an embedded official site only supplies the default |
-| `--token` | Authenticated operations |
-| `--config` | Multiple config profiles |
-| `--format` | Output format: `json`, `table` or `plain` (the one canonical format flag) |
-| `--debug` | Debug mode |
-
-#### Flag Argument Syntax (ALL Binaries)
-
-**All binaries accept BOTH `=` and space for flag values:**
-```
---{flag}={value}    # Equals syntax
---{flag} {value}    # Space syntax
-```
-
-**Examples:**
-```bash
---public=yes    OR  --public yes
---expire=24h    OR  --expire 24h
---limit=10      OR  --limit 10
---format=json   OR  --format json
---color=on  OR  --color on
-```
-
-#### Project-Specific Flags (by service type)
-
-**Search/Query CLI (minimal flags):**
-```bash
-# Args ARE the search - no flags needed for basic use
-# Search
-{project_name}-cli rust tutorials
-# With limit
-{project_name}-cli --limit 10 rust
-# JSON output
-{project_name}-cli --format json rust
-```
-
-**Pastebin/Content CLI:**
-```bash
-# Smart detection handles input, flags for metadata
-# File (detected), uses defaults
-{project_name}-cli notes.txt
-# Public paste
-{project_name}-cli notes.txt --public yes
-# Private (requires auth)
-{project_name}-cli notes.txt --public no
-# Unlisted (default)
-{project_name}-cli notes.txt --public unlisted
-# Expiration
-{project_name}-cli notes.txt --expire 24h
-# Syntax highlight
-{project_name}-cli notes.txt --syntax python
-# Author name
-{project_name}-cli notes.txt --author "John"
-```
-
-**API/Data CLI:**
-```bash
-# Resource-specific flags
-# Get by ID
-{project_name}-cli get abc123
-# Pagination
-{project_name}-cli list --limit 20 --offset 0
-# Dangerous ops need confirm
-{project_name}-cli delete abc123 --force
-```
-
-#### Client Flag Reference
-
-**The flags of `{project_name}-cli`. Each flag appears here with the key that holds its default, and the table in "Client Configuration Key Reference" lists the same pairs from the key side.**
-
-| Flag | Short | Config key | Notes |
-|------|-------|------------|-------|
-| `--help` | `-h` | - | Stdout, exit `0`; never opens the TUI |
-| `--version` | `-v` | - | Stdout, exit `0`; never opens the TUI |
-| `--shell completions [SHELL]` | - | - | Prints the completion script |
-| `--shell init [SHELL]` | - | - | Prints the eval-ready wrapper |
-| `--server URL` | - | `server.primary` | One run; saved only while the key is empty or invalid |
-| `--token TOKEN` | - | `auth.token` | One run; saved only under "Token validity and replacement" ("Authentication") |
-| `--token-file FILE` | - | `auth.token_file` | One run; never saved |
-| `--config NAME` | - | - | A config PROFILE (a name or a path, "--config Flag (Config File Selection)"); the server and agent `--config DIR` is a directory, a different meaning on purpose |
-| `--format FORMAT` | - | `output.format` | `table`, `json` or `plain`; the one canonical format flag |
-| `--color {auto\|on\|off}` | - | `output.color` | Default `auto`, respects `NO_COLOR` |
-| `--lang CODE` | - | `defaults.lang` | Default `auto` |
-| `--debug` | - | `debug` | Debug output |
-| `--update [check\|yes]` | - | `update.auto` | `check` reports only; `yes` installs without prompting for this run |
-| project flags | - | `defaults.{flag}` | Added per project, one `defaults` key each |
-
-**The client has NO `--port`, `--address`, `--data`, `--log`, `--mode`, `--tui`, `--cli`, `--gui`, `--output`, `--verbose` or `--status` flag as a global flag; a project command that sends a request body (a command IDEA.md declares) may take its own `--data FILE` option, which names that JSON body and never a directory.** Only `-h` and `-v` have short forms.
 
 #### Flag Defaults from Config
 
@@ -14491,16 +13358,6 @@ defaults:
 3. Hardcoded default
 
 A project default has no environment variable unless the project adds an exact row for it to the client's environment table; there is no generic `{PROJECT_NAME}_*` mapping.
-
-#### Flag Guidelines
-
-| Rule | Description |
-|------|-------------|
-| **Minimize flags** | Smart detection > explicit flags |
-| **Config defaults** | Every flag has config equivalent |
-| **No redundant flags** | If detectable, don't require flag |
-| **Value flags** | `--public unlisted` not `--unlisted` |
-| **Confirmation** | Destructive ops: `--force` or interactive confirm |
 
 #### Shell Completions (Built-in, NON-NEGOTIABLE)
 
@@ -14558,18 +13415,18 @@ eval "$({project_name} --shell init bash)"
 ```bash
 # Explicit shell specification
 {project_name} --shell completions bash > ~/.local/share/bash-completion/completions/{project_name}
-{project_name}-cli --shell completions zsh > ~/.zsh/completions/_{project_name}-cli
+{project_name} --shell completions zsh > ~/.zsh/completions/_{project_name}
 {project_name} --shell completions powershell > ~/Documents/PowerShell/completions/{project_name}.ps1
 
 # Auto-detect shell (omit SHELL argument)
 {project_name} --shell completions > ~/completions/{project_name}
 # auto-detect, print init
-{project_name}-cli --shell init
+{project_name} --shell init
 # auto-detect in eval
 eval "$({project_name} --shell init)"
 
 # Specific shell init
-eval "$({project_name}-cli --shell init bash)"
+eval "$({project_name} --shell init bash)"
 {project_name} --shell init fish | source
 ```
 
@@ -14579,7 +13436,7 @@ eval "$({project_name}-cli --shell init bash)"
 # server (auto-detect)
 eval "$({project_name} --shell init)"
 # client (auto-detect)
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 ```
 
 **Why built-in (not separate files):**
@@ -14664,88 +13521,9 @@ fn print_init(shell: &str, binary_name: &str) {
 }
 ```
 
-#### --help Output
-
-```bash
-$ {project_name}-cli --help
-{project_name}-cli {project_version} - CLI for {project_name}
-
-Usage:
-  {project_name}-cli [args] [flags]
-  # TUI mode (no args)
-  {project_name}-cli
-
-Flags:
--h, --help                             - Show help
--v, --version                          - Show version
---shell completions [SHELL]            - Print shell completions (auto-detect if SHELL omitted)
---shell init [SHELL]                   - Print shell init command (auto-detect if SHELL omitted)
---shell --help                         - Show shell integration help
-
---server URL                           - Server URL (default: from config)
---token TOKEN                          - API token for authentication
---token-file FILE                      - Read token from file
---config NAME                          - Config profile name (default: cli.yml)
---format FORMAT                        - Output format: table, json or plain (default: from config)
---debug                                - Debug output
---update [check|yes]                   - Check for or install a client update
---color {auto|on|off}                  - Color output (default: auto)
---lang CODE                            - Language for output (default: auto)
-
-  {project-specific flags listed here}
-
-Shells: completions for bash, zsh, fish, powershell, pwsh; init for those and also sh, dash, ksh (sh, dash and ksh have no programmable completion, so `completions` with them is a usage error, exit 2)
-
-Run without arguments for interactive TUI mode.
-Run '{project_name}-cli <flag> --help' (for example `--shell --help`) for detailed help on any command flag.
-
-Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this binary can return):
-65  invalid input data              66  input not found
-69  server unreachable              74  I/O error
-75  temporary failure, retry        77  permission denied or invalid token
-78  configuration cannot be used
-```
-
-**If user renames binary:**
-```bash
-$ mypaste --help
-# Shows actual binary name
-mypaste {project_version} - client for {project_name} API
-
-Usage:
-  # Shows actual binary name
-  mypaste [command] [flags]
-...
-```
-
-#### --version Output
-
-**MUST match server `--version` format. Shows ACTUAL binary name:**
-
-```bash
-$ {project_name}-cli --version
-{project_name}-cli {project_version} ({short_commit})
-Built: {build_date}
-Rust: {rust_version}
-OS/Arch: {target}
-
-# If renamed, the first line shows the actual name and the other lines are unchanged:
-$ mypaste --version
-mypaste {project_version} ({short_commit})
-```
-
-Same format as server:
-```bash
-$ pastebin --version
-pastebin {project_version} ({short_commit})
-Built: {build_date}
-Rust: {rust_version}
-OS/Arch: {target}
-```
-
 ### Commands
 
-**clients have project-specific commands only.** No standard commands required.
+**Project commands work alongside the binary's own flags.** No standard commands required.
 
 Example commands (project-dependent):
 - `create`, `get`, `list`, `delete` (pastebin)
@@ -14754,317 +13532,16 @@ Example commands (project-dependent):
 
 **Notes:**
 - Version and help are FLAGS (`--version`/`-v`, `--help`/`-h`), NOT commands
-- No `config` command - edit `cli.yml` directly or use `--server`/`--token` flags
+- No `config` command - edit `cli.yml` directly
 - No `tui` command - TUI launches automatically when no arguments provided
 - Config file (`cli.yml`) is auto-created on first run with sane defaults
-
-### Authentication
-
-**Authentication requirements are PROJECT-DEPENDENT and ROUTE-DEPENDENT.**
-
-| Auth Type | When Used |
-|-----------|-----------|
-| None | Public endpoints (e.g., `GET /api/{api_version}/pastes/{id}`) |
-| Owner primary token | Owner-scoped protected endpoints and token management |
-| Owner linked token | The same owner's protected endpoints, limited by its `read` or `read-write` scope; no token management |
-| Operator token (`server.token`) | Server-wide operator routes and maintenance actions; the same configured credential also authenticates the admin login when the project implements the admin panel |
-
-**Token Storage:**
-- Stored in `cli.yml` under `auth.token` (or `auth.token_file` to read from a file)
-- `--token` applies to the current run; it is saved only under "Token validity and replacement" below
-- Environment variable: `{PROJECT_NAME}_TOKEN` (does NOT save to config)
-- **An issued token is kept (the CLI counterpart of the web owner cookie).** When a command runs with no token and the server issues one in its response (the `owner_token` of a creation made without a token), the CLI saves it to `auth.token` of the `cli.yml` in use (mode `0600`, created when missing) and says so ONCE on stderr (`Saved your owner token to {path}`); every later command sends it, so everything created from this machine belongs to ONE owner and a second creation never issues a second owner. It is not saved when `--token`, `--token-file` or `{PROJECT_NAME}_TOKEN` supplied this run's token (that token is used instead), and it never overwrites a non-empty `auth.token`. A command whose result shows a token (`Delete token: …`) shows the saved one, labelled as saved, never a new one per run. Test: two creations through the CLI with an empty `cli.yml` produce ONE owner and the same token
-
-**Token validity and replacement.** A configured token is invalid only when its syntax is invalid or the selected server's `GET /api/{api_version}/server/auth/check` returns `401`; `200` means valid. A timeout, network failure, `5xx` or any other response is indeterminate and MUST NOT authorize replacing a non-empty configured token. Validate a supplied `--token` against the same endpoint before persisting it; persist only after a `200`, and replace a non-empty token only after the existing token returned `401`. An indeterminate check leaves config unchanged while the supplied value may be used for the current command.
-
-**Priority (highest to lowest): the one list "Token sources (priority order)" under "API Token Authentication"** (`--token`, `--token-file`, `{PROJECT_NAME}_TOKEN` then `TOKEN`, `auth.token`, `auth.token_file`, the token file).
-- `--token` is saved only under "Token validity and replacement" above; `--token-file` is read for that one run and is never saved; the environment variable never saves.
-- A token supplied by any of these sources means the server issues no `owner_token`, so there is nothing to save; an issued token is saved only when no source supplied one.
-
-### HTTP Client Identity
-
-#### User-Agent Rule
-
-**The CLI binary can be renamed by users, but the User-Agent MUST always use the original project name.**
-
-| Aspect | Uses Filename | Uses Original Name |
-|--------|---------------|-------------------|
-| Display in `--help` | ✓ | |
-| Display in `--version` | ✓ | |
-| Error messages | ✓ | |
-| **Config file path** | | ✓ |
-| **User-Agent header** | | ✓ |
-
-**Why?** The server uses User-Agent to identify client types for:
-- Client-specific rate limits
-- Client-specific settings/features
-- Analytics and usage tracking
-- Version compatibility checks
-
-#### User-Agent Format
-
-```
-{project_name}-cli/{version}
-```
-
-**Examples (User-Agent uses compiled project name, not binary name):**
-
-| Binary Name | User-Agent Header |
-|-------------|-------------------|
-| `{project_name}-cli` | `{project_name}-cli/1.2.3` |
-| `mypaste` (renamed by user) | `{project_name}-cli/1.2.3` |
-| `pb` (renamed by user) | `{project_name}-cli/1.2.3` |
-
-#### Implementation
-
-The project name is compiled into the binary at build time:
-
-```rust
-// Set at build time via env! macro or build.rs
-// set via build.rs or --cfg
-const PROJECT_NAME: &str = env!("PROJECT_NAME");
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-// get_user_agent returns the fixed User-Agent regardless of binary name
-pub fn get_user_agent() -> String {
-    format!("{}-cli/{}", PROJECT_NAME, VERSION)
-}
-
-// get_binary_name returns the actual executable name (for display)
-pub fn get_binary_name() -> String {
-    std::env::args().next()
-        .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_default()
-}
-```
-
-**Build command (CI/CD injects version from git tag):**
-```bash
-# VERSION comes from git tag (see PART 6/PART 7 for version handling)
-cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
-```
-
-#### Server-Side Client Detection
-
-The server can use the User-Agent to apply client-specific behavior:
-
-```rust
-fn get_client_type(headers: &HeaderMap) -> &'static str {
-    let ua = headers.get("User-Agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if ua.starts_with(&format!("{}-cli/", PROJECT_NAME)) {
-        return "cli";
-    }
-    if ua.contains("Mozilla") || ua.contains("Chrome") {
-        return "browser";
-    }
-    "api"
-}
-```
-
-### URL Encoding
-
-**ALL user input in URLs MUST be encoded. NEVER construct URLs with raw user input.**
-
-#### URL Encoding Functions (Reusable)
-
-```rust
-// src/common/urlutil/encode.rs
-
-use url::Url;
-use std::collections::HashMap;
-
-// build_api_url constructs a properly encoded API URL
-// ALWAYS use this function - NEVER format! with user input
-pub fn build_api_url(
-    base_url: &str,
-    path: &str,
-    path_params: &HashMap<&str, &str>,
-    query_params: &HashMap<&str, &str>,
-) -> String {
-    let mut url = match Url::parse(base_url) {
-        Ok(u) => u,
-        Err(_) => return String::new()
-    };
-
-    // Build path with encoded parameters
-    let mut encoded_path = path.to_string();
-    for (key, value) in path_params {
-        let placeholder = format!("{{{}}}", key);
-        encoded_path = encoded_path.replace(&placeholder, &urlencoding::encode(value));
-    }
-
-    let base_path = url.path().trim_end_matches('/').to_string();
-    url.set_path(&format!("{}{}", base_path, encoded_path));
-
-    // Add query parameters (properly encoded)
-    if !query_params.is_empty() {
-        let mut pairs = url.query_pairs_mut();
-        for (key, value) in query_params {
-            pairs.append_pair(key, value);
-        }
-    }
-
-    url.to_string()
-}
-
-// encode_path_segment encodes a single path segment
-// Use for: slugs, resource IDs, filenames
-pub fn encode_path_segment(segment: &str) -> String {
-    urlencoding::encode(segment).into_owned()
-}
-
-// encode_query_value encodes a query parameter value
-// Use for: search terms, filter values, pagination
-pub fn encode_query_value(value: &str) -> String {
-    urlencoding::encode(value).into_owned()
-}
-
-// build_query_string builds an encoded query string from map
-pub fn build_query_string(params: &HashMap<&str, &str>) -> String {
-    params.iter()
-        .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
-        .collect::<Vec<_>>()
-        .join("&")
-}
-```
-
-#### Usage Examples
-
-```rust
-// NEVER do this - injection vulnerability!
-let bad_url = format!("{}/api/{api_version}/items/{}/details", server_url, item_id);
-
-// ALWAYS do this - properly encoded
-let good_url = urlutil::build_api_url(
-    &server_url,
-    "/api/{api_version}/items/{id}/details",
-    &[("id", item_id.as_str())].into_iter().collect(),
-    &HashMap::new(),
-);
-
-// With query parameters
-let search_url = urlutil::build_api_url(
-    &server_url,
-    "/api/{api_version}/search",
-    &HashMap::new(),
-    &[
-        ("q", search_term.as_str()),
-        ("limit", "10"),
-        ("lang", language.as_str()),
-    ].into_iter().collect(),
-);
-
-// For single segments
-let path = format!("/api/{api_version}/items/{}/details", urlutil::encode_path_segment(&item_id));
-```
-
-#### What MUST Be Encoded
-
-| Input Type | Encoding Function | Example |
-|------------|-------------------|---------|
-| **Resource IDs in path** | `encode_path_segment()` | `/items/{id}` |
-| **Resource IDs** | `encode_path_segment()` | `/pastes/{id}` |
-| **Filenames in path** | `encode_path_segment()` | `/files/{filename}` |
-| **Search terms** | `encode_query_value()` | `?q={term}` |
-| **Filter values** | `encode_query_value()` | `?lang={lang}` |
-| **Any user input** | Appropriate function | All of the above |
-
-#### Characters That MUST Be Encoded
-
-| Character | Raw | Encoded | Risk if Not Encoded |
-|-----------|-----|---------|---------------------|
-| Space | ` ` | `%20` or `+` | Path confusion |
-| Slash | `/` | `%2F` | Path traversal |
-| Question mark | `?` | `%3F` | Query injection |
-| Ampersand | `&` | `%26` | Parameter injection |
-| Equals | `=` | `%3D` | Value injection |
-| Hash | `#` | `%23` | Fragment injection |
-| Percent | `%` | `%25` | Double encoding |
-| Plus | `+` | `%2B` | Misinterpreted as space |
-
-#### API Client Implementation
-
-```rust
-// src/client/api/client.rs
-
-use reqwest::{Client, header};
-use crate::common::urlutil;
-
-pub struct APIClient {
-    base_url: String,
-    http_client: Client,
-    user_agent: String,
-    token: String
-}
-
-impl APIClient {
-    // new creates a new API client
-    pub fn new(base_url: &str, token: &str) -> Self {
-        Self {
-            base_url: base_url.trim_end_matches('/').to_string(),
-            http_client: Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .expect("invariant: default HTTP client config is always valid"),
-            user_agent: get_user_agent(),
-            token: token.to_string()
-        }
-    }
-
-    // get_item_resource fetches a resource item with proper URL encoding
-    pub async fn get_item_resource(&self, item_id: &str, resource_type: &str) -> anyhow::Result<APIResponse> {
-        let api_url = urlutil::build_api_url(
-            &self.base_url,
-            "/api/{api_version}/items/{id}/{resource}",
-            &[("id", item_id), ("resource", resource_type)].into_iter().collect(),
-            &std::collections::HashMap::new(),
-        );
-        self.do_api_request("GET", &api_url, None).await
-    }
-
-    // search_resources searches with proper query encoding
-    pub async fn search_resources(&self, query: &str, limit: u32) -> anyhow::Result<APIResponse> {
-        let api_url = urlutil::build_api_url(
-            &self.base_url,
-            "/api/{api_version}/search",
-            &std::collections::HashMap::new(),
-            &[("q", query), ("limit", &limit.to_string())].into_iter().collect(),
-        );
-        self.do_api_request("GET", &api_url, None).await
-    }
-
-    // do_api_request performs the HTTP request with proper headers
-    async fn do_api_request(&self, method: &str, api_url: &str, body: Option<String>) -> anyhow::Result<APIResponse> {
-        let mut req = self.http_client.request(
-            method.parse()?,
-            api_url,
-        )
-        .header(header::USER_AGENT, &self.user_agent)
-        .header(header::ACCEPT, "application/json");
-
-        if !self.token.is_empty() {
-            req = req.header(header::AUTHORIZATION, format!("Bearer {}", self.token));
-        }
-        if let Some(b) = body {
-            req = req.header(header::CONTENT_TYPE, "application/json").body(b);
-        }
-
-        let resp = req.send().await
-            .map_err(|e| anyhow::anyhow!("executing request: {}", e))?;
-
-        parse_api_response(resp).await
-    }
-}
-```
 
 ### Output Formats
 
 #### JSON
 
 ```bash
-$ {project_name}-cli get abc123 --format json
+$ {project_name} get abc123 --format json
 {
   "id": "abc123",
   "content": "Hello world example code snippet",
@@ -15076,7 +13553,7 @@ $ {project_name}-cli get abc123 --format json
 #### Table
 
 ```bash
-$ {project_name}-cli list --format table
+$ {project_name} list --format table
 ┌──────────┬─────────────────────────────────────────────┬──────────┬─────────────┐
 │ ID       │ Content                                     │ Language │ Expires     │
 ├──────────┼─────────────────────────────────────────────┼──────────┼─────────────┤
@@ -15089,7 +13566,7 @@ $ {project_name}-cli list --format table
 #### Plain
 
 ```bash
-$ {project_name}-cli get abc123 --format plain
+$ {project_name} get abc123 --format plain
 Hello world example code snippet
 ```
 
@@ -15105,24 +13582,24 @@ Each project defines its own commands based on its API.
 ```bash
 # Bare args = search term (no --query flag needed)
 # Search for "rust tutorials"
-{project_name}-cli rust tutorials
+{project_name} rust tutorials
 # Quoted = exact match
-{project_name}-cli "exact phrase"
+{project_name} "exact phrase"
 # Flags before search term OK
-{project_name}-cli --limit 5 rust
+{project_name} --limit 5 rust
 ```
 
 **Content/Paste Services:**
 ```bash
 # Detection order: stdin → file → directory → text
 # stdin detected → paste stdin
-echo "hello" | {project_name}-cli
+echo "hello" | {project_name}
 # File exists → paste file content
-{project_name}-cli notes.txt
+{project_name} notes.txt
 # Directory → error or list
-{project_name}-cli /path/to/dir
+{project_name} /path/to/dir
 # Not file → paste as text
-{project_name}-cli "some text here"
+{project_name} "some text here"
 ```
 
 **Detection Logic:**
@@ -15167,59 +13644,9 @@ fn detect_input(args: &[String]) -> (String, String) {
 **Explicit flags still work (override detection):**
 ```bash
 # Force file mode
-{project_name}-cli --file notes.txt
+{project_name} --file notes.txt
 # Force text mode (not file)
-{project_name}-cli --text "notes.txt"
-```
-
-### Build Integration
-
-**CLI builds follow the same container-only development rules as the server. See PART 6: MAKEFILE for complete targets.**
-
-#### Local Development (Makefile + Docker)
-
-```bash
-# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/rust/bin/
-make build
-# Output: $PROJECT_TMP_DIR/rust/bin/{project_name}, $PROJECT_TMP_DIR/rust/bin/{project_name}-cli (debug)
-
-# Production binaries (stripped) to $PROJECT_TMP_DIR/rust/release/
-make release
-# Output: $PROJECT_TMP_DIR/rust/release/{project_name}-{os}-{arch}, checksums and the source archive
-```
-
-#### CI/CD (Direct cargo build - NOT Makefile)
-
-```bash
-# CI/CD runs inside the `casjaysdev/rust:latest` job container (Jenkins: `docker run` on its agent), NOT `actions/setup-rust`
-# See PART 24: CI/CD WORKFLOWS for complete examples
-cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
-```
-
-#### Directory Structure
-
-```
-{project_name}/
-├── src/                    # Server application
-│   ├── main.rs
-│   ├── config/
-│   ├── server/
-│   ├── ...
-│   └── client/             # client (if project has client)
-│       ├── main.rs         # Entry point, mode detection
-│       ├── cmd/            # Command implementations
-│       │   ├── root.rs     # Root command, --help, --version flags
-│       │   └── {project-specific}.rs  # e.g., create.rs, get.rs, list.rs
-│       ├── tui/            # TUI implementation (auto-launched)
-│       │   ├── app.rs      # Main TUI application
-│       │   ├── theme.rs    # Theme colors (dark default)
-│       │   ├── view/       # View components
-│       │   └── component/  # Reusable components
-│       └── api/            # API client library
-│           └── client.rs
-├── Cargo.toml
-├── Makefile
-└── ...
+{project_name} --text "notes.txt"
 ```
 
 ### TUI Requirements
@@ -15362,7 +13789,7 @@ impl Model {
 **TUI MUST support themes per PART 15 theme rules. Uses same colors as server frontend.**
 
 ```rust
-// src/client/tui/theme.rs
+// src/ui/tui/theme.rs
 
 use ratatui::style::Color;
 
@@ -15538,154 +13965,6 @@ resize -s 40 120
 # Or use stty
 stty rows 10 cols 40
 ```
-
-### Error Handling
-
-#### Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| 0 | Success |
-| 1 | General error |
-| 2 | Configuration error |
-| 3 | Connection error |
-| 4 | Authentication error |
-| 5 | Not found |
-| 64 | Usage error (bad arguments) |
-
-#### Error Messages
-
-```bash
-# Connection error
-$ {project_name}-cli list
-Error: cannot connect to server at https://{project_name}.example.com
-  Check your network connection and server address.
-  Use --server to specify a different server.
-
-# Auth error
-$ {project_name}-cli server status --token invalid
-Error: authentication failed
-  Your API token is invalid or expired.
-  Update auth.token in cli.yml or use --token flag.
-
-# Not found
-$ {project_name}-cli get abc123
-Error: resource not found: abc123
-```
-
-### --version Extended Output
-
-When server is reachable, `--version` can show extended info:
-
-```bash
-$ {project_name}-cli --version
-{project_name}-cli {project_version} ({short_commit})
-Built: {build_date}
-Rust: {rust_version}
-OS/Arch: {target}
-
-Server: https://{project_name}.example.com
-Server Version: {project_version} (compatible)
-```
-
-**Version compatibility check:** CLI reads the `version` field of the server's `/api/autodiscover` response and warns when the CLI and server major versions differ. Minor and patch differences do not trigger a warning.
-
-### Determining If Project Needs CLI
-
-**Key Question: Would users benefit from terminal-based access to your service?**
-
-#### When CLI is Needed vs Not Needed
-
-| Scenario | CLI Needed? | Why |
-|----------|-------------|-----|
-| Developers querying API data | ✅ YES | `mycli search term` faster than browser |
-| Sysadmins managing servers | ✅ YES | Terminal is their native environment |
-| CI/CD pipeline integration | ✅ YES | Scripts need programmatic access |
-| Bulk data operations | ✅ YES | `mycli import file.csv` beats web forms |
-| Simple consumer web app | ❌ NO | Users expect browser, not terminal |
-| Photo sharing for families | ❌ NO | Grandma won't use CLI |
-| Single-purpose widget | ❌ NO | Too simple, just use curl |
-| Mobile-first application | ❌ NO | No terminal on phones |
-
-#### Project Examples: CLI vs No CLI
-
-**Projects that DO benefit from CLI:**
-
-| Project Type | Example Names | CLI Use Case |
-|--------------|---------------|--------------|
-| **Data Lookup APIs** | IP geolocation, airport codes, country data | `mycli lookup JFK` quick terminal queries |
-| **Developer Tools** | GitHub CLI, Vercel CLI, Netlify CLI | Developers live in terminal |
-| **DevOps/Infra** | kubectl, docker, terraform | Automation and scripting |
-| **Pastebin/Snippet** | GitHub Gist, ix.io, termbin | `cat file \| mycli paste` |
-| **Git Hosting** | Gitea, Forgejo (via gh/glab) | PR/issue management from terminal |
-| **Password Manager** | Bitwarden CLI, 1Password CLI | Secure scripted access |
-| **Note Taking** | Standard Notes CLI, Joplin CLI | Quick capture from terminal |
-| **URL Shortener** | YOURLS, Shlink | `mycli shorten https://...` |
-| **Bookmark Manager** | Linkding, Shaarli | Batch import/export |
-| **Time Tracking** | Toggl CLI, Clockify CLI | `mycli start "task"` without context switch |
-
-**Projects that need only the minimum client (PART 29 still requires the client; these products add no product-specific commands):**
-
-| Project Type | Example Names | Why Minimal |
-|--------------|---------------|------------|
-| **Photo Sharing** | Immich, Photoprism, Google Photos | Visual content needs visual interface |
-| **Social Media** | Mastodon, Pixelfed | Social experience is visual |
-| **E-commerce** | WooCommerce, Shopify | Shopping is visual/browsing |
-| **Video Streaming** | Jellyfin, Plex | Watching video requires GUI |
-| **Dating/Social Apps** | Any social app | Human interaction, not automation |
-| **Games** | Any game | Games need GUI |
-| **CMS/Blogs** | WordPress, Ghost | Content creation is visual |
-| **Forum/Community** | Discourse, Flarum | Discussion is web-based |
-| **Calendar/Scheduling** | Calendly, Cal.com | Visual scheduling |
-| **Survey/Forms** | Typeform, Google Forms | Form filling is web-native |
-
-#### CLI Decision Tree
-
-```
-Is your target user comfortable in a terminal?
-│
-├─► YES (developers, sysadmins, power users)
-│   │
-│   ├─► Would terminal access save them time?
-│   │   └─► YES → CLI beneficial
-│   │
-│   ├─► Would scripting/automation be valuable?
-│   │   └─► YES → CLI beneficial
-│   │
-│   └─► Is data lookup/search a common use case?
-│       └─► YES → CLI beneficial
-│
-└─► NO (general consumers, non-technical users)
-    └─► Ship the required minimum client only - focus on web/mobile UI
-```
-
-#### CLI vs Just Using curl
-
-**When CLI adds value over raw curl:**
-
-| Feature | curl | Dedicated CLI |
-|---------|------|---------------|
-| Authentication | Manual header management | `mycli login` saves token |
-| Output formatting | Raw JSON | Pretty tables, colors |
-| Pagination | Manual URL building | `mycli list --page 2` |
-| Complex operations | Multi-step scripts | Single commands |
-| Offline caching | Not possible | Local cache support |
-| Tab completion | None | Command/arg completion |
-| Interactive mode | None | TUI for browsing |
-
-**If users would just use curl anyway, CLI is worthwhile.**
-**If users would never touch a terminal, the client still ships (PART 29 has no skip case) with its required commands only; do not invest in product-specific commands, TUI screens or GUI beyond that.**
-
-#### Quick Decision
-
-| If your users are... | CLI? |
-|---------------------|------|
-| Developers | ✅ Yes |
-| Sysadmins/DevOps | ✅ Yes |
-| Technical power users | ✅ Yes |
-| General consumers | ❌ No |
-| Non-technical business users | ❌ No |
-| Mobile-only users | ❌ No |
 
 ---
 
@@ -22445,7 +20724,7 @@ fn get_api_response_format(req: &Request) -> &'static str {
 | **2** | `Accept: application/json` header | `Accept: application/json` | JSON (an explicit header beats client detection) |
 | **3** | `Accept: text/plain` header | `Accept: text/plain` | Plain text |
 | **4** | Non-interactive client or text browser detected (HTTP tools: curl, wget, httpie; text browsers: lynx, w3m, links; an empty or missing User-Agent is NOT one) | `curl /api/{api_version}/joke` with no explicit `Accept` | Plain text |
-| **5** | Default (browsers, API clients) | `/api/{api_version}/joke` | JSON |
+| **4** | Default (browsers, API clients) | `/api/{api_version}/joke` | JSON |
 
 **What counts as an explicit `Accept`.** On `/api/**` only `application/json` and `text/plain` are explicit choices. Any other `Accept` (`*/*`, `text/html`, or an unsupported type) is not an explicit choice: priorities 4 and 5 decide, so a text browser sending `Accept: text/html` gets plain text, a graphical browser gets JSON, and a negotiable API route never answers `406`. Matching is exact and parsed, never a substring test: each comma-separated media range is compared by its full type and subtype, case-insensitively (`application/jsonp` and `application/json-seq` are not `application/json`), a range with `q=0` is "not acceptable" and counts as absent, and other parameters such as `charset` are ignored; the order and the q-values of acceptable ranges do not rank them, because the priorities of this table already do.
 
@@ -22458,10 +20737,9 @@ fn get_api_response_format(req: &Request) -> &'static str {
 | **1** | `Accept: application/json` header | `Accept: application/json` | JSON (the same data the API route returns) |
 | **2** | `Accept: text/html` header (frontend routes only: `/api/**` does not treat it as explicit) | `Accept: text/html` | HTML |
 | **3** | `Accept: text/plain` header | `Accept: text/plain` | Plain text |
-| **4** | Our own client (`is_our_cli_client`: User-Agent `{project_name}-cli/…`) | `{project_name}-cli` with no explicit `Accept` | JSON (it is interactive and renders its own TUI/GUI) |
-| **5** | Text browser (`is_text_browser`) | lynx, w3m | HTML (the no-JS variant) |
-| **6** | HTTP tool (`is_http_tool`: curl, wget, httpie; an empty User-Agent is not one) | `curl /joke` | Plain text |
-| **7** | Default (browsers and every unrecognized client) | Browser visit | HTML |
+| **4** | Text browser (`is_text_browser`) | lynx, w3m | HTML (the no-JS variant) |
+| **5** | HTTP tool (`is_http_tool`: curl, wget, httpie; an empty User-Agent is not one) | `curl /joke` | Plain text |
+| **6** | Default (browsers and every unrecognized client) | Browser visit | HTML |
 
 **Our client always sends `Accept: application/json` as well**, so it gets JSON from priority 1 on every route and never depends on User-Agent detection; priority 4 covers an older client or a request made without the header. This table, `detect_client_type` and the response matrix are the same order.
 
@@ -22559,7 +20837,6 @@ When an HTTP tool (curl, wget, httpie) is detected, the server MUST:
 
 | Type | Examples | Detection | Response | Interactive | JS Support |
 |------|----------|-----------|----------|-------------|------------|
-| **Our Client** | `{project_name}-cli` | `{project_name}-cli/` in User-Agent | JSON (client handles formatting) | **YES** (TUI/GUI) | N/A |
 | **Text Browsers** | lynx, w3m, links, elinks | User-Agent patterns | HTML **without JavaScript** (no-JS alternative) | **YES** (navigate, click) | **NO** |
 | **HTTP Tools** | curl, wget, httpie | User-Agent patterns | Formatted text (HTML2TextConverter) | **NO** (just dump output) | N/A |
 
@@ -22584,16 +20861,6 @@ When an HTTP tool (curl, wget, httpie) is detected, the server MUST:
 
 ```rust
 // src/handlers/detect.rs
-
-// is_our_cli_client detects our own client binary ({project_name}-cli)
-// Client is INTERACTIVE (TUI/GUI) - receives JSON, renders itself
-fn is_our_cli_client(req: &Request) -> bool {
-    let ua = req.headers()
-        .get("User-Agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    ua.starts_with(&format!("{}-cli/", project_name()))
-}
 
 // is_text_browser detects text-mode browsers (lynx, w3m, links, etc.)
 // Text browsers are INTERACTIVE but do NOT support JavaScript
@@ -22666,14 +20933,9 @@ fn is_http_tool(req: &Request) -> bool {
 
 // is_non_interactive_client detects clients that need pre-formatted text
 // ONLY HTTP tools are non-interactive
-// Our client and text browsers are INTERACTIVE on frontend routes (handle their own rendering);
+// Text browsers are INTERACTIVE on frontend routes (handle their own rendering);
 // on /api/** a text browser is sent plain text (see get_api_response_format)
 fn is_non_interactive_client(req: &Request) -> bool {
-    // Our client is INTERACTIVE - receives JSON
-    if is_our_cli_client(req) {
-        return false;
-    }
-
     // Text browsers are INTERACTIVE - receive no-JS HTML, render it themselves
     if is_text_browser(req) {
         return false;
@@ -22693,7 +20955,6 @@ fn is_non_interactive_client(req: &Request) -> bool {
 | Client Type | Frontend Route (`/**`) | API Route (`/api/**`) | Why |
 |-------------|------------------------|----------------------|-----|
 | Browser (Chrome, Firefox) | HTML + JS | JSON | Full browser with JavaScript |
-| **Our Client** | JSON | JSON | Renders own TUI/GUI |
 | **Text Browsers** (lynx, w3m) | HTML (no-JS) | Plain text | INTERACTIVE but NO JavaScript |
 | **HTTP Tools** (curl, wget) | Formatted text | Plain text | NON-INTERACTIVE, just dump output |
 
@@ -22908,17 +21169,15 @@ fn render_no_js_html(data: &impl serde::Serialize) -> String {
 | Client Type | Detection | Response | Interactive | JS Support |
 |-------------|-----------|----------|-------------|------------|
 | Browser (Chrome, Firefox) | User-Agent | HTML + JS | **Yes** | **Yes** |
-| **Our Client** (`{project_name}-cli`) | `is_our_cli_client()` | JSON | **Yes** (TUI/GUI) | N/A |
 | **Text Browsers** (lynx, w3m, links) | `is_text_browser()` | HTML (no-JS) | **Yes** (navigate, click) | **No** |
 | **HTTP Tools** (curl, wget, httpie) | `is_http_tool()` | Formatted text | **No** (just dump) | N/A |
 | Accept: text/plain | Header | Formatted text | No | N/A |
 
 **Key Points:**
-1. **Our client is INTERACTIVE** - receives JSON, renders its own beautiful TUI/GUI
-2. **Text browsers are INTERACTIVE but NO JavaScript** - receive `render_no_js_html()` output (server-rendered, forms via POST)
-3. **HTTP tools are NON-INTERACTIVE** - receive `html2text_converter()` output (just dump to terminal)
-4. **Four detection functions:** `is_our_cli_client()`, `is_text_browser()`, `is_http_tool()`, `is_non_interactive_client()`
-5. **`is_non_interactive_client()` returns true ONLY for HTTP tools** - text browsers are interactive (just no JS)
+1. **Text browsers are INTERACTIVE but NO JavaScript** - receive `render_no_js_html()` output (server-rendered, forms via POST)
+2. **HTTP tools are NON-INTERACTIVE** - receive `html2text_converter()` output (just dump to terminal)
+3. **Three detection functions:** `is_text_browser()`, `is_http_tool()`, `is_non_interactive_client()`
+4. **`is_non_interactive_client()` returns true ONLY for HTTP tools** - text browsers are interactive (just no JS)
 
 ## API Types
 
@@ -23674,7 +21933,7 @@ Need additional compatible endpoints?"
 | `/metrics[/{service}]` | GET | Bearer token (per service) | Root alias to `/server/metrics[/{service}]` when `metrics.root.enabled` is `true` (default true); same handler, never a redirect |
 | `/api/metrics[/{service}]` | GET | Bearer token (per service) | Metrics — direct alias for current `{api_version}` |
 | `/api/{api_version}` | GET | None | API root (no trailing slash; `/api/{api_version}/` redirects `301` to it): returns the identical `{"ok":true,"data":{...}}` envelope and `data` schema as `/api/autodiscover`, including `urls` as an array of public-origin strings |
-| `/api/autodiscover` | GET | None | Discovery document for clients and the CLI (non-versioned): `name`, `version`, `api`, `urls`, `onion` and `i2p` (only when exposed), `cli_versions`, `cli_min_version` (see "CLI Auto-Update"); on a Tor request `urls` is empty and `onion` is set only when `tor.expose` is `true`; `i2p` follows `i2p.expose` the same way; with exposure off the response carries no overlay address, on any request |
+| `/api/autodiscover` | GET | None | Discovery document for API clients (non-versioned): `name`, `version`, `api`, `urls`, `onion` and `i2p` (only when exposed); on a Tor request `urls` is empty and `onion` is set only when `tor.expose` is `true`; `i2p` follows `i2p.expose` the same way; with exposure off the response carries no overlay address, on any request |
 | `/api/swagger` | GET | None | OpenAPI JSON spec — direct alias for current `{api_version}` |
 | `/api/graphql` | POST, GET | None | GraphQL queries — direct alias for current `{api_version}` (POST, and GET with `query` for queries only, exactly like the versioned route) |
 | `/api/mcp` | POST | Bearer (required) | MCP endpoint — direct alias for current `{api_version}`; same auth as the API |
@@ -24332,13 +22591,13 @@ pub fn is_dev_tld(host: &str, project_name: &str) -> bool {
 
 ### Banner Package
 
-**One renderer for the startup banner of every binary that has one (the server; the CLI client has none).** `src/common/banner` draws the layouts of "Responsive Startup Banner": small, medium, large and x-large by console width; Plain when stdout is not a TTY (`docker logs`, journald, a service manager, a pipe or a file), under a non-empty `NO_COLOR`, under `TERM=dumb`, or with `output.emoji: false`; the box only at x-large and only when it fits. It never draws ASCII art or a logo, writes the whole banner with ONE write while holding the console lock, and reads the width when it prints (the resize watcher keeps it current: SIGWINCH on Unix, polling on Windows). A binary supplies only its lines; it never prints a banner of its own. `{binary_name}` is the ACTUAL executable name (a renamed binary shows its new name).
+**One renderer for the startup banner of every binary that has one (headless and web-server starts; CLI, TUI and GUI have none).** `src/common/banner` draws the layouts of "Responsive Startup Banner": small, medium, large and x-large by console width; Plain when stdout is not a TTY (`docker logs`, journald, a service manager, a pipe or a file), under a non-empty `NO_COLOR`, under `TERM=dumb`, or with `output.emoji: false`; the box only at x-large and only when it fits. It never draws ASCII art or a logo, writes the whole banner with ONE write while holding the console lock, and reads the width when it prints (the resize watcher keeps it current: SIGWINCH on Unix, polling on Windows). A binary supplies only its lines; it never prints a banner of its own. `{binary_name}` is the ACTUAL executable name (a renamed binary shows its new name).
 
 | Binary | Lines, in order (`/` separates the groups the box divides) | Small layout |
 |--------|---------------------------------------------------------------|--------------|
 | Server (`{project_name}`) | "Responsive Startup Banner" lines 1-10 (the first-run token is its line 9) | `{app_name} {first URL}` |
 
-**The CLI client prints no startup banner**, in any mode: a one-shot command prints only its result, and a TUI or GUI opens straight into its interface, as command-line programs do. A TUI or GUI draws its own title bar (`{binary_name}`, `{project_version}` and the server it talks to) as part of the screen with the TUI toolkit, never through this package and never as ASCII art.
+**CLI, TUI and GUI print no startup banner**, in any mode: a one-shot command prints only its result, and a TUI or GUI opens straight into its interface, as command-line programs do. A TUI or GUI draws its own title bar (`{binary_name}`, `{project_version}` and the server it talks to) as part of the screen with the TUI toolkit, never through this package and never as ASCII art.
 
 ```rust
 // src/common/banner/banner.rs
@@ -24485,7 +22744,7 @@ Labels come from the i18n keys `cli.running_in_mode_label`, `cli.banner_running_
 
 The box is drawn only when it fits, so a border never wraps; a long URL in the other layouts wraps instead of being cut. **Resize (SIGWINCH):** the width is read at the moment the banner prints, the value the resize watcher keeps current ("Resize Handling": `SIGWINCH` on Unix, polling on Windows), so a resize before the banner takes effect; the banner is printed once and is never redrawn after a later resize.
 
-**Every binary that prints a banner uses this contract.** The server is the only binary of this project with a startup banner (the CLI client prints none, "Banner Package"), and it uses the four widths, the Plain rule, the box, the single write and the resize handling defined here. No binary prints ASCII art or a logo anywhere: not in a banner, a TUI header, `--version` or `--help`. Icons: 🚀 and 📦 on line 1, 🔒 (production) or 🔧 (development) on line 2, 🧅 Tor, 🔗 I2P, 📧 SMTP, 📡 Listening on, 👤 Running as, 🌐 each clearnet URL, 🔑 the admin token, ✅ Server started on. `--color` changes ANSI color only, never the layout.
+**Every binary that prints a banner uses this contract.** Only a headless or web-server start prints a startup banner (CLI, TUI and GUI print none, "Banner Package"), and it uses the four widths, the Plain rule, the box, the single write and the resize handling defined here. No binary prints ASCII art or a logo anywhere: not in a banner, a TUI header, `--version` or `--help`. Icons: 🚀 and 📦 on line 1, 🔒 (production) or 🔧 (development) on line 2, 🧅 Tor, 🔗 I2P, 📧 SMTP, 📡 Listening on, 👤 Running as, 🌐 each clearnet URL, 🔑 the admin token, ✅ Server started on. `--color` changes ANSI color only, never the layout.
 
 ```rust
 // src/server/banner.rs
@@ -25245,11 +23504,6 @@ fn detect_client_type(req: &Request) -> &'static str {
         return "text";
     }
 
-    // 2. Our own CLI client is INTERACTIVE - receives JSON (see is_our_cli_client)
-    if is_our_cli_client(req) {
-        return "json";
-    }
-
     // 3. Text-mode browsers (lynx, w3m, links, ...) are a browser class -
     // they receive the no-JS HTML alternative (see is_text_browser)
     if is_text_browser(req) {
@@ -25642,7 +23896,7 @@ body {
 | **States** | empty, loading, error, success flash, disabled, JavaScript off |
 | **Pass criteria** | No horizontal scroll; nothing clipped or overlapping; every target >= 44x44 px (below `md`; an `sm` control at `md` and up is at least 24x24 px); no empty or unlabeled control; no heading repeated; screenshot looks intentional at every viewport |
 
-Automated layout tests (headless browser at the viewports above) assert: `scrollWidth <= innerWidth`; no element's bounding box extends past the viewport (descendants clipped by an intentional horizontal scroll container such as `.table-wrapper` or a scrolling `.code-block` are excluded; the container itself and the document width are still checked); every `<select>` has options; every form control has a label; the open nav drawer covers the full viewport height and lists every nav link. The same run, on every registered page and error page, in dark and light, asserts: no overlap between text-bearing or interactive boxes outside the intended overlays; no zero gap between adjacent cards, sections or a button row and the next block; every custom control part (`.toggle-track`, tile, segmented option) has a non-zero rendered size and lies inside its container; no visible text matches the raw-key shape or a placeholder ("No raw keys or placeholders"); computed contrast of every text node against its effective background is at least 4.5:1 (3:1 for large text and UI parts), checked with the vendored axe-core script; every interactive element has a hit area of at least 44 x 44 px below `md` (24 x 24 px for an `sm` control at `md` and up); every component size (`sm`, `md`, `lg`, `xl`) of the gallery renders at its declared height; the browser console reports no error or warning; and the layout shift score stays below 0.1. These checks run in the same pure-Rust `thirtyfour` harness as the browser E2E tests (PART 29, no Node toolchain): the test code lives in `tests/e2e/` behind the `e2e` feature and `#[ignore]` gate, the accessibility checks use a pinned `axe.min.js` vendored under `tests/e2e/vendor/` and injected with the WebDriver `execute` call, and they run from `./tests/e2e.sh`, never from `make test`.
+Automated layout tests (headless browser at the viewports above) assert: `scrollWidth <= innerWidth`; no element's bounding box extends past the viewport (descendants clipped by an intentional horizontal scroll container such as `.table-wrapper` or a scrolling `.code-block` are excluded; the container itself and the document width are still checked); every `<select>` has options; every form control has a label; the open nav drawer covers the full viewport height and lists every nav link. The same run, on every registered page and error page, in dark and light, asserts: no overlap between text-bearing or interactive boxes outside the intended overlays; no zero gap between adjacent cards, sections or a button row and the next block; every custom control part (`.toggle-track`, tile, segmented option) has a non-zero rendered size and lies inside its container; no visible text matches the raw-key shape or a placeholder ("No raw keys or placeholders"); computed contrast of every text node against its effective background is at least 4.5:1 (3:1 for large text and UI parts), checked with the vendored axe-core script; every interactive element has a hit area of at least 44 x 44 px below `md` (24 x 24 px for an `sm` control at `md` and up); every component size (`sm`, `md`, `lg`, `xl`) of the gallery renders at its declared height; the browser console reports no error or warning; and the layout shift score stays below 0.1. These checks run in the same pure-Rust `thirtyfour` harness as the browser E2E tests (PART 23, no Node toolchain): the test code lives in `tests/e2e/` behind the `e2e` feature and `#[ignore]` gate, the accessibility checks use a pinned `axe.min.js` vendored under `tests/e2e/vendor/` and injected with the WebDriver `execute` call, and they run from `./tests/e2e.sh`, never from `make test`.
 
 ---
 
@@ -29594,7 +27848,7 @@ Canonical shape is defined in PART 13 — this is a summary, not a re-definition
 
 ### Parsing Rules
 
-**All consumers (client binary, WebUI, external tools) parse the same way:**
+**All consumers (WebUI, external tools) parse the same way:**
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -31215,9 +29469,9 @@ Full CSS rules (custom properties, theming, layout): see "CSS Rules" earlier in 
 | GraphQL theming | `src/graphql/theme.rs` | GraphiQL theme application |
 | WebUI theming | `templates/` | HTML template theme classes |
 | CSS variables | `static/css/common.css`, in its `:root {}` block (embedded in the binary with the other static assets) | Theme-specific CSS custom properties: the one canonical location, never copied into templates; there is no separate `variables.css` |
-| **TUI theming** | `src/client/tui/styles.rs` | Ratatui styles from palette |
-| **CLI colors** | `src/client/cli/output.rs` | ANSI colors from palette |
-| **GUI theming** | `src/client/gui/theme.rs` | Native widget theming |
+| **TUI theming** | `src/ui/tui/styles.rs` | Ratatui styles from palette |
+| **CLI colors** | `src/ui/cli/output.rs` | ANSI colors from palette |
+| **GUI theming** | `src/ui/gui/theme.rs` | Native widget theming |
 
 ### Unified Color Palette
 
@@ -31351,7 +29605,7 @@ pub fn terminal_palette_light() -> TerminalPalette {
 
 **Native GUI does NOT consume the literal hex palette above either** —
 native widget theming should follow the OS, not a custom app palette.
-`src/client/gui/theme.rs` only detects light/dark (via the `dark-light`
+`src/ui/gui/theme.rs` only detects light/dark (via the `dark-light`
 crate — see System Theme Detection below) and lets the native toolkit
 apply its own light/dark widget theme; it does not paint individual
 widgets with the hex values from `dark_palette()`/`light_palette()`.
@@ -31366,7 +29620,7 @@ widgets with the hex values from `dark_palette()`/`light_palette()`.
 | **Windows** | Registry `AppsUseLightTheme` | 0 = dark, 1 = light |
 | **Terminal** | Parse the final semicolon-delimited decimal `COLORFGBG` field as the background index: `0`–`6` means dark, `7`–`15` means light; missing, malformed, or out-of-range values fall back to dark | Terminal-specific |
 
-**See PART 2 for the native GUI/TUI/CLI surfaces of this same binary; the standalone client binary is PART 29.**
+**See PART 2 for the native GUI/TUI/CLI surfaces of this same binary.**
 
 For terminal theme selection, an explicit `tui.theme: dark` or `light` wins. `tui.theme: system` uses the `COLORFGBG` rule above; invalid or missing values use dark. The CLI accepts `dark`, `light`, or `system` for `tui.theme`; there is no separate `theme.mode` key.
 
@@ -39649,7 +37903,6 @@ fi
 1. Host cache dirs (`CARGO_CACHE`/`SCCACHE_CACHE`/`CARGO_TARGET`) provide persistent Rust cache across builds
 2. Build the local-platform debug binaries directly with the toolchain container (casjaysdev/rust:latest, the same debug profile as `make build`) in the temp directory; no test script calls `make build` (it builds every platform) or adds a Makefile target:
    - Server (`./src`)
-   - Client (`./src/client`) if exists
 3. Install test tools in container (Docker: `apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates`)
 4. Copy binaries to test container
 5. Start server
@@ -39708,11 +37961,6 @@ RUST_DOCKER="docker run --rm \
 echo "Building server binary in Docker..."
 $RUST_DOCKER cargo build
 cp "$CARGO_TARGET"/debug/${PROJECT_NAME} "$BUILD_DIR/${PROJECT_NAME}"
-if [ -d "src/client" ]; then
-    echo "Building client in Docker..."
-    $RUST_DOCKER cargo build --bin ${PROJECT_NAME}-cli
-    cp "$CARGO_TARGET"/debug/${PROJECT_NAME}-cli "$BUILD_DIR/${PROJECT_NAME}-cli"
-fi
 
 
 echo "Testing in Docker (Alpine)..."
@@ -39729,7 +37977,6 @@ docker run --rm \
     fail() { echo \"✗ FAILED: \$*\" >&2; FAILURES=\$((FAILURES + 1)); }
 
     chmod +x /app/${PROJECT_NAME}
-    [ -f /app/${PROJECT_NAME}-cli ] && chmod +x /app/${PROJECT_NAME}-cli
 
     echo '=== Version Check ==='
     /app/${PROJECT_NAME} --version
@@ -39800,36 +38047,6 @@ docker run --rm \
     else
         fail 'Server --help does not show renamed binary name'
     fi
-
-    echo '=== Client Tests (if exists) ==='
-    if [ -f /app/${PROJECT_NAME}-cli ]; then
-        /app/${PROJECT_NAME}-cli --version || fail 'CLI --version'
-        /app/${PROJECT_NAME}-cli --help || fail 'CLI --help'
-
-        # Test binary rename
-        cp /app/${PROJECT_NAME}-cli /app/renamed-cli
-        chmod +x /app/renamed-cli
-        if /app/renamed-cli --help 2>&1 | grep 'renamed-cli' >/dev/null; then
-            echo '✓ CLI binary rename works'
-        else
-            fail 'CLI --help does not show renamed binary name'
-        fi
-
-        # Full CLI functionality tests against server
-        echo '--- CLI Full Functionality Tests ---'
-        if [ -n \"\${API_TOKEN:-}\" ]; then
-            # Test with API token
-            /app/${PROJECT_NAME}-cli --server http://localhost:64580 --token \"\$API_TOKEN\" status || fail 'CLI status failed'
-            # Project-specific CLI commands go here (IDEA.md)
-            # Example: /app/${PROJECT_NAME}-cli --server http://localhost:64580 --token \"\$API_TOKEN\" list
-        else
-            # Test without token (anonymous if allowed)
-            /app/${PROJECT_NAME}-cli --server http://localhost:64580 status || echo 'WARNING: CLI status (no token) failed or not applicable' >&2
-        fi
-    else
-        echo 'SKIP: client not built' >&2
-    fi
-
 
     echo '=== Stopping Server ==='
     kill \$SERVER_PID
@@ -39920,11 +38137,6 @@ RUST_DOCKER="docker run --rm \
 echo "Building server binary in Docker..."
 $RUST_DOCKER cargo build
 cp "$CARGO_TARGET"/debug/${PROJECT_NAME} "$BUILD_DIR/${PROJECT_NAME}"
-if [ -d "src/client" ]; then
-    echo "Building client in Docker..."
-    $RUST_DOCKER cargo build --bin ${PROJECT_NAME}-cli
-    cp "$CARGO_TARGET"/debug/${PROJECT_NAME}-cli "$BUILD_DIR/${PROJECT_NAME}-cli"
-fi
 
 BIN_DIR="$BUILD_DIR"
 
@@ -40054,26 +38266,6 @@ echo "=== Binary Rename Tests ==="
 cp /usr/local/bin/${PROJECT_NAME} /tmp/renamed-server
 chmod +x /tmp/renamed-server
 if /tmp/renamed-server --help 2>&1 | grep 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail "Server --help does not show renamed binary name"; fi
-
-echo "=== Client Tests (if exists) ==="
-if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
-    ${PROJECT_NAME}-cli --version || fail "CLI --version"
-    ${PROJECT_NAME}-cli --help || fail "CLI --help"
-
-    cp /usr/local/bin/${PROJECT_NAME}-cli /tmp/renamed-cli
-    chmod +x /tmp/renamed-cli
-    if /tmp/renamed-cli --help 2>&1 | grep 'renamed-cli' >/dev/null; then pass "CLI binary rename works"; else fail "CLI --help does not show renamed binary name"; fi
-
-    echo '--- CLI Full Functionality Tests ---'
-    if [ -n "${API_TOKEN:-}" ]; then
-        ${PROJECT_NAME}-cli --server http://localhost:$(port) --token "$API_TOKEN" status || fail "CLI status"
-        # Project-specific CLI commands go here (IDEA.md)
-    else
-        ${PROJECT_NAME}-cli --server http://localhost:$(port) status || echo 'CLI status (no token) failed or not applicable'
-    fi
-else
-    echo 'client not installed - skipping'
-fi
 
 echo "=== Agent Tests (if exists) ==="
 
@@ -40262,10 +38454,6 @@ run_mode() {
     echo "=== [$init] Copying binaries to container ==="
     incus file push "${BIN_DIR}/${PROJECT_NAME}" "$container/usr/local/bin/"
     iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}"
-    if [ -f "${BIN_DIR}/${PROJECT_NAME}-cli" ]; then
-        incus file push "${BIN_DIR}/${PROJECT_NAME}-cli" "$container/usr/local/bin/"
-        iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}-cli"
-    fi
 
     echo "=== [$init] Running tests in Incus ==="
     remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"
@@ -40513,7 +38701,7 @@ fi
 | **Build method** | Use `make build` for a prebuild if a Makefile exists (the `tests/*.sh` scripts never call it and build their host binary directly); otherwise Docker (`casjaysdev/rust:latest`) with host cache dirs |
 | **Rust cache** | `CARGO_CACHE` (`$PROJECT_TMP_DIR/rust/cargo`): its `registry/` and `git/` → `/usr/local/share/cargo/registry` and `/usr/local/share/cargo/git` (never over the whole `CARGO_HOME` or `RUSTUP_HOME`, which hold the image's toolchain); `SCCACHE_CACHE` (`$PROJECT_TMP_DIR/rust/sccache`) → `/root/.cache/sccache`; `CARGO_TARGET` (`$PROJECT_TMP_DIR/rust/target`) → `/app/target` |
 | **Build location** | ALWAYS use temp directory |
-| **Build all components** | Build server, client (if `src/client/` exists) |
+| **Build all components** | Build the binary |
 | **Test container tools** | Docker alpine MUST install: `apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates` |
 | **Test all binaries** | Test `--version` and `--help` for server and client if built |
 | **Binary rename test** | Copy binary with new name, verify `--help` shows renamed name (not hardcoded) |
@@ -40540,11 +38728,10 @@ See PART 23 → "Shell Completions (Built-in)" for full implementation details.
 ```bash
 # Generate and install completions (prints to stdout, user redirects)
 {project_name} --shell completions bash > /etc/bash_completion.d/{project_name}
-{project_name}-cli --shell completions bash > /etc/bash_completion.d/{project_name}-cli
 
 # Or use eval in shell rc file
 eval "$({project_name} --shell init)"
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 ```
 
 | Advantage | Description |
@@ -41891,18 +40078,6 @@ jobs:
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # CLI build - only if src/client/ directory exists
-      - name: Build CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          VERSION: ${{ env.VERSION }}
-          COMMIT_ID: ${{ env.COMMIT_ID }}
-          BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
-          OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
-        run: |
-          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-cli
-          cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-cli${{ matrix.ext }} \
-            ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
       - name: Upload server artifact
         # v7.0.1
@@ -41913,15 +40088,6 @@ jobs:
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
-      - name: Upload CLI artifact
-        if: hashFiles('src/client/**') != ''
-        # v7.0.1
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-          # release-job artifacts may use up to 30; build-job CI artifacts use 7
-          retention-days: 7
 
 
   release:
@@ -42128,18 +40294,6 @@ jobs:
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # CLI build - only if src/client/ directory exists
-      - name: Build CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          VERSION: ${{ env.VERSION }}
-          COMMIT_ID: ${{ env.COMMIT_ID }}
-          BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
-          OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
-        run: |
-          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-cli
-          cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-cli${{ matrix.ext }} \
-            ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
       - name: Upload server artifact
         # v7.0.1
@@ -42150,15 +40304,6 @@ jobs:
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
-      - name: Upload CLI artifact
-        if: hashFiles('src/client/**') != ''
-        # v7.0.1
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-          # release-job artifacts may use up to 30; build-job CI artifacts use 7
-          retention-days: 7
 
 
   release:
@@ -42345,18 +40490,6 @@ jobs:
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # CLI build - only if src/client/ directory exists
-      - name: Build CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          VERSION: ${{ env.VERSION }}
-          COMMIT_ID: ${{ env.COMMIT_ID }}
-          BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
-          OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
-        run: |
-          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-cli
-          cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-cli${{ matrix.ext }} \
-            ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
       - name: Upload server artifact
         # v7.0.1
@@ -42367,15 +40500,6 @@ jobs:
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
-      - name: Upload CLI artifact
-        if: hashFiles('src/client/**') != ''
-        # v7.0.1
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-          # release-job artifacts may use up to 30; build-job CI artifacts use 7
-          retention-days: 7
 
 
   release:
@@ -43088,18 +41212,6 @@ jobs:
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # CLI build - only if src/client/ directory exists
-      - name: Build CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          VERSION: ${{ env.VERSION }}
-          COMMIT_ID: ${{ env.COMMIT_ID }}
-          BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
-          OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
-        run: |
-          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-cli
-          cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-cli${{ matrix.ext }} \
-            ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
       - name: Upload server artifact
         # v7.0.1
@@ -43110,15 +41222,6 @@ jobs:
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
-      - name: Upload CLI artifact
-        if: hashFiles('src/client/**') != ''
-        # v7.0.1
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-          # release-job artifacts may use up to 30; build-job CI artifacts use 7
-          retention-days: 7
 
 
   release:
@@ -43320,18 +41423,6 @@ jobs:
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # CLI build - only if src/client/ directory exists
-      - name: Build CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          VERSION: ${{ env.VERSION }}
-          COMMIT_ID: ${{ env.COMMIT_ID }}
-          BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
-          OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
-        run: |
-          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-cli
-          cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-cli${{ matrix.ext }} \
-            ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
       - name: Upload server artifact
         # v7.0.1
@@ -43342,15 +41433,6 @@ jobs:
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
-      - name: Upload CLI artifact
-        if: hashFiles('src/client/**') != ''
-        # v7.0.1
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-          # release-job artifacts may use up to 30; build-job CI artifacts use 7
-          retention-days: 7
 
 
   release:
@@ -43533,18 +41615,6 @@ jobs:
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # CLI build - only if src/client/ directory exists
-      - name: Build CLI
-        if: hashFiles('src/client/**') != ''
-        env:
-          VERSION: ${{ env.VERSION }}
-          COMMIT_ID: ${{ env.COMMIT_ID }}
-          BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
-          OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
-        run: |
-          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-cli
-          cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-cli${{ matrix.ext }} \
-            ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
       - name: Upload server artifact
         # v7.0.1
@@ -43555,15 +41625,6 @@ jobs:
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
-      - name: Upload CLI artifact
-        if: hashFiles('src/client/**') != ''
-        # v7.0.1
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-          # release-job artifacts may use up to 30; build-job CI artifacts use 7
-          retention-days: 7
 
 
   release:
@@ -44164,7 +42225,6 @@ build:linux-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl
     - cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-amd64
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-cli && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-linux-amd64; fi
     # VERSION is exported via dotenv so the stable `release` job consumes the
     # exact same value instead of recomputing ${CI_COMMIT_TAG#[vV]} itself - this
     # job is already tag-rules-scoped, so no extra guard is needed
@@ -44185,7 +42245,6 @@ build:linux-arm64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl
     - cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-arm64
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-cli && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-linux-arm64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-linux-arm64*
@@ -44200,7 +42259,6 @@ build:darwin-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin
     - cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-amd64
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-cli && cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-darwin-amd64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-darwin-amd64*
@@ -44215,7 +42273,6 @@ build:darwin-arm64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin
     - cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-arm64
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-cli && cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-darwin-arm64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-darwin-arm64*
@@ -44230,7 +42287,6 @@ build:windows-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu
     - cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-amd64.exe
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-cli && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-cli.exe binaries/${PROJECT_NAME}-cli-windows-amd64.exe; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-windows-amd64*.exe
@@ -44245,7 +42301,6 @@ build:windows-arm64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm
     - cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-cli && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-cli.exe binaries/${PROJECT_NAME}-cli-windows-arm64.exe; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-windows-arm64*.exe
@@ -44260,7 +42315,6 @@ build:freebsd-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd
     - cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-cli && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-freebsd-amd64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-freebsd-amd64*
@@ -44393,13 +42447,6 @@ build:beta:
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
     # Build CLI if exists
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-cli && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-linux-amd64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-cli && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-linux-arm64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-cli && cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-darwin-amd64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-cli && cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-darwin-arm64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-cli && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-cli.exe binaries/${PROJECT_NAME}-cli-windows-amd64.exe; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-cli && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-cli.exe binaries/${PROJECT_NAME}-cli-windows-arm64.exe; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-cli && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-freebsd-amd64; fi
     # VERSION is exported via dotenv so release:beta consumes the exact same
     # timestamp instead of recomputing it and risking drift
     - echo "RELEASE_VERSION=${VERSION}" > release.env
@@ -44499,13 +42546,6 @@ build:devel:
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
     # Build CLI if exists
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-cli && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-linux-amd64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-cli && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-linux-arm64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-cli && cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-darwin-amd64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-cli && cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-darwin-arm64; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-cli && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-cli.exe binaries/${PROJECT_NAME}-cli-windows-amd64.exe; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-cli && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-cli.exe binaries/${PROJECT_NAME}-cli-windows-arm64.exe; fi
-    - if [ -d "src/client" ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-cli && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-cli binaries/${PROJECT_NAME}-cli-freebsd-amd64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-*
@@ -44946,7 +42986,6 @@ pipeline {
                         if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
                         printf '%s' "$SITE"
                     ''', returnStdout: true).trim()
-                    env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
                 }
                 sh 'mkdir -p ${BINDIR} ${RELDIR} ${CARGO_CACHE} ${SCCACHE_CACHE} ${CARGO_TARGET}'
                 echo "Build type: ${BUILD_TYPE}, Version: ${VERSION}"
@@ -45082,141 +43121,6 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd
                             cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} ${BINDIR}/${PROJECT_NAME}-freebsd-amd64
-                        '''
-                    }
-                }
-            }
-        }
-
-        // CLI builds - only if src/client/ exists (matches GitHub Actions)
-        stage('Build CLI') {
-            when {
-                expression { env.HAS_CLI == 'true' }
-            }
-            parallel {
-                stage('CLI Linux AMD64') {
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                -v ${WORKSPACE}:/app \
-                                -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
-                                -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
-                                -v ${SCCACHE_CACHE}:/root/.cache/sccache \
-                                -v ${CARGO_TARGET}:/app/target \
-                                -w /app \
-                                casjaysdev/rust:latest \
-                                cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-cli
-                            cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-cli ${BINDIR}/${PROJECT_NAME}-cli-linux-amd64
-                        '''
-                    }
-                }
-                stage('CLI Linux ARM64') {
-                    agent { label 'arm64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                -v ${WORKSPACE}:/app \
-                                -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
-                                -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
-                                -v ${SCCACHE_CACHE}:/root/.cache/sccache \
-                                -v ${CARGO_TARGET}:/app/target \
-                                -w /app \
-                                casjaysdev/rust:latest \
-                                cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-cli
-                            cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-cli ${BINDIR}/${PROJECT_NAME}-cli-linux-arm64
-                        '''
-                    }
-                }
-                stage('CLI Darwin AMD64') {
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                -v ${WORKSPACE}:/app \
-                                -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
-                                -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
-                                -v ${SCCACHE_CACHE}:/root/.cache/sccache \
-                                -v ${CARGO_TARGET}:/app/target \
-                                -w /app \
-                                casjaysdev/rust:latest \
-                                cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-cli
-                            cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-cli ${BINDIR}/${PROJECT_NAME}-cli-darwin-amd64
-                        '''
-                    }
-                }
-                stage('CLI Darwin ARM64') {
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                -v ${WORKSPACE}:/app \
-                                -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
-                                -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
-                                -v ${SCCACHE_CACHE}:/root/.cache/sccache \
-                                -v ${CARGO_TARGET}:/app/target \
-                                -w /app \
-                                casjaysdev/rust:latest \
-                                cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-cli
-                            cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-cli ${BINDIR}/${PROJECT_NAME}-cli-darwin-arm64
-                        '''
-                    }
-                }
-                stage('CLI Windows AMD64') {
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                -v ${WORKSPACE}:/app \
-                                -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
-                                -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
-                                -v ${SCCACHE_CACHE}:/root/.cache/sccache \
-                                -v ${CARGO_TARGET}:/app/target \
-                                -w /app \
-                                casjaysdev/rust:latest \
-                                cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-cli
-                            cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-cli.exe ${BINDIR}/${PROJECT_NAME}-cli-windows-amd64.exe
-                        '''
-                    }
-                }
-                stage('CLI Windows ARM64') {
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                -v ${WORKSPACE}:/app \
-                                -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
-                                -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
-                                -v ${SCCACHE_CACHE}:/root/.cache/sccache \
-                                -v ${CARGO_TARGET}:/app/target \
-                                -w /app \
-                                casjaysdev/rust:latest \
-                                cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-cli
-                            cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-cli.exe ${BINDIR}/${PROJECT_NAME}-cli-windows-arm64.exe
-                        '''
-                    }
-                }
-                stage('CLI FreeBSD AMD64') {
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                -v ${WORKSPACE}:/app \
-                                -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
-                                -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
-                                -v ${SCCACHE_CACHE}:/root/.cache/sccache \
-                                -v ${CARGO_TARGET}:/app/target \
-                                -w /app \
-                                casjaysdev/rust:latest \
-                                cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-cli
-                            cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-cli ${BINDIR}/${PROJECT_NAME}-cli-freebsd-amd64
                         '''
                     }
                 }
@@ -45722,7 +43626,6 @@ Before proceeding, confirm you understand:
 - [ ] Makefile has exactly 6 targets (build, test, release, docker, clean, help); no `all`
 - [ ] Binary naming: NEVER include -musl suffix
 - [ ] All 8 platform builds required (4 OS x 2 arch)
-- [ ] CLI builds (if src/client/ exists): 8 additional binaries with `-cli` suffix
 
 **CI/CD Equivalence:**
 
@@ -47779,9 +45682,8 @@ impl Client {
 
 ```bash
 # CLI output in Spanish
-{project_name}-cli --lang es --help
 # Uso:
-#   {project_name}-cli [comando] [opciones]
+#   {project_name} [comando] [opciones]
 # ...
 
 
@@ -47791,15 +45693,14 @@ LANG=es_ES.UTF-8 {project_name}
 {project_name} --lang es
 
 # CLI output via LANG env (default)
-LANG=es_ES.UTF-8 {project_name}-cli --help
+LANG=es_ES.UTF-8 {project_name} --help
 # Uso:
-#   {project_name}-cli [comando] [opciones]
+#   {project_name} [comando] [opciones]
 # ...
 
 # English (default when nothing set)
-{project_name}-cli --help
 # Usage:
-#   {project_name}-cli [command] [options]
+#   {project_name} [command] [options]
 # ...
 ```
 
@@ -51546,20 +49447,19 @@ Every `Setting` below is a key of the "Configuration Key Reference" (the full do
 | `update.branch` | Dropdown | `stable` | No | Release channel: `stable` / `beta` / `devel`. Channels are cumulative; also set by `--update branch {name}` (config is the single source of truth) |
 | `update.auto_install` | Toggle | Off | No | Run the full `--update yes` flow from the `update_check` task for eligible releases. Off = notify only; never touches the binary |
 | `update.defer_days` | Number | `0` | No | 0-365. A release is eligible for the scheduled task only once it is this many days old; manual `--update check` / `--update yes` ignore it. See Defer Semantics for per-channel behavior |
-| `update.cli_min_version` | Text | (empty) | No | Minimum CLI version the server accepts, using the active channel's version format; returned verbatim as `cli_min_version` by `/api/autodiscover`. Empty means no minimum is enforced. Never derived from the server version |
 
 **Update page routes.** The page is `GET`; its settings and actions are paired web forms (CSRF, admin session, `303` back to the page, no JavaScript needed) and API routes (admin token):
 
 | Web action | Form fields | Paired API route |
 |------------|-------------|------------------|
-| `POST /server/{admin_path}/updates` | the settings above (`update.branch`, `update.auto_install`, `update.defer_days`, `update.cli_min_version`) | `PATCH /api/{api_version}/server/{admin_path}/updates` |
+| `POST /server/{admin_path}/updates` | the settings above (`update.branch`, `update.auto_install`, `update.defer_days`) | `PATCH /api/{api_version}/server/{admin_path}/updates` |
 | `POST /server/{admin_path}/updates/check` | none | `POST /api/{api_version}/server/{admin_path}/updates/check`: runs the update check and returns `{ "current", "latest", "channel", "update_available" }` |
 | `POST /server/{admin_path}/updates/apply` | `confirm` (the typed word `UPDATE`) | `POST /api/{api_version}/server/{admin_path}/updates/apply`: stages the release as in "Update Flow" and restarts; `409 NOT_ELEVATED` (with the manual command) only when neither install path is allowed: the server was not started elevated AND the user-installed path of "Automatic installation privilege" fails (the running UID does not own the executable, or it is a symlink, or its directory is not owner-writable); a user-installed server that passes those checks applies the update as that UID, exactly like a manual `--update yes` |
 | `POST /server/{admin_path}/updates/dismiss` | `version` | `POST /api/{api_version}/server/{admin_path}/updates/dismiss` with `{ "version": "x.y.z" }`: hides the update banner for THIS admin and that version only; a newer version shows the banner again |
 | `POST /server/{admin_path}/security/ratelimit` | the rate-limit fields | `PATCH /api/{api_version}/server/{admin_path}/security/ratelimit` |
 | `POST /server/{admin_path}/restart` | `confirm` (the typed word `RESTART`) | `POST /api/{api_version}/server/{admin_path}/restart` |
 
-**Updates API contract.** The keys of the Update table are full keys (the minimum CLI version is `update.cli_min_version` in the configuration), and the web form posts them verbatim (`update.branch`, `update.auto_install`, `update.defer_days`, `update.cli_min_version`). In JSON they nest as in the YAML tree: `PATCH` takes a partial `{ "update": { "branch": "beta", "defer_days": 3 } }` and every response uses the standard envelope `{ "ok": true, "data": { ... } }`. `GET` returns `data` with `current` (the running version), `channel` (the effective channel), `staged` (the staged version, or `null`), `update_pending` (a boolean) and `settings` (`{ "update": { "branch", "auto_install", "defer_days", "cli_min_version" } }`); `PATCH` returns the same `settings` object. A changed `update.branch` takes effect for the next check and needs no restart.
+**Updates API contract.** The keys of the Update table are full keys, and the web form posts them verbatim (`update.branch`, `update.auto_install`, `update.defer_days`). In JSON they nest as in the YAML tree: `PATCH` takes a partial `{ "update": { "branch": "beta", "defer_days": 3 } }` and every response uses the standard envelope `{ "ok": true, "data": { ... } }`. `GET` returns `data` with `current` (the running version), `channel` (the effective channel), `staged` (the staged version, or `null`), `update_pending` (a boolean) and `settings` (`{ "update": { "branch", "auto_install", "defer_days", "cli_min_version" } }`); `PATCH` returns the same `settings` object. A changed `update.branch` takes effect for the next check and needs no restart.
 
 The paired API routes are inventoried in this table:
 
@@ -52033,31 +49933,6 @@ Response `data` (inside the standard `{"ok": true, "data": ...}` envelope) for `
 | `blocklist.enabled` | Blocklists enabled/disabled | enabled, changed_by |
 | `blocklist.ip_blocked` | Request blocked by blocklist | ip, path, matched_list, matched_range |
 
-**CLI Commands (via `{project_name}-cli --admin`; requires the optional client binary, PART 8 → Client):**
-
-```bash
-# Update all blocklists now
-{project_name}-cli --admin server blocklist update
-
-# Update specific source
-{project_name}-cli --admin server blocklist update --source level1
-
-# List sources with stats
-{project_name}-cli --admin server blocklist list
-
-# Check if an IP is blocked
-{project_name}-cli --admin server blocklist check 1.2.3.4
-
-# Add a new source
-{project_name}-cli --admin server blocklist add --name mylist --url https://example.com/list.gz
-
-# Remove a source
-{project_name}-cli --admin server blocklist remove --name mylist
-
-# Show aggregate stats
-{project_name}-cli --admin server blocklist stats
-```
-
 ### Control Type Guidelines
 
 | When to use | Control |
@@ -52454,143 +50329,9 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 
 ---
 
-# PART 29: CLIENT (companion to PART 8)
+# PART 29: LOCAL ACCESS (companion to PART 8)
 
-**Client access is REQUIRED for every project and is fully specified in PART 8 → "Client" (the dedicated client build itself is optional there).** This PART is not optional; it adds ONLY the client-side companions to the per-system-user token system (PART 8 → "Per-System-User Tokens") that PART 8 does not restate — API token authentication, config-file permissions for tokens, token revocation handling, CLI auto-update, and flag-to-config save rules. These apply to any client build/mode.
-
-## Client
-
-The client itself is fully specified in **PART 8 → "Client"** and is NOT restated here. PART 8 covers: overview (client access is REQUIRED for all projects; a dedicated client build is optional), binary naming rules, CLI open API access, CLI config file permissions, CLI auto-update (including flag-to-config save rules), modes and automatic mode detection, display environment detection, CLI/TUI/GUI theming, responsive layout, professional UI/UX standards, configuration (`cli.yml`), standard flags, commands, authentication, HTTP client identity, URL encoding, output formats, project-specific commands, build integration, TUI requirements, error handling and exit codes, `--version` extended output, and whether the project warrants a dedicated client build.
-
-The client subsections below add ONLY what PART 8 does not cover.
-
-## API Token Authentication
-
-**The client MUST support `--token` for API authentication using per-system-user `sys_` tokens (PART 8 → "Per-System-User Tokens").**
-
-| Flag | Description |
-|------|-------------|
-| `--token TOKEN` | API token for authentication |
-| `--token-file FILE` | Read token from file |
-
-**Token sources (priority order):**
-1. `--token` flag (explicit)
-2. `--token-file` flag (file path)
-3. Environment variable: `{PROJECT_NAME}_TOKEN`, or `TOKEN` when that is unset (one rank: `TOKEN` never outranks the prefixed name)
-4. Config file: `cli.yml` → `auth.token`
-5. Config file: `cli.yml` → `auth.token_file` (path of a file holding the token; a relative path resolves under `{config_dir}`)
-6. Token file: `{config_dir}/token` (Unix: `~/.config/{internal_org}/{internal_name}/token`, Windows: `%APPDATA%\{internal_org}\{internal_name}\token`)
-
-**Token format:** See PART 8 → "Token Catalogue" for token format and validation.
-
-```rust
-use std::env;
-use std::fs;
-use std::path::PathBuf;
-
-pub fn get_token(flags: &Flags, cfg: &CliConfig, config_dir: &PathBuf) -> anyhow::Result<Option<String>> {
-    // 1. Explicit flag
-    if let Some(token) = &flags.token {
-        return Ok(Some(token.clone()));
-    }
-    // 2. Token file flag
-    if let Some(token_file) = &flags.token_file {
-        let data = fs::read_to_string(token_file)?;
-        return Ok(Some(data.trim().to_string()));
-    }
-    // 3. Environment variable, then its generic fallback at the same rank
-    let env_key = format!("{}_TOKEN", PROJECT_NAME.to_uppercase());
-    if let Ok(token) = env::var(&env_key) {
-        if !token.is_empty() {
-            return Ok(Some(token));
-        }
-    }
-    if let Ok(token) = env::var("TOKEN") {
-        if !token.is_empty() {
-            return Ok(Some(token));
-        }
-    }
-    // 4. Config file
-    if let Some(token) = &cfg.token {
-        if !token.is_empty() {
-            return Ok(Some(token.clone()));
-        }
-    }
-    // 5. Config token_file
-    if let Some(file) = &cfg.token_file {
-        if !file.is_empty() {
-            let path = config_dir.join(file);
-            if let Ok(data) = fs::read_to_string(&path) {
-                let token = data.trim().to_string();
-                if !token.is_empty() {
-                    return Ok(Some(token));
-                }
-            }
-        }
-    }
-    // 6. Default token file
-    let token_path = config_dir.join("token");
-    if let Ok(data) = fs::read_to_string(&token_path) {
-        let token = data.trim().to_string();
-        if !token.is_empty() {
-            return Ok(Some(token));
-        }
-    }
-    // No token (anonymous access if allowed)
-    Ok(None)
-}
-```
-
-**Usage:**
-```bash
-# Explicit token
-{project_name}-cli --token "sys_abc123..." list
-
-# From environment
-export {PROJECT_NAME}_TOKEN="sys_abc123..."
-{project_name}-cli list
-
-# Store token (interactive login)
-{project_name}-cli login
-# Saves to {config_dir}/token (see platform-specific paths above)
-```
-
-## CLI Config File Permissions
-
-*Extends PART 8 → "CLI Config File Permissions" with the standalone `token` file and mandatory enforcement-on-read.*
-
-**`cli.yml` and the standalone `token` file both contain a bearer credential. They MUST be created with restrictive permissions and the binary MUST refuse to load them if the perms are too loose:**
-
-| Path | Required perms | Behavior on mismatch |
-|------|----------------|----------------------|
-| `~/.config/{internal_org}/{internal_name}/cli.yml` (Unix) | `0600` (`-rw-------`) | If world or group readable → log a warning to stderr and refuse to use the token; user must `chmod 0600` and retry |
-| `~/.config/{internal_org}/{internal_name}/token` (Unix) | `0600` | Same |
-| `%APPDATA%\{internal_org}\{internal_name}\cli.yml` (Windows) | ACL: only the running user (no `Everyone`, no `Users`) | Same warning + refusal |
-| `%APPDATA%\{internal_org}\{internal_name}\token` (Windows) | Same | Same |
-
-**The CLI's `login` command writes new files with the correct perms via `fs::write` + `fs::set_permissions(..., 0o600)` (defense in depth — Windows ignores the mode bit, ACL inheritance handles it). The check on read: on Unix it uses `fs::metadata()` and bails if `metadata.permissions().mode() & 0o077 != 0`; on Windows, where mode bits say nothing, it reads the file's DACL (`GetNamedSecurityInfoW`) and bails when any ACE grants access to `Everyone`, `BUILTIN\Users` or any principal other than the running user, `SYSTEM` and `BUILTIN\Administrators`.**
-
-## CLI Token Revocation Handling
-
-**When a user's API token is revoked server-side (admin clicked "Revoke" on the user's token, or the user logged out from another session), running CLI processes get the generic `401 TOKEN_INVALID` on their next request (a bearer token that is revoked, expired or unknown always answers the same way, so the server never reveals which). The CLI's response MUST be graceful, not a crash:**
-
-| Scenario | CLI behavior |
-|----------|--------------|
-| Interactive (TUI) session | Show a modal: "Your session is no longer valid. Please log in again." Block until user picks "Re-login" (drops to inline `{project_name}-cli login` prompt) or "Quit". Don't kill in-flight UI state — preserve any unsaved drafts in `{config_dir}/draft/`. |
-| Non-interactive (single-shot command, scripted use) | Print to stderr: `error: your API token was rejected (revoked, expired or no longer valid). Run '{project_name}-cli login' to re-authenticate.` Exit with code `77` (`EX_NOPERM`: permission denied or authentication failed) per the shared exit codes table in PART 8, so shell pipelines see the failure. |
-| Background watch / streaming (e.g., `{project_name}-cli watch`) | Stop the stream, print the same stderr message, exit with code `77`. Do NOT auto-retry — re-auth must be a deliberate user action to prevent prompt-loops on credentials. |
-
-**On `401 TOKEN_INVALID` for a request that carried the stored token:** the CLI MUST also delete the cached token from `cli.yml` / `token` so the next invocation prompts for fresh credentials instead of replaying the dead token. The CLI cannot tell a revoked token from an expired or unknown one, and never claims to. It treats `401 TOKEN_EXPIRED` (a browser session or one-shot link) the same way.
-
-**No push-based revocation channel:** CLI is short-lived and request-driven, so the simple "next request returns 401, CLI exits gracefully" pattern is sufficient. There's no long-poll/WebSocket channel to push a control message.
-
-## CLI Auto-Update
-
-Fully specified in **PART 8 → "CLI Auto-Update (Same Pattern as Server Self-Update)"** — check version via autodiscover, download from the server, verify SHA-256, atomic replace, re-exec (the same flow as the server self-update in PART 21).
-
-## Flag-to-Config Save Rules
-
-See **PART 8 → "Flag-to-Config Save Rules"** — flags only update `cli.yml` when the current value is empty or invalid; otherwise they apply to the current invocation only. Those rules apply unchanged to `--server` and `--token`.
+**There is no remote client.** CLI, TUI and GUI are covered in PART 8 → "CLI, TUI and GUI", the sockets in PART 4 → "Instance Registry & Sockets", and the per-system-user web tokens in PART 8 → "Per-System-User Tokens". A token is used only by a browser or an API consumer of the web server.
 
 ---
 
@@ -52629,7 +50370,7 @@ See **PART 8 → "Flag-to-Config Save Rules"** — flags only update `cli.yml` w
 
 - [ ] Core logic is shared across the server (web frontend + REST/GraphQL) and client (CLI/TUI)
 - [ ] Runtime mode auto-detect (server vs. client-only CLI) follows the documented priority
-- [ ] CLI client works for non-interactive/scripted use
+- [ ] CLI commands work for non-interactive/scripted use
 - [ ] Privilege escalation is optional and explicit-request only
 - [ ] Config/data/cache/log paths follow the OS-specific rules for root vs. per-user contexts
 - [ ] One stable temp root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`; build, test, E2E, and CI reuse each language's single canonical cache paths, and only run-specific children are removed after use
@@ -52685,7 +50426,7 @@ All gates run inside the project Docker image — never on the host.
 
 ## Startup Banner Checklist (Server, Client)
 
-- [ ] Every binary prints its banner through the one renderer ("Banner Package"): the server the lines of "Responsive Startup Banner", the CLI client none, in that order and nothing else (no logo, no ASCII art anywhere, no separate Debug line)
+- [ ] Every binary prints its banner through the one renderer ("Banner Package"): a headless or web-server start the lines of "Responsive Startup Banner", CLI, TUI and GUI none, in that order and nothing else (no logo, no ASCII art anywhere, no separate Debug line)
 - [ ] x-large (≥80 cols): the box with icons, sized to its widest line; the large layout when it does not fit
 - [ ] large (60-79 cols): the lines with icons, no box
 - [ ] medium (40-59 cols): the lines without icons, no box
@@ -52742,7 +50483,7 @@ All gates run inside the project Docker image — never on the host.
 A compliant Rust project following this specification:
 - is driven by `IDEA.md` project variables while `AI.md` stays read-only
 - preserves the governance/documentation discipline of this specification
-- ships one statically linked binary per target that is simultaneously the full server (web frontend, REST API, GraphQL API) and, alongside its companion client binary, the CLI/TUI surface — never described as merely an "API server"
+- ships one statically linked binary per target that is simultaneously the full server (web frontend, REST API, GraphQL API) and the CLI, TUI and GUI — never described as merely an "API server"
 - ships the optional server admin panel (PART 28) only when IDEA.md declares it, and is complete when it does
 - registers every running instance on the per-user socket registry and offers web instance switching scoped to the authenticated system user (PARTs 2, 4, 8, 15)
 - in system service mode, serves every system user from a single root-started listener (single/dual port) that routes to per-user instances through per-user relays — never per-user port binds (PART 4 → "System Service Mode")
@@ -53128,7 +50869,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (thin `jokes-cli` client for the server's API — see PART 8; `jokes-cli get`, `jokes-cli search`)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: yes
@@ -53198,7 +50939,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (thin `linkshort-cli` client for the server's API — see PART 8; `linkshort-cli create`, `linkshort-cli stats`)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: no
@@ -53269,7 +51010,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (thin `weather-cli` client for the server's API — see PART 8; `weather-cli current`, `weather-cli forecast`)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: yes
