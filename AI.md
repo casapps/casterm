@@ -1382,10 +1382,10 @@ Both personas may make outbound network calls to remote services they consume (a
 
 They are the same binary and the same compiled `internal`/`src` package tree — not a client binary and a server binary shipped separately. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
-- **No explicit server directive**, run interactively (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules and presents the corresponding UI surface.
-- **An explicit server directive** (a `serve` subcommand, a `--server` flag, or invocation from a service manager/systemd unit with no attached interactive session) → the binary starts the full server (frontend + backend) in the foreground and does not present a GUI/TUI/CLI session UI; it instead shows a status banner/log stream appropriate to a long-running service (see Binary-Specific Behavior below).
+- **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
+- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command and no `--server` flag.
 
-PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect), and exact flag/subcommand names — this section only establishes that both personas exist in the same binary and are mutually exclusive per invocation (a single process is either the interactive app or the server, never both at once in the same process; a machine can of course run the server as a background service while a user separately runs the CLI/TUI/GUI app against it as a client).
+PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect) and exact flag/subcommand names. The web UI is not a separate program or mode to start: it is part of whichever instance holds `server.sock`, and every surface, the web UI included, reaches the other instances through the sockets.
 
 Independently of which persona is active, the binary also has a **production/development/debug mode** and an orthogonal **debug flag** — this is a second, unrelated axis (application runtime posture, not UI-vs-server selection):
 
@@ -1494,7 +1494,7 @@ A HYBRID project's application persona may implement one, two, or all three of G
 |---|---|
 | Linkage | Statically linked per PART 0's target table (musl on Linux), no runtime dependencies |
 | Default behavior (no args, interactive session) | Runtime mode auto-detection selects GUI/TUI/CLI per PART 4 |
-| Default behavior (service/non-interactive invocation, or explicit `serve`) | Starts the embedded server; auto-creates `server.yml` and required directories on first run; prints a startup banner; PID file on by default; handles standard signals for graceful shutdown |
+| Default behavior (service or headless start) | Holds `server.sock` and runs the web UI (`web.enabled`, on by default); auto-creates `server.yml` and required directories on first run; prints a startup banner; PID file on by default; handles standard signals for graceful shutdown |
 | Windows double-click | Opens a console window showing server/app status as appropriate to the persona started |
 | Embedded assets | Templates, static web assets, fonts, icons, i18n locales, default config — embedded via `include_bytes!`/`include_str!`/`rust-embed` (PART 0) |
 | External runtime data | GeoIP/blocklist/CVE/Trivy databases — explicitly excluded from embedding, scheduler-downloaded on first run (PART 0, PART 17, PART 18) |
@@ -2709,30 +2709,26 @@ Before proceeding, confirm you understand:
 **This binary is both a native application and a server (see PART 2). At startup it picks exactly one runtime mode.**
 
 **Automatic runtime selection priority is:**
-1. **Server** (only when server-mode is explicitly requested — see Server below; never auto-selected over GUI/TUI/CLI)
+1. **Headless** (a service manager, or no TTY, no display and no command; see Headless below)
 2. **GUI**
 3. **TUI**
 4. **CLI**
 
 **Override priority is:**
-1. explicit CLI flag / subcommand (`--ui gui|tui|cli`, `gui`, `tui`, `cli`, `--server`/`--serve`, `server`, etc.)
+1. explicit CLI flag / subcommand (`--ui gui|tui|cli`, `gui`, `tui`, `cli`)
 2. config file value (`mode:` in `server.yml` — see PART 5)
 3. environment override
 4. automatic detection using the priority above
 
 ## Smart Detect Rules
 
-### Server
+### Headless
 
-Choose Server when **any** are true:
-- explicit `--server` / `--serve` flag, or the `server` subcommand, is passed
-- the binary is invoked as its server-mode symlink/alias name (if the project defines one)
-- running under a service manager (systemd, launchd, Windows Service, OpenRC, SysVinit, runit, rc.d — see PART 4 → Service Support) — a service unit ALWAYS forces server mode, it never falls through to GUI/TUI/CLI auto-detection
-- `MODE=server` (or equivalent config value) is set
+Run headless when **any** are true:
+- running under a service manager (systemd, launchd, Windows Service, OpenRC, SysVinit, runit, rc.d — see PART 4 → Service Support): a service unit ALWAYS runs headless
+- stdin and stdout are not TTYs, no display is available and no command was given
 
-**Server mode is never auto-selected by environment heuristics alone** — unlike GUI/TUI/CLI, which are inferred from the environment, server mode requires an explicit trigger (flag, subcommand, invocation alias, or service-manager launch). This prevents an interactive terminal session from accidentally binding ports and starting background listeners.
-
-Once server mode is selected, GUI/TUI/CLI detection is skipped entirely — the process runs the HTTP server (PART 8, 12, 13) and, unless `--headless`/`--no-console` is given, still logs startup/status to stdout/stderr following the Output Rules below.
+A headless instance presents no GUI/TUI/CLI session. It holds `server.sock` (or joins the holder), runs the web UI while `web.enabled` is truthy (PART 8, 12, 13) and, unless `--headless`/`--no-console` is given, logs startup/status to stdout/stderr following the Output Rules below.
 
 ### GUI
 
@@ -3606,11 +3602,11 @@ fn install_windows_service() -> anyhow::Result<()> {
 ```
 {data_dir}/sockets/
   alice/            # 0700, owned by alice
-    main.sock       # broker/registry socket
+    server.sock     # broker/registry socket
     a1b2c3.sock     # per-instance socket (GUI session)
     d4e5f6.sock     # per-instance socket (TUI session)
   bob/              # 0700, owned by bob
-    main.sock
+    server.sock
     9f8e7d.sock
 ```
 
@@ -3618,9 +3614,9 @@ fn install_windows_service() -> anyhow::Result<()> {
 |---|---|
 | Parent directory | `{data_dir}/sockets/` — 0755, owned by root or the service user, sticky bit set (like `/tmp`) so users cannot remove each other's directories |
 | Per-user directory | `{data_dir}/sockets/$USER/` — 0700, owned by that user; created by the first instance that user starts (or by the server on that user's first web enrollment) |
-| Broker socket | `main.sock` — one per user, bound by the first instance that user starts (first-to-bind wins); when the broker instance exits, the next surviving instance re-binds it |
+| Broker socket | `server.sock` — one per user, bound by the first long-running instance that user starts (first-to-bind wins); its holder runs the web UI while `web.enabled` is truthy. When the holder exits, the next surviving instance re-binds it and takes over the web UI |
 | Instance sockets | `{instance_id}.sock` — one per running instance; `{instance_id}` is a random lowercase hex ID (6+ chars) generated at instance start |
-| Windows | Named pipes replace Unix sockets: `\\.\pipe\{internal_name}-{username}-main` and `\\.\pipe\{internal_name}-{username}-{instance_id}`, each with a per-user DACL restricting access to that user and SYSTEM |
+| Windows | Named pipes replace Unix sockets: `\\.\pipe\{internal_name}-{username}-server` and `\\.\pipe\{internal_name}-{username}-{instance_id}`, each with a per-user DACL restricting access to that user and SYSTEM |
 
 ### Registration Protocol
 
@@ -3644,7 +3640,7 @@ Every connection on any socket in `{data_dir}/sockets/$USER/` is verified with k
 
 ### Web UI Attachment
 
-The server persona connects to a user's broker only after the web session has authenticated as that system user (PART 8 → "Per-System-User Tokens"). It enumerates instances via `main.sock` and attaches to individual instance sockets to render/relay that instance in the web UI (PART 15 → "Instance Switcher"). The server NEVER crosses users: a web session authenticated as `alice` can enumerate and attach to `alice`'s sockets only.
+The server persona connects to a user's broker only after the web session has authenticated as that system user (PART 8 → "Per-System-User Tokens"). It enumerates instances via `server.sock` and attaches to individual instance sockets to render/relay that instance in the web UI (PART 15 → "Instance Switcher"). The server NEVER crosses users: a web session authenticated as `alice` can enumerate and attach to `alice`'s sockets only.
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
@@ -3652,7 +3648,7 @@ The server persona runs in exactly one of two deployment modes, selected automat
 
 | Mode | Who starts it | Network binding | Serves |
 |---|---|---|---|
-| **Per-user mode** | A regular user runs the server persona themselves (interactive `serve`, user-level service) | That user's own port (loopback by default) — one port per user | Only the starting user's instances and `sys_` token |
+| **Per-user mode** | A regular user's instance that holds `server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
 | **System service mode** | The system service manager starts the binary as root per PART 22's service rules | ONE shared listener for the whole machine: a single port, or dual ports when TLS redirect is enabled (HTTP redirect port + HTTPS port, per PART 14) | Every enrolled system user on the machine |
 
 System service mode exists precisely so a multi-user machine does not need per-user port binds: the root-started service is the only process that binds TCP, and every user reaches their own instances through it.
@@ -3661,11 +3657,11 @@ System service mode exists precisely so a multi-user machine does not need per-u
 
 1. A browser or API client connects to the shared port and presents a `sys_` token (PART 8 → "Per-System-User Tokens")
 2. The service hashes the token (SHA-256) and looks it up in `system_users` → resolves exactly one system user; unknown/revoked tokens get `401` with no hint of which users exist
-3. The service connects to that user's broker at `{data_dir}/sockets/{username}/main.sock` — root traverses the 0700 directory; kernel peer credentials still verify the instance side of every socket
+3. The service connects to that user's broker at `{data_dir}/sockets/{username}/server.sock` — root traverses the 0700 directory; kernel peer credentials still verify the instance side of every socket
 4. The broker enumerates that user's instances; the web UI's Instance Switcher (PART 15) and all attach/relay traffic flow over the per-instance sockets
 5. The response returns through the same path — the service relays instance traffic opaquely and never interprets it as its own commands
 
-In system service mode, per-user instances MUST NOT bind TCP ports — Unix sockets/named pipes are their only transport. The socket registry above is the complete contract between the root listener and every user's instances; system service mode adds no second protocol.
+In system service mode, per-user instances MUST NOT bind TCP ports — Unix sockets/named pipes are their only transport. The system service holds `{data_dir}/sockets/server.sock`; an instance that can connect to it starts no web listener. The socket registry above is the complete contract between the root listener and every user's instances; system service mode adds no second protocol.
 
 ### Spawning Instances as a User
 
@@ -4411,7 +4407,7 @@ db:
 
 ## Boolean Handling
 
-**ALL boolean parsing in the application MUST use `config::parse_bool()` or `config::is_truthy()`.**
+**ALL boolean parsing in the application MUST use the helpers of the boolean module: `config::parse_bool_or_default()` for configuration input (files, environment variables, flags), `config::parse_bool()` for request input, and `config::is_truthy()` / `config::is_falsy()` only where an empty or invalid value simply means no.**
 
 This applies to:
 - Environment variables (`DEBUG`, `ENABLE_*`, etc.)
@@ -4594,7 +4590,7 @@ impl CreateResourceRequest {
 }
 ```
 
-**NEVER use `str::parse::<bool>()` directly** - it only accepts `true/false`. Always use `config::parse_bool()` for consistent behavior across the application.
+**NEVER use `str::parse::<bool>()` directly** - it only accepts `true/false`. Always use the helpers above for consistent behavior across the application.
 
 ## Environment Variables
 
@@ -4609,7 +4605,7 @@ impl CreateResourceRequest {
 | `DOMAIN` | FQDN override (highest priority for hostname resolution) |
 | `HOSTNAME` | Set by the operating system or the container runtime, never by the operator for this app: read only as the hostname fallback after `os.Hostname()` ("URL Variable Resolution"), never stored |
 | `PORT` | Listen port, read at EVERY startup (same format as `--port`): precedence is the `--port` flag, then `PORT`, then the early config peek of `server.port`, then the context default. In a container this is the one listener override: one value that is a single port or the dual `{http},{https}` form (`:` also separates; a falsey `{http}` means HTTPS only) |
-| `LISTEN` | Listen address, read at EVERY startup: precedence is the `--address` flag, then `LISTEN`, then the early config peek of `server.address`, then `[::]` |
+| `LISTEN` | Listen scope, read at EVERY startup: precedence is the `--address` flag, then `LISTEN`, then the early config peek of `server.address`, then `private` |
 | `MODE` | `production` (default; shortcut `prod`) · `development` (shortcuts `dev`, `devel`) · `debug` (explicit opt-in only — see MODE vs DEBUG in PART 6) |
 | `DEBUG` | Truthy value turns the debug flag on (`--debug` wins; precedence and the `/debug/*` endpoints are defined in PART 6 → Debug Flag). Independent of `MODE`: `MODE=debug` only defaults the flag on |
 | `PID_FILE` | PID file path (`--pid`; precedence: the flag, then `PID_FILE`, then the platform default; PART 8); an operational path with no configuration key, see "Which variables are read when" |
@@ -4797,7 +4793,8 @@ metrics:
 | Key | Default | Description |
 |-----|---------|-------------|
 | `server.port` | `{random}` | Listen port; empty picks a free port in the 64xxx range at first run, then keeps it; `0:{https}` or `none:{https}` serves HTTPS only |
-| `server.address` | `"[::]"` | Listen address; quote it, a bare `[::]` is a YAML list (default dual-stack) |
+| `server.address` | `"private"` | Comma-separated `private`, IP addresses and CIDR ranges; see "Listen Scope" (quote an IPv6 value) |
+| `web.enabled` | `true` | Run the web UI and its TCP listener; falsey opens no TCP listener and starts no overlay service, and everything else uses the sockets |
 | `server.mode` | `production` | `production`, `development` or `debug` (explicit opt-in) |
 | `server.fqdn` | `{hostname}` | Host name detected at first run, informational: `DOMAIN` fixes the public host |
 | `server.admin_path` | `administration` | URL path of the admin panel |
@@ -5645,7 +5642,7 @@ An explicit disable (`sslmode: disable` or `tls: false`) together with its CA fi
 | Scenario | Port | Behavior |
 |----------|------|----------|
 | First run (no config), outside an application container | Random 64xxx | Auto-select unused port in 64000-64999, **save to config** |
-| Application container (no `PORT`) | `80` | Listens on `[::]:80`; nothing is randomized (the image's own default) |
+| Application container (no `PORT`) | `80` | Listens on `[::]:80` within the listen scope; nothing is randomized (the image's own default) |
 | Config specifies port | Use specified | Use exact port from config |
 | Port in use | Error | Fail with clear error message |
 | Privileged port (<1024) | Check escalation | Prompt only when interactive escalation is available; otherwise fail with an informative error and suggest an explicit port >=1024. Never silently change the configured port |
@@ -6502,7 +6499,7 @@ When `NO_COLOR` is set and non-empty, disable ANSI color output. If the TUI depe
 
 Before proceeding, confirm you understand:
 - [ ] Config file is `server.yml` (not .yaml)
-- [ ] Boolean handling uses `config::parse_bool()` - NEVER `str::parse::<bool>()`
+- [ ] Boolean handling uses the "Boolean Handling" helpers - NEVER `str::parse::<bool>()`
 - [ ] All boolean inputs accept truthy/falsy values (yes, enable, oui, etc.)
 - [ ] Environment variables: some runtime, some init-only
 - [ ] `server.yml` and `secrets.yml` auto-created on first run; the server never creates a file in `server.d/`
@@ -7615,18 +7612,19 @@ trap cleanup SIGTERM SIGINT SIGQUIT
 # =============================================================================
 log "Starting ${APP_NAME}..."
 
-# Build flags from environment (the address is passed quoted so "[::]" is never glob-expanded)
+# Build flags from environment
+set -f
 FLAGS="--port ${PORT:-80}"
-[ "${DEBUG:-false}" = "true" ] && FLAGS="$FLAGS --debug"
 
 # Start binary (binary handles ALL setup: dirs, perms, user/group, Tor, etc.)
-exec $APP_BIN --address "${LISTEN:-[::]}" $FLAGS "$@"
+if [ -n "${LISTEN:-}" ]; then FLAGS="--address $LISTEN $FLAGS"; fi
+exec $APP_BIN $FLAGS "$@"
 ```
 
 | Feature | Description |
 |---------|--------------|
 | **Environment defaults** | Sets `TZ`, `CONFIG_DIR`, `DATA_DIR` |
-| **Flag building** | Constructs CLI flags from env vars (`LISTEN`, `PORT`, `DEBUG`) |
+| **Flag building** | Constructs CLI flags from env vars (`LISTEN`, `PORT`); the binary reads `DEBUG` itself |
 | **Signal handling** | The binary handles SIGTERM/SIGINT/SIGQUIT itself after `exec`; the shell traps them only to stop optional helper services before `exec` |
 | **Service startup** | Optional: pre-flight checks before binary exec |
 | **Binary exec** | Runs binary with `exec` (replaces shell) |
@@ -7642,7 +7640,7 @@ exec $APP_BIN --address "${LISTEN:-[::]}" $FLAGS "$@"
 | `TZ` | `America/New_York` | Timezone for app and scheduler |
 | `MODE` | not set (the binary defaults to `production`) | `production` (`prod`) strict · `development` (`dev`/`devel`) relaxed · `debug` explicit-only |
 | `DEBUG` | `false` | Enable ALL debug features (debug endpoints, detailed logging) |
-| `LISTEN` | `[::]` | Listen address (`[::]` = IPv4 + IPv6; `0.0.0.0` = IPv4 only) |
+| `LISTEN` | not set (`private`) | Listen scope ("Listen Scope") |
 | `PORT` | `80` | Listen port (update docker-compose ports: to match) |
 
 **MODE vs DEBUG:** `MODE=production` (shortcut `prod` — the default) is strict: minimal logging, full output/log sanitization. `MODE=development` (shortcuts `dev` / `devel`) sits between production and debug: relaxed security, verbose logging, sanitization still fully enforced. `MODE=debug` is explicit opt-in only — NEVER implied or auto-enabled — with minimal sanitization (internals, dumps, stack traces may be exposed); credentials (keys, tokens, passwords, secrets) are ALWAYS redacted in every mode, no exceptions. `DEBUG=truthy` enables the debug endpoints (`/debug/*`) regardless of MODE; nothing else may auto-enable debug. Every mode uses the cache when one is configured — cache use is config-driven, not mode-driven. Development mode uses the same configured rate limits as every other mode; it does not disable or relax abuse controls. Boolean env vars accept all truthy/falsy values (see Boolean Values table in PART 5). Tor is auto-enabled if the `tor` binary is installed — no `ENABLE_TOR` flag needed; the Docker image always includes Tor.
@@ -8920,7 +8918,7 @@ Server Configuration:
 --log DIR                              - Log directory
 --backup DIR                           - Backup directory
 --pid FILE                             - PID file path
---address ADDR                         - Listen address (default: [::], dual-stack; 0.0.0.0 if the host has no IPv6)
+--address ADDR                         - Listen scope (default: private; 0.0.0.0/0,::/0 for public)
 --port PORT                            - Listen port (default: random 64xxx, 80 in container)
 --baseurl PATH                         - URL path prefix (default: /)
 --daemon                               - Run as daemon (detach from terminal)
@@ -9378,7 +9376,7 @@ PHASE 5: Server startup (actual server start)
       ├─ No --port? → check PORT env var (same format)
       ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pid` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/server.d/* drop-ins (same file selection, order, replace-whole-value and fall-through rules as PART 5 → "Configuration Files"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `log.audit.group` and `log.audit.file` occurs at step 8d2 and the one DNS key file path read at step 8d4, and neither affects binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
       └─ No file, or no `server.port` in it? → the default for the context: port `80` in an application container (it starts as root, so step 8f binds it before the drop), otherwise a random port in 64000-64999 (a system container or any host; single, HTTP); step 13 writes it to the new config
-      Listen address (resolved in the same early step): `--address` flag > `LISTEN` env > the early peek of `server.address` > default `[::]` (IPv4 `0.0.0.0` fallback when the kernel has no IPv6, logged once as a warning). `[::]` and `::` are both accepted for `--address`, `LISTEN` and `server.address`; the brackets are stripped before the value is parsed as an IP. Privileged sockets are bound to THIS address and never to a broader one; step 13 never rebinds (`server.address` needs a restart, PART 12)
+      Listen address (resolved in the same early step): `--address` flag > `LISTEN` env > the early peek of `server.address` > default `private` ("Listen Scope"; the socket binds `[::]`, with an IPv4 `0.0.0.0` fallback when the kernel has no IPv6, logged once as a warning). `[::]` and `::` are both accepted for `--address`, `LISTEN` and `server.address`; the brackets are stripped before the value is parsed as an IP. Privileged sockets are bound to THIS address and never to a broader one; step 13 never rebinds (`server.address` needs a restart, PART 12)
    e2. Daemonize (manual start only; never for `--service start` or in a container, see "Daemonization"): when `--daemon` was given, or the early peek found `server.daemonize: true`, re-execute now (marker `_DAEMON_CHILD=1`) and exit the parent with 0. This happens BEFORE any privileged socket is bound, so the child repeats steps 6-8e (all idempotent) and binds the ports itself; a bound socket never has to cross the re-execute.
    f. Bind ALL privileged ports (< 1024) NOW while still root:
       ├─ For each port < 1024: create and bind a socket on the resolved listen address, store fd
@@ -10233,6 +10231,7 @@ The app automatically watches config files and hot-reloads what it can. Settings
 |---------|-----|
 | `server.port` | Bound socket cannot change |
 | `server.address` | Bound socket cannot change |
+| `web.enabled` | The TCP listener is opened at start |
 | `ssl.*` except `ssl.letsencrypt.*` | TLS listener must be recreated |
 | `server.daemonize` | Process mode cannot change |
 | `server.mode` | The app mode is fixed at start |
@@ -10787,9 +10786,9 @@ Restore accepts only an active primary token (an owner's `own_` primary, or `ser
 | Format | `sys_` + 32 random base62 characters (distinct from the `adm_` operator and `own_` owner tokens) |
 | Generation | On a user's first run of any persona, generate the token and write it raw to `{user_config_dir}/user.token` (0600, owned by that user) |
 | Server-side storage | Only `SHA-256(token)` is stored, in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`) — the raw token is never stored server-side and never logged |
-| Enrollment | Over the user's own broker socket: the instance submits the hash via `main.sock`, and the kernel peer credential (UID) is the identity proof (PART 4 → "Identity & Trust") — the server process never reads user home directories |
+| Enrollment | Over the user's own broker socket: the instance submits the hash via `server.sock`, and the kernel peer credential (UID) is the identity proof (PART 4 → "Identity & Trust") — the server process never reads user home directories |
 | Web login | The user presents the token (Bearer header, or login form → session cookie); hash lookup maps it to its `system_users` row and the web session is scoped to that OS user's instances, preferences, and resources |
-| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `main.sock`, rewrites the `{user_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
+| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `server.sock`, rewrites the `{user_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
 | Scope | Never operator-scope — a `sys_` token grants access to its own user's context only; `server.token` remains the sole operator credential |
 | Per-user records | Every project table that holds a system user's records carries `username TEXT NOT NULL REFERENCES system_users(username) ON DELETE CASCADE` and an index on it (the database connection enforces foreign keys). The rule is mechanical: `data export --user` and `data delete --user` find those tables from the schema's foreign keys, so no table is ever listed, in IDEA.md or anywhere else. The one exception is a table that must be kept for a legal or contractual reason: IDEA.md declares it (name and reason), it carries `username` without the foreign key, and `data delete` replaces the value with the anonymized id |
 | Relation to accounts | There is no application-level account system in HYBRID (PART 2) — system user accounts ARE the accounts, and `sys_` tokens are the only per-user credential. In System Service Mode the shared listener resolves every request's `sys_` token to its system user before touching any socket (PART 4 → "System Service Mode") |
@@ -10812,6 +10811,7 @@ On startup, merge all sources. ConfigManager watches server.yml, server.d/ and s
 const RESTART_REQUIRED_SETTINGS: &[&str] = &[
     "server.port",
     "server.address",
+    "web.enabled",
     "server.daemonize",
     "server.pid",
     "ssl.enabled",
@@ -11985,7 +11985,9 @@ The resolved client IP feeds access logs, rate limiting, blocklists, and GeoIP �
 
 **Memory bound:** the IPv6 address space is effectively unbounded, so per-IP rate-limit state MUST be a bounded, expiring structure (a fixed-size LRU or a time-windowed map) whose entries are dropped when their window ends. A host that holds a large IPv6 prefix can rotate source addresses; the defense is the per-identifier and global limits plus explicit operator CIDR bans, never silent prefix grouping.
 
-**Dual-stack:** the default listen address `[::]` serves IPv4 and IPv6 on one socket (`IPV6_V6ONLY` off, set explicitly with `socket2` `set_only_v6(false)` because `std` does not, so a `net.ipv6.bindv6only=1` host does not break IPv4). If the kernel has no IPv6 (socket creation fails with "address family not supported"), the server falls back to `0.0.0.0` and logs one warning; an explicit `0.0.0.0` is an IPv4-only choice and is never widened. Any URL or log field that embeds an IPv6 literal with a port uses brackets (`[2001:db8::1]:443`).
+**Listen Scope:** `server.address` says which local addresses the web UI answers on. The default, `private`, is `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7` and `fe80::/10`. Public access is explicit: add public addresses or ranges, or `0.0.0.0/0,::/0` for all (`0.0.0.0` and `::` mean the same). The socket binds the wildcard address and a connection is accepted only when the address it arrived on is in the scope, so address changes need no rebinding. Behind NAT that maps a public address to a private one, that traffic arrives on the private address and must be filtered by a firewall.
+
+**Dual-stack:** the `[::]` bind serves IPv4 and IPv6 on one socket (`IPV6_V6ONLY` off, set explicitly with `socket2` `set_only_v6(false)` because `std` does not, so a `net.ipv6.bindv6only=1` host does not break IPv4). If the kernel has no IPv6 (socket creation fails with "address family not supported"), the server falls back to `0.0.0.0` and logs one warning; an explicit `0.0.0.0` is an IPv4-only choice and is never widened. Any URL or log field that embeds an IPv6 literal with a port uses brackets (`[2001:db8::1]:443`).
 
 **Test vectors (REQUIRED):**
 
@@ -14337,7 +14339,7 @@ update:
   auto: enabled
 ```
 
-**ALL boolean inputs MUST use `config::parse_bool()` or `config::is_truthy()` - NEVER Rust's built-in bool parsing.**
+**ALL boolean inputs MUST use the helpers of "Boolean Handling" (`config::parse_bool_or_default()` for configuration input (files, environment variables, flags), `config::parse_bool()` for request input, and `config::is_truthy()` / `config::is_falsy()` only where an empty or invalid value simply means no), never `str::parse::<bool>()`.**
 
 #### Common Optional Flags (if needed)
 
@@ -24428,7 +24430,7 @@ pub fn print(b: &Banner) {
 | 1 | `{app_name}: {project_version}` | Always, except in the small layout (it prints the name and the first URL only); the version is never replaced by any other text |
 | 2 | `mode: {app_mode}` | Always; `{app_mode}` is `GetAppModeString()`: `production`, `development` or `debug`, with ` [debugging]` appended when debugging is on, never a separate line |
 | 3 | `running as: {user} {group}` | Always; the effective user and group of the process AFTER the privilege drop (the numeric ID when a name does not resolve; on Windows the account name and no group) |
-| 4 | `listening on: {global_ip}:{port}` | The server's global (public) address ("Public IP" refresh) and the bound port of its HTTP listener, ONE line (an IPv6 literal in brackets); another protocol listener has its own row below, never a second `listening on` line; omitted when no global address is known |
+| 4 | `listening on: {global_ip}:{port}` | The server's global (public) address ("Public IP" refresh) when the listen scope admits it, otherwise its primary private address, and the bound port of its HTTP listener, ONE line (an IPv6 literal in brackets); another protocol listener has its own row below, never a second `listening on` line; omitted when no global address is known |
 | 5 | `http://{onion_address}` | Only while the hidden service runs and its address is known |
 | 6 | `http://{i2p_address}` | Only while I2P runs and its address is known |
 | 7 | `smtp: {smtp_address}:{smtp_port}` | Only while the project's SMTP listener runs |
@@ -51392,7 +51394,8 @@ Every `Setting` below is a key of the "Configuration Key Reference" (the full do
 | `server.port` | Text | random `64000-64999` saved at the first run (`80` in a container) | ⚠️ Yes | Listen port: one port, `"http,https"`, or `"0:https"` for HTTPS only; the saved value is shown, and `64580` in the examples is only an example |
 | `server.mode` | Dropdown | `production` | ⚠️ Yes | `production` / `development` / `debug` |
 | `server.fqdn` | Text | (auto) | No | Host name detected at first run (informational; `DOMAIN` fixes the public host) |
-| `server.address` | Text | `[::]` | ⚠️ Yes | Listen address (`[::]` dual-stack, `0.0.0.0` IPv4 only) |
+| `server.address` | Text | `private` | ⚠️ Yes | Listen scope (`private`, addresses, CIDR ranges; `0.0.0.0/0,::/0` is public) |
+| `web.enabled` | Toggle | On | ⚠️ Yes | Web UI and its TCP listener |
 
 #### Process Section
 
