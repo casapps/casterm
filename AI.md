@@ -13227,6 +13227,13 @@ When launched with no arguments in an interactive terminal:
 - A key without a flag has no flag, and a key without an environment variable has none: the environment table in "cli.yml Configuration" is the complete list.
 - Every flag with a stored default has a key here ("Flag Defaults from Config"); the exceptions are the flags that name a file, a profile or a one-run action (`--config`, `--shell`, `--help`, `--version`).
 
+**Pager (`output.pager`):** a pager is never used when stdout is not a terminal, nor for `json` output under `auto`.
+
+- `auto`: page `table` and `plain` output taller than the terminal, only when stdin and stdout are terminals and `TERM` is not `dumb`
+- `always`: page all command output that goes to a terminal; `never`: print directly
+- The command is `PAGER` when set and not empty (split on spaces, run without a shell), else `less`, else `more`; when `less` is used and `LESS` is unset, it gets `LESS=FRX`
+- A pager that is missing or does not start: the output is printed directly, with no error. A pager the user quits early is not an error, and the command keeps its own exit code
+
 #### cli.yml Configuration
 
 **EVERYTHING must be configurable via cli.yml. Sane defaults match server where applicable.**
@@ -13241,7 +13248,7 @@ output:
   color: auto
   # true or false forces emojis, only while NO_COLOR is unset and never under TERM=dumb; leave unset for automatic
   # emoji: true
-  # auto, always, never (use less/more for long output)
+  # auto, always, never ("Pager")
   pager: auto
   # Suppress non-essential output
   quiet: false
@@ -38222,7 +38229,7 @@ echo '=== All open API smoke tests passed ==='
 |------|-------------|
 | **No auth for public routes** | Tests of public routes and pages MUST NOT log in or pass a token. A token is used only for the extra checks of the Bearer routes and metrics described above, against the test's own instance |
 | **Test rate limiting** | Verify 429 is returned after burst threshold |
-| **Test all public routes** | Every route MUST return 200 for valid requests |
+| **Test all public routes** | Every route MUST answer a valid request with its documented success status: `200` unless the route defines another, such as `201` or `204` |
 | **Test error paths** | Verify 400/404/405 for invalid inputs, unknown routes, wrong methods |
 
 ### Container Images
