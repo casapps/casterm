@@ -355,6 +355,9 @@ mod tests {
         assert!(ThemeCatalog::is_valid_theme("dracula"));
         assert!(!ThemeCatalog::is_valid_theme("not-a-real-theme"));
         assert!(!ThemeCatalog::is_valid_theme(""));
+        for removed_theme in ["citylights", "kimbie", "monokai"] {
+            assert!(!ThemeCatalog::is_valid_theme(removed_theme));
+        }
     }
 
     /// An unrecognized configured theme name falls back to the default
