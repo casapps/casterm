@@ -3622,10 +3622,10 @@ Every socket speaks JSON-RPC 2.0, one message per line (UTF-8, newline-delimited
 | Method group | Methods |
 |---|---|
 | Registry (instance to `server.sock`) | `instance.register`, `instance.heartbeat`, `instance.deregister` |
-| Control (any UI to `server.sock`) | `instance.list`, `instance.create`, `instance.close`, `token.enroll`, `token.rotate` |
+| Control (any UI or command to `server.sock`) | `instance.list`, `instance.create`, `instance.close`, `token.enroll`, `token.rotate`, `server.status`, `tor.status`, `tor.validate`, `tor.restart`, `tor.regenerate`, `tor.vanity.start`, `tor.vanity.stop`, `tor.vanity.apply`, `tor.import_keys` |
 | Attach (to an instance socket, or relayed by the server) | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`; output arrives as `instance.output` notifications |
 
-IDEA.md features add their methods under their own prefix, and CLI, TUI, GUI and web UI offer them alike.
+IDEA.md features add their methods under their own prefix, and CLI, TUI, GUI and web UI offer them alike. A command that needs the running server (`--status`, `--maintenance tor`) asks it over `server.sock` and never over HTTP, so it works with `web.enabled` falsy and in HTTPS-only mode. `server.status` returns the health document; `server.*` and `tor.*` answer only the user who runs the server, root, or the service user.
 
 ### Registration
 
@@ -6318,11 +6318,11 @@ A user service always runs with the per-user paths of "User (non-privileged)" fo
 
 | HTTP Port | HTTPS Port | Behavior |
 |-----------|------------|----------|
-| Any | Any | Both ports active; the HTTP port redirects to HTTPS ("HTTP redirect" below) |
+| A port | A port | Both ports active; the HTTP port redirects to HTTPS ("HTTP redirect" below) |
 | 80 | 443 | Let's Encrypt challenges enabled, standard web ports |
 | 64xxx | 64xxx+1 | Common pattern for random ports |
 
-**HTTP redirect.** In the dual form the HTTP listener has no setting and no off switch: it answers every request with `308 Permanent Redirect` (the method and body are kept on replay) to the same path and query on `https://{host}[:{https_port}]`, where the port is omitted when it is `443`. `{host}` is the request's host name when it is an own host (the request `Host` rule of "Resolution Order"), otherwise the resolved `{fqdn}`, so a forged `Host` header never makes an open redirect. Three kinds of request are never redirected and are served as plain HTTP: the ACME HTTP-01 challenge path (`/.well-known/acme-challenge/*`), a request whose peer is a loopback address (the local health query of `--status` and a container health check), and a request detected as a Tor or I2P request (an overlay address stays `http://`, never receives an HTTPS redirect and never gets HSTS, "overlay HTTP semantics"). An operator who needs plain HTTP uses the single-port form. The HTTPS listener adds HSTS as usual.
+**HTTP redirect.** In a dual form that has an HTTP port the HTTP listener (HTTPS only has none, so it sends no redirect) has no setting and no off switch: it answers every request with `308 Permanent Redirect` (the method and body are kept on replay) to the same path and query on `https://{host}[:{https_port}]`, where the port is omitted when it is `443`. `{host}` is the request's host name when it is an own host (the request `Host` rule of "Resolution Order"), otherwise the resolved `{fqdn}`, so a forged `Host` header never makes an open redirect. Three kinds of request are never redirected and are served as plain HTTP: the ACME HTTP-01 challenge path (`/.well-known/acme-challenge/*`), a request whose peer is a loopback address (the local health query of `--status` and a container health check), and a request detected as a Tor or I2P request (an overlay address stays `http://`, never receives an HTTPS redirect and never gets HSTS, "overlay HTTP semantics"). An operator who needs plain HTTP uses the single-port form. The HTTPS listener adds HSTS as usual.
 
 **`8090` and `8443` below are example values only, never defaults: the default is the random 64xxx port (`80` in an application container), see "Port Selection Logic".**
 
@@ -8711,7 +8711,7 @@ The client binary applies the same pre-scan to its own command flags (PART 29). 
 | **Help and usage** | `--help` and `--version` asked for explicitly: stdout, exit `0`. A usage error (bad flag, missing argument, or unknown child command after a recognized parent command) prints the one-line problem and a usage hint to stderr and exits `2`. In a CLI that supports bare search terms, a recognized command takes precedence; an unmatched first word is search input, and `-- <term>` explicitly searches for a term that matches a command name |
 | **Color and emoji output** | stdout must be a TTY for ANSI color or emojis; CLI/config cannot enable either for pipes or files. `--color=off` always disables color. A non-empty `NO_COLOR` disables all color and emojis and nothing overrides it. On a TTY, only CLI `--color=on` overrides `TERM=dumb` for ANSI; it never enables emoji or other terminal features. On a non-dumb TTY with `NO_COLOR` unset, explicit `output.color` and `output.emoji` decide for their own output. Where these preferences live: every binary reads them from its own configuration (`output.color` and `output.emoji` in `server.yml` for the server, `agent.yml` for the agent and `cli.yml` for the CLI; the server's are held in `ServerConfig.Output`), and the environment variables `{PROJECT_NAME}_OUTPUT_COLOR` and `{PROJECT_NAME}_OUTPUT_EMOJI` apply to all of them. |
 | **Logging is separate** | Log files, console log lines and their levels follow the logging PART; this section governs what a command prints as its own output. A fatal startup failure is printed to stderr before the process exits AND logged |
-| **`--status`** | Healthy: the result on stdout, exit `0`. Unhealthy: the reason on stderr, exit `1`. The update field follows “Persisted Update Check Result” and never makes a release-service request (`--status` itself only queries the local health endpoint, and on Windows the Service Control Manager) |
+| **`--status`** | Healthy: the result on stdout, exit `0`. Unhealthy: the reason on stderr, exit `1`. The update field follows “Persisted Update Check Result” and never makes a release-service request (`--status` itself only asks the running server over `server.sock`, and on Windows the Service Control Manager) |
 
 ### Exit Codes
 
@@ -9952,8 +9952,8 @@ myapp is running (PID 12345)
 
 | Exit Code | Meaning | When |
 |-----------|---------|------|
-| `0` | Healthy | The health endpoint answers healthy (the PID or service line is informational: a stale or absent PID never changes the exit code) |
-| `1` | Degraded or unhealthy | The health endpoint does not answer ("not running" here means exactly this: a refused or timed-out health query, never the PID or service state), reports degraded or unhealthy, or the health query failed |
+| `0` | Healthy | `server.status` answers healthy (the PID or service line is informational: a stale or absent PID never changes the exit code) |
+| `1` | Degraded or unhealthy | `server.status` gets no answer ("not running" here means exactly this: a refused or timed-out `server.status` call, never the PID or service state), reports degraded or unhealthy, or the health query failed |
 
 **--status per platform:** health is always asked of the health endpoint, and the exit code follows the health result alone. On Unix outside a container the PID file adds the process line (`running (PID n)`, or not running when the PID is stale or absent, which never turns a healthy answer into exit `1`); a container has no PID file, so health alone decides; on Windows the Service Control Manager state is shown next to the health result, and a failed SCM query shows `unknown` without changing the exit code (see "Containers and Windows: no PID file").
 
@@ -24439,7 +24439,7 @@ pub fn print(b: &Banner) {
 | 1 | `{app_name}: {project_version}` | Always, except in the small layout (it prints the name and the first URL only); the version is never replaced by any other text |
 | 2 | `mode: {app_mode}` | Always; `{app_mode}` is `GetAppModeString()`: `production`, `development` or `debug`, with ` [debugging]` appended when debugging is on, never a separate line |
 | 3 | `running as: {user} {group}` | Always; the effective user and group of the process AFTER the privilege drop (the numeric ID when a name does not resolve; on Windows the account name and no group) |
-| 4 | `listening on: {global_ip}:{port}` | The server's global (public) address ("Public IP" refresh) when the listen scope admits it, otherwise its primary private address, and the bound port of its HTTP listener, ONE line (an IPv6 literal in brackets); another protocol listener has its own row below, never a second `listening on` line; omitted when no global address is known |
+| 4 | `listening on: {global_ip}:{port}` | The server's global (public) address ("Public IP" refresh) when the listen scope admits it, otherwise its primary private address, and the bound port of its HTTP listener (the HTTPS listener in HTTPS-only mode), ONE line (an IPv6 literal in brackets); another protocol listener has its own row below, never a second `listening on` line; omitted when no global address is known |
 | 5 | `http://{onion_address}` | Only while the hidden service runs and its address is known |
 | 6 | `http://{i2p_address}` | Only while I2P runs and its address is known |
 | 7 | `smtp: {smtp_address}:{smtp_port}` | Only while the project's SMTP listener runs |
@@ -35083,7 +35083,7 @@ Every project MUST include these scheduled tasks:
 | **Directories** | A task uses only directories that startup created (step 8b, or step 9 in user mode: the config, data, cache, `{cache_dir}/tmp/`, log and backup directories and the dataset directories under `{data_dir}/security/`), so a task never needs `$HOME`, `$TMPDIR` or the working directory. A task creates only the per-item children of such a directory (a certificate directory per host, a dated archive) and removes only what it created; when a directory startup created is missing, the run fails naming the path and the next start recreates it, and the run never falls back to another location |
 | **Overlap** | A task that is still running when its next run is due is not started again: that occurrence is recorded `skipped` (DEBUG, no email) and the next occurrence after the running one finishes fires on its normal time. |
 
-**Self health check (`healthcheck_self`):** one `GET` of `{baseurl}/api/{api_version}/server/healthz` over loopback to the port the server has actually bound (the HTTPS listener when there is one, without certificate verification; `127.0.0.1` or `::1` for a wildcard bind, matching its address family), with no proxy and a fixed 10-second timeout. `200` succeeds, as does the `503` of maintenance mode (maintenance sends its own notification). Anything else fails the run. The handler reads only cached results ("Health Checks"), including before the first `health_probe` run, so this request never waits on a probe.
+**Self health check (`healthcheck_self`):** one `GET` of `{baseurl}/api/{api_version}/server/healthz` over loopback to the port the server has actually bound (the HTTPS listener when there is one, without certificate verification; `127.0.0.1` or `::1` for a wildcard bind, matching its address family), with no proxy and a fixed 10-second timeout. `200` succeeds, as does the `503` of maintenance mode (maintenance sends its own notification). Anything else fails the run. The handler reads only cached results ("Health Checks"), including before the first `health_probe` run, so this request never waits on a probe. While `web.enabled` is falsy there is no listener, and the task does nothing.
 
 ### Task Configuration
 
@@ -37669,7 +37669,7 @@ update:
 
 A successful manual `--update check` or `update_check` task upserts the singleton `id = 'server'` row in `update_check_state` with the active channel, running version, newest eligible release version, availability, and the UTC Unix time of the successful check. `latest_version` equals `current_version` when no newer eligible release exists. A failed network or parsing attempt leaves the last successful row unchanged and is reported through the scheduler/task error status; it never records a false “current” result.
 
-`--status` makes no release-service request for this field: it reads the persisted result only. The command itself still queries the local health endpoint (and on Windows the Service Control Manager), as its platform rules state. It reports the persisted result as `available` or `current` only when `checked_at` is no more than 48 hours old and `current_version` matches the running binary. Otherwise it reports `unknown` with the last successful check time, if any. If the latest `update_check` task attempt failed, `--status` identifies the displayed result as the last successful result and includes the task failure state without replacing that result. This field does not change service health or its exit code.
+`--status` makes no release-service request for this field: it reads the persisted result only. The command itself still asks the running server over `server.sock` (and on Windows the Service Control Manager), as its platform rules state. It reports the persisted result as `available` or `current` only when `checked_at` is no more than 48 hours old and `current_version` matches the running binary. Otherwise it reports `unknown` with the last successful check time, if any. If the latest `update_check` task attempt failed, `--status` identifies the displayed result as the last successful result and includes the task failure state without replacing that result. This field does not change service health or its exit code.
 
 ## Self-Update Implementation
 
@@ -49620,60 +49620,46 @@ pub fn enforce_private(_path: &std::path::Path, _mode: u32) -> anyhow::Result<()
 | Apply vanity address | `{project_name} --maintenance tor vanity apply` |
 | Import existing keys | `{project_name} --maintenance tor import-keys <path>` |
 
-**CLI-to-running-server control channel:** the server binary already owns the embedded Tor process, so a separately-invoked `{project_name} --maintenance tor ...` subcommand cannot touch Tor directly — it must reach the running server. Same mechanism `--status` already uses to query a running server (see "Server Startup Sequence" → `--status`): the subcommand issues an HTTP request to the server's own listener at an **internal** endpoint, never a public one.
+**CLI-to-running-server control channel:** the running server owns the embedded Tor process, so a separately invoked `{project_name} --maintenance tor ...` command cannot touch Tor directly. It calls the `tor.*` methods on `server.sock` (PART 4 → "Socket Protocol").
 
-| Endpoint | Method | Auth | Classification |
-|----------|--------|------|-----------------|
-| `/server/tor/status` | GET | Loopback source AND operator token | INTERNAL — same tier as `/server/metrics` (PART 20); never in OpenAPI, well-known, or FeaturesInfo |
-| `/server/tor/validate` | POST | Loopback source AND operator token | INTERNAL |
-| `/server/tor/restart` | POST | Loopback source AND operator token | INTERNAL |
-| `/server/tor/regenerate` | POST | Loopback source AND operator token | INTERNAL |
-| `/server/tor/vanity/start` | POST | Loopback source AND operator token | INTERNAL |
-| `/server/tor/vanity/stop` | POST | Loopback source AND operator token | INTERNAL |
-| `/server/tor/vanity/apply` | POST | Loopback source AND operator token | INTERNAL |
-| `/server/tor/import-keys` | POST | Loopback source AND operator token | INTERNAL |
-
-- **"No REST API for Tor configuration" means no *public* REST API** — nothing under `/server/tor/*` is documented, versioned, advertised in `FeaturesInfo`, or reachable through `/api/{api_version}/**`. It is exactly as internal as `/server/metrics`, and it is authorized twice, matching the maintenance-command table: the request must come from loopback (below) AND carry the operator token, `Authorization: Bearer {server.token}`. The CLI sends that token: run as root it reads `server.token` from `secrets.yml`, otherwise the caller supplies it (the `server.token` OR root authorization of `--maintenance tor`); a missing or wrong token is the same `404` as a non-loopback peer.
-- **Loopback-gated, not public-gated**: handlers only accept requests whose immediate TCP peer is `127.0.0.1`/`::1` — same "trusted" address set as PART 12 → "Trusted Proxies". A request arriving from any other address is rejected (404, not 403 — the endpoint must not be discoverable).
-- **CLI resolution of the server's port**: identical to how `--status` locates the running server (the PID file `{pid_file}` of PART 3, native installs only, plus the configured bind port from `server.yml`/env; a containerized server writes no PID file, so the CLI probes `/server/healthz` instead) — no new discovery mechanism is introduced. The CLI always CONNECTS over loopback (`127.0.0.1`, then `::1`) on the configured port, never to the configured bind address, so the peer is loopback. A wildcard bind (`[::]`, `0.0.0.0`) already includes loopback; a server bound only to specific non-loopback addresses also binds the same port on `127.0.0.1` for its INTERNAL routes only (`/server/tor/*` and `/server/healthz`; every other path there is `404`), so the control channel works without widening the public listener.
+- **No Tor REST API**: there is no HTTP route for Tor, public or internal; only the socket methods exist.
+- **Authorization** is the peer credential: the user who runs the server, root, or the service user. No token is sent; any other peer gets the JSON-RPC error `FORBIDDEN`, and the command exits `77`.
 - **No running server**: `tor restart`/`regenerate`/`vanity start`/`vanity stop`/`vanity apply`/`import-keys` all require a live server (they mutate a process Tor owns); if no server is detected, exit `69` (`EX_UNAVAILABLE`) with one line on stderr printed through the i18n key `cli.tor.no_server`, whose English value is exactly `Error: no running server detected — start the server first`. The English text is the contract of the `en` locale (a test runs the command with `--lang en` and compares it byte for byte); every other locale translates the key like any other error, so the localization rule of "Output Streams & Exit Codes" holds without an exemption. `tor status`/`tor validate` MAY fall back to reading on-disk state (`{data_dir}/tor/site/hostname`, `{config_dir}/tor/torrc`) directly when no server is running, since those two are read-only.
 
-### Control Endpoint Contracts
+### Control Method Contracts
 
-**Every endpoint uses the canonical envelope (PART 13 → "Standard Response Formats" / "Error Response"): success is `{ "ok": true, "data": { ... } }`, failure is the canonical error body. Request bodies are JSON (`Content-Type: application/json`); field names below are fixed and match the CLI flag names. Unknown fields are rejected with `400 BAD_REQUEST`. No CSRF token is required or checked (backend routes — see PART 15 → "CSRF Protection").**
+**Params and results are JSON-RPC objects with the field names below, matching the CLI flag names. Unknown fields are rejected with `BAD_REQUEST`. The error codes are the `error.data.code` of the JSON-RPC error.**
 
-| Endpoint | Request body | Success `data` (200 unless noted) | Error codes |
-|----------|--------------|-----------------------------------|-------------|
-| `GET /server/tor/status` | none | `running` (bool), `pid` (int, omitted when not running), `version` (string), `onion_address` (string, omitted until published), `bootstrap_percent` (0–100), `circuit_established` (bool), `vanity` (object, see "Progress" below; `{ "state": "idle" }` when no search) | — |
-| `POST /server/tor/validate` | none | `valid` (bool), `errors` (array of `{ "field", "message" }`, empty when valid) | `SERVER_ERROR` |
-| `POST /server/tor/restart` | none | `restarted` (true), `onion_address` | `SERVER_ERROR` (Tor failed to come back; the previous process state is reported in `message`) |
-| `POST /server/tor/regenerate` | `confirm` (bool, required `true`) | `onion_address` (the new address), `previous_address` | `VALIDATION_FAILED` (`confirm` not `true`), `SERVER_ERROR` |
-| `POST /server/tor/vanity/start` | `prefix` (string, required), `workers` (int, optional) | `202 Accepted`: `state` (`running`), `prefix`, `workers` | `VALIDATION_FAILED` (bad or too-long prefix, workers out of range), `CONFLICT` (a search is already running; `details.prefix` names it) |
-| `POST /server/tor/vanity/stop` | none | `stopped` (bool — `false` when no search was running), `candidates` (array of found addresses kept on disk) | — |
-| `POST /server/tor/vanity/apply` | `address` (string, optional prefix of one candidate), `confirm` (bool, required `true`) | `onion_address` (the applied address) | `VALIDATION_FAILED` (`confirm` not `true`), `VALIDATION_FAILED` with `details.field` `address` (no candidate matches it; the answer is never `404`, so it cannot be mistaken for the concealed rejection below), `CONFLICT` (ambiguous prefix; `details.candidates` lists them), `SERVER_ERROR` (hostname mismatch after restart) |
-| `POST /server/tor/import-keys` | `path` (string, absolute path to a key directory readable by the app user, required), `confirm` (bool, required `true`) | `onion_address` (the imported address) | `VALIDATION_FAILED` (`confirm` not `true`, path not absolute, key files missing or malformed), `SERVER_ERROR` |
+| Method | Params | Result | Error codes |
+|--------|--------|--------|-------------|
+| `tor.status` | none | `running` (bool), `pid` (int, omitted when not running), `version` (string), `onion_address` (string, omitted until published), `bootstrap_percent` (0–100), `circuit_established` (bool), `vanity` (object, see "Progress" below; `{ "state": "idle" }` when no search) | — |
+| `tor.validate` | none | `valid` (bool), `errors` (array of `{ "field", "message" }`, empty when valid) | `SERVER_ERROR` |
+| `tor.restart` | none | `restarted` (true), `onion_address` | `SERVER_ERROR` (Tor failed to come back; the previous process state is reported in `message`) |
+| `tor.regenerate` | `confirm` (bool, required `true`) | `onion_address` (the new address), `previous_address` | `VALIDATION_FAILED` (`confirm` not `true`), `SERVER_ERROR` |
+| `tor.vanity.start` | `prefix` (string, required), `workers` (int, optional) | `state` (`running`), `prefix`, `workers` | `VALIDATION_FAILED` (bad or too-long prefix, workers out of range), `CONFLICT` (a search is already running; `details.prefix` names it) |
+| `tor.vanity.stop` | none | `stopped` (bool — `false` when no search was running), `candidates` (array of found addresses kept on disk) | — |
+| `tor.vanity.apply` | `address` (string, optional prefix of one candidate), `confirm` (bool, required `true`) | `onion_address` (the applied address) | `VALIDATION_FAILED` (`confirm` not `true`), `VALIDATION_FAILED` with `details.field` `address` (no candidate matches it; the answer is never `404`, so it cannot be mistaken for the concealed rejection below), `CONFLICT` (ambiguous prefix; `details.candidates` lists them), `SERVER_ERROR` (hostname mismatch after restart) |
+| `tor.import_keys` | `path` (string, absolute path to a key directory readable by the app user, required), `confirm` (bool, required `true`) | `onion_address` (the imported address) | `VALIDATION_FAILED` (`confirm` not `true`, path not absolute, key files missing or malformed), `SERVER_ERROR` |
 
-- **`confirm`** is the server-side half of the destructive-action confirmation: the CLI prompts the operator (or honors `--yes`), then sends `confirm: true`. A request without it never mutates anything
-- **Method mismatch** returns `404` like any non-loopback request, not `405` — the endpoint stays undiscoverable (see "Loopback-gated" above)
-- **How the CLI reads a `404`**: no `/server/tor/*` route answers `404` for any reason of its own (an unknown candidate is `VALIDATION_FAILED`, above), so the `404` is always the concealed rejection. The CLI connects over loopback and sends the right method, so after `GET /server/healthz` answered it can only mean the operator token was wrong or missing: it exits `77` with `Error: the operator token was rejected` (i18n key `cli.tor.token_rejected`). If `/server/healthz` itself does not answer, the exit is `69` as in "No running server". The server never tells the two rejection causes apart in the response.
-- **Secret key material never appears** in any request or response body; only addresses and file paths do
+- **`confirm`** is the server-side half of the destructive-action confirmation: the command prompts the operator (or honors `--yes`), then sends `confirm: true`. A request without it never mutates anything
+- **Secret key material never appears** in any request or result; only addresses and file paths do
 
 ### Vanity Address Generation
 
 `tor vanity start` brute-forces v3 onion keypairs in-process until one derives an address beginning with the requested prefix — the same approach as `mkp224o`, with no external tool dependency: each worker generates a random ed25519 keypair, derives the v3 onion address per rend-spec-v3 (`base32(pubkey ‖ checksum ‖ 0x03)` where `checksum = SHA3-256(".onion checksum" ‖ pubkey ‖ 0x03)[0:2]`), compares the prefix, and repeats until a worker finds a match. A vanity key is an ordinary random ed25519 keypair merely *selected* by its address — the search does not weaken key security.
 
-**Parameters** — CLI flags on `tor vanity start`, identical names as JSON fields in the `/server/tor/vanity/start` POST body:
+**Parameters** — CLI flags on `tor vanity start`, identical names as the `tor.vanity.start` params:
 
 | Parameter | Default | Rules |
 |-----------|--------|-------|
 | `prefix` | required | 1–6 chars, base32 charset `a-z2-7` only (`0`, `1`, `8`, `9`, and uppercase cannot appear in an onion address); an invalid or too-long prefix is rejected with a clear error before any worker starts |
 | `workers` | logical CPUs − 1 (min 1) | 1 to logical CPUs; the default leaves one core free for serving traffic |
 
-- **One search at a time** — starting while another search is running fails (CLI: exit 1 with the running search's prefix; endpoint: 409)
+- **One search at a time** — starting while another search is running fails (`CONFLICT`; the command exits 1 with the running search's prefix)
 - **7+ characters are external-only** — expected work scales as 32^len (1–4 chars: seconds–minutes · 5: minutes–hours · 6: hours–days on CPU), so the built-in search refuses prefixes over 6 chars and tells the operator to generate with an external GPU-capable tool (e.g. `mkp224o`) and bring the keys in via `tor import-keys`
 - The search runs as a background job inside the server process; the current .onion address stays live and untouched while it runs. A running search does NOT survive a server restart; found candidates on disk do
 - `tor vanity stop` cancels the running search (no-op message if none is running); candidates already written to disk are kept
-- **Progress**: `tor status` (and `/server/tor/status`) includes the search whenever one is running or a candidate is waiting — `state` (`idle`/`running`/`found`), `prefix`, `workers`, total `attempts`, `rate` (attempts/sec), `elapsed_seconds`, and `candidates` (found addresses). Attempt counts are approximate (per-worker counters, sampled)
+- **Progress**: `tor status` (and the `tor.status` method) includes the search whenever one is running or a candidate is waiting — `state` (`idle`/`running`/`found`), `prefix`, `workers`, total `attempts`, `rate` (attempts/sec), `elapsed_seconds`, and `candidates` (found addresses). Attempt counts are approximate (per-worker counters, sampled)
 
 **Storage — candidate keys:**
 
