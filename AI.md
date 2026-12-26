@@ -255,6 +255,7 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-30; PART 3
 - `### Homepage` is REQUIRED for every project that serves a web page at `/`: the content "Homepage Rendering" draws. Fields: `title` (the page title that names what the page does; default the branding `tagline`, or the translated "Home" when there is none; never the app name, which is the brand, so the `<h1>` never repeats the brand text), `description` (default the branding `tagline`), optional `badge` (a label and a status of `ok`, `info`, `warning` or `neutral`, showing a real state), optional `lead_component` (the main functional block shown in the lead, such as a search box, named as it appears in `### UI components`), optional `actions` (at most two links, each a stable `id`, `label` and `url`, the first one primary), optional `stats` (each a stable `id`, `label` and a real `value`), and `sections` in order, each with a stable `id`, a `title` (required for `items` and `commands`; a `component` section without a title is drawn directly on the page with no heading and no card, the "Tool homepage" form), an optional `description`, and ONE of: `items` (feature or link cards: each a stable `id`, `label`, `description` and an optional `url`), `commands` (a Quick Start: each a stable `id`, a `lang` label such as `bash` and the `command` text) or one functional `component` (named as in `### UI components`)
 - `### UI components` is REQUIRED for every project that adds a feature component beyond the "Component catalog": a table of name, block and elements, variants and states ("Feature components and exempt CSS"); a project with none writes `No project-defined components.`
 - `### JavaScript features` is REQUIRED for every project that has a scoped JavaScript file ("Scoped JavaScript files") or whose `app.js` holds code beyond the closed list of "JavaScript budget and the closed list": one row per feature with its file (`static/js/pages/{page}.js`, `static/js/components/{component}.js`, or `app.js`), the page or component it serves, the user action and why HTML and CSS cannot do it; a project with none writes `No project-defined JavaScript.`
+- `### Agent` is REQUIRED when the project enables the agent (`Component: agent`, one line under `### Product scope & non-goals`; PART 4 → "Agent"): its purpose and the project methods of `{name}.sock` a remote machine exposes through it. Direction, user, listening and token rules are fixed by that section
 - `### Threat model & abuse cases` MUST name:
   - the primary assets being protected
   - which inputs and integrations are trusted vs untrusted
@@ -3629,7 +3630,8 @@ Two kinds of socket, with two jobs:
 | `socket.heartbeat` | `name`, `title` | Keeps the record alive |
 | `socket.deregister` | `name` | Removes a record of the peer's user |
 | `socket.list` | none | The peer user's own records, each `live`, `unconfirmed` or `gone` |
-| `token.set` | `hash` (SHA-256, hex) | Stores or replaces the web token hash of the peer's user, never of another |
+| `token.set` | `hash` (SHA-256, hex), `scope` (`web` by default, or `agent`), `name` (agent only) | Stores or replaces a token hash of the peer's user, never of another |
+| `token.revoke` | `name` | Removes an agent token of the peer's user |
 | `server.status` | none | The public health document |
 
 | Rule | Detail |
@@ -3674,6 +3676,39 @@ Accounts are the system's own user accounts; there are no application accounts. 
 To reach that user's sockets the holder starts a **relay**: the same binary, running as that user (in the user scope it is already that user and connects directly). The relay is the only thing that opens `{name}.sock`, connects only to sockets owned by its own user, creates a new instance when the user asks, and exits with the session. It takes no command line, path or environment from the browser. A session never reaches another user's relay.
 
 **No user reaches another user's instances or web UI, root included.** The app has no administrator view of other users, no impersonation and no "log in as". This is the app's behavior, not a defense against the machine's administrator, who can become any user or read process memory.
+
+## Agent (only when IDEA.md declares `Component: agent`)
+
+**The agent lets one web UI reach a user's sockets on other machines.** It is the same `{project_name}` binary on the other machine, running as that user. It never drives the installed app by another path: it reads that machine's `{internal_name}_server.sock` to know which sockets exist and does the work on each `{name}.sock`. A project that does not declare the component has no agent command, route, page or table.
+
+| Rule | Detail |
+|---|---|
+| Direction | `both`: the agent opens the connection to the central web server (WebSocket over HTTPS, certificate verified; plain HTTP only to loopback) and listens on nothing |
+| User | The invoking user. Started as root or Administrator it exits `77`; an agent never serves a system |
+| Carries | Exactly `socket.list`, `instance.create` and the methods of `{name}.sock`, as the same JSON-RPC messages. No file transfer, command execution, install, update or configuration method of its own |
+| Token | A `sys_` token with scope `agent`, one per enrolled machine, created by the user in the web UI and shown once. It may only open the agent channel. Stored hashed like the web token; the user revokes it at any time, which closes the channel |
+| Ownership | A channel belongs to the token's user. Only that user's sessions see its sockets; nothing of one user reaches another |
+| Enrollment | `{project_name} agent enroll URL --token-file -`, the token on standard input, never an argument. Writes `agent.yml` and `agent.token` (0600) in the user's config directory |
+| Running | `{project_name} agent` in the foreground or as a user-level service. `{project_name} agent status` and `{project_name} agent remove` show and undo the enrollment |
+| Sockets | A long-running agent follows "First to bind" like any instance but never runs the web UI |
+| Reconnect | Heartbeat every 30 seconds; retries forever (1 s, doubling to 30 s). The central server keeps the enrollment and shows the machine as offline meanwhile |
+| Versions | The channel carries `protocol` like the sockets; the current and the previous version are accepted |
+
+`agent.yml` keys (the complete list): `server.primary` (the central server URL, set at enrollment; `server.*` here always names the REMOTE server) and `name` (the machine name shown in the web UI, default the host name).
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/server/preferences/agents` | Web session | The user's enrolled machines: name, last seen, online or offline |
+| POST | `/server/preferences/agents` | Web session | Add a machine: create its token, shown once with the enroll command |
+| POST | `/server/preferences/agents/{name}/revoke` | Web session | Revoke a machine |
+| GET | `/api/{api_version}/agents` | `sys_` token | List the user's machines |
+| POST | `/api/{api_version}/agents` | `sys_` token | Enroll a machine: returns its agent token once |
+| DELETE | `/api/{api_version}/agents/{name}` | `sys_` token | Revoke a machine |
+| GET | `/api/{api_version}/agents/channel` | Agent token | The agent's WebSocket |
+
+The `agents` table holds `username`, `name`, `created_at`, `last_seen_at` and `status` (a per-user table, so it follows the "Per-user records" rule). The web server cannot write the token store: creating and revoking go through the user's relay with `token.set` and `token.revoke`.
+
+**Threat.** Attaching to a terminal or another live surface can run commands, so a compromised central web server can act on every connected machine as its user. Enroll a machine only with a central server you control; IDEA.md names this under `### Threat model & abuse cases`.
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
@@ -23299,7 +23334,7 @@ Startup (for configured FQDN)
 |---|---|
 | Placement | Header widget next to the theme toggle; keyboard shortcut cycles instances |
 | Listing | One row per registered instance: title, surface badge (GUI/TUI/CLI/headless), started time (human-readable, e.g. "2 hours 15 minutes ago"), and a live/stale indicator |
-| Switching | Selecting an instance attaches the web session to it through the server and renders it in the browser; the previous attachment detaches cleanly |
+| Switching | Selecting an instance attaches the web session to it through the server and renders it in the browser; the previous attachment detaches cleanly. With `Component: agent`, each row also names its machine |
 | New instance | The switcher offers "New instance", which the user's relay starts as that user; "Close" ends one (`instance.close` on its `{name}.sock`) |
 | Isolation | The switcher shows ONLY the authenticated system user's instances — never another user's (enforced server-side via peer-credential-scoped enumeration, PART 4) |
 | Empty state | With no running instances, the switcher shows a clear empty state with the "New instance" action — never an error |
