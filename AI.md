@@ -1374,7 +1374,7 @@ Both personas may make outbound network calls to remote services they consume (a
 
 **The mental model is VS Code and code-server as ONE product** (or a native SSH client and its web twin): the server persona serves the application's own UI over the web — the same workspace reached through a browser, not a separate website bolted onto an app. A user who starts the native GUI, a TUI in a terminal, and the web UI is looking at one product three ways. Three core mechanisms make that real:
 
-1. **Instance registry** — every running instance registers its `{name}.sock` with `server.sock`, which only keeps track of them (PART 4 → "Instance Registry & Sockets")
+1. **Instance registry** — every running instance registers its `{name}.sock` with `{internal_name}_server.sock`, which only keeps track of them (PART 4 → "Instance Registry & Sockets")
 2. **Instance switcher** — the web UI lists the authenticated user's instances and switches, creates and closes them, the same things CLI, TUI and GUI do (PART 15 → "Instance Switcher")
 3. **Per-system-user tokens** — web access is authenticated per OS user (PART 8 → "Per-System-User Tokens"); logging in with a user's token lands in that user's instances and context only
 
@@ -1382,10 +1382,10 @@ Both personas may make outbound network calls to remote services they consume (a
 
 They are the same binary and the same compiled `internal`/`src` package tree — not a client binary and a server binary shipped separately. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
-- **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
-- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system}` chooses the server (PART 4 → "`--server {user|system}`").
+- **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `{internal_name}_server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
+- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system}` chooses the server (PART 4 → "`--server {user|system}`").
 
-PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect) and exact flag/subcommand names. The web UI is not a separate program or mode to start: it is part of whichever instance holds `server.sock`, and every surface, the web UI included, reaches the other instances through the sockets.
+PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect) and exact flag/subcommand names. The web UI is not a separate program or mode to start: it is part of whichever instance holds `{internal_name}_server.sock`, and every surface, the web UI included, reaches the other instances through the sockets.
 
 Independently of which persona is active, the binary also has a **production/development/debug mode** and an orthogonal **debug flag** — this is a second, unrelated axis (application runtime posture, not UI-vs-server selection):
 
@@ -1492,7 +1492,7 @@ A HYBRID project's application persona may implement one, two, or all three of G
 |---|---|
 | Linkage | Statically linked per PART 0's target table (musl on Linux), no runtime dependencies |
 | Default behavior (no args, interactive session) | Runtime mode auto-detection selects GUI/TUI/CLI per PART 4 |
-| Default behavior (service or headless start) | Holds `server.sock` and runs the web UI (`web.enabled`, on by default); auto-creates `server.yml` and required directories on first run; prints a startup banner; PID file on by default; handles standard signals for graceful shutdown |
+| Default behavior (service or headless start) | Holds `{internal_name}_server.sock` and runs the web UI (`web.enabled`, on by default); auto-creates `server.yml` and required directories on first run; prints a startup banner; PID file on by default; handles standard signals for graceful shutdown |
 | Windows double-click | Opens a console window showing server/app status as appropriate to the persona started |
 | Embedded assets | Templates, static web assets, fonts, icons, i18n locales, default config — embedded via `include_bytes!`/`include_str!`/`rust-embed` (PART 0) |
 | External runtime data | GeoIP/blocklist/CVE/Trivy databases — explicitly excluded from embedding, scheduler-downloaded on first run (PART 0, PART 17, PART 18) |
@@ -2726,7 +2726,7 @@ Run headless when **any** are true:
 - running under a service manager (systemd, launchd, Windows Service, OpenRC, SysVinit, runit, rc.d — see PART 4 → Service Support): a service unit ALWAYS runs headless
 - stdin and stdout are not TTYs, no display is available and no command was given
 
-A headless instance presents no GUI/TUI/CLI session. It holds `server.sock` (or joins the holder), runs the web UI while `web.enabled` is truthy (PART 8, 12, 13) and, unless `--headless`/`--no-console` is given, logs startup/status to stdout/stderr following the Output Rules below.
+A headless instance presents no GUI/TUI/CLI session. It holds `{internal_name}_server.sock` (or joins the holder), runs the web UI while `web.enabled` is truthy (PART 8, 12, 13) and, unless `--headless`/`--no-console` is given, logs startup/status to stdout/stderr following the Output Rules below.
 
 ### GUI
 
@@ -3600,28 +3600,28 @@ Two kinds of socket, with two jobs:
 
 | Socket | Job | Owner |
 |---|---|---|
-| `server.sock` | Awareness only: which instance sockets exist and whose they are. No instance traffic ever passes through it | Its holder: root for the system scope, the user for the user scope |
+| `{internal_name}_server.sock` | Awareness only: which instance sockets exist and whose they are. No instance traffic ever passes through it | Its holder: root for the system scope, the user for the user scope |
 | `{name}.sock` | All the work of one instance: attach, input, output, close | The user who runs that instance |
 
-### `server.sock`
+### `{internal_name}_server.sock`
 
-| Scope | When | `server.sock` | Holder | Covers |
+| Scope | When | `{internal_name}_server.sock` | Holder | Covers |
 |---|---|---|---|---|
-| **System** | The system service is running | Linux, macOS, BSD: `/var/run/{internal_org}/{internal_name}/server.sock`; Windows: `\\.\pipe\{internal_name}-server` | The system service (root or Administrator) | Every user's instances |
-| **User** | No system service answers | `{data_dir}/sockets/server.sock` of that user (directory 0700, socket 0600); Windows: `\\.\pipe\{internal_name}-{username}-server`, DACL for that user and SYSTEM | The user's first long-running instance (or user-level service) | That user's instances |
+| **System** | The system service is running | Linux, macOS, BSD: `/var/run/{internal_org}/{internal_name}/{internal_name}_server.sock`; Windows: `\\.\pipe\{internal_name}-server` | The system service (root or Administrator) | Every user's instances |
+| **User** | No system service answers | `{data_dir}/sockets/{internal_name}_server.sock` of that user (directory 0700, socket 0600); Windows: `\\.\pipe\{internal_name}-{username}-server`, DACL for that user and SYSTEM | The user's first long-running instance (or user-level service) | That user's instances |
 
 | Rule | Detail |
 |---|---|
-| One web server | The holder of `server.sock` runs the web UI while `web.enabled` is truthy. The system service therefore gives a machine ONE web server on one port (one target for a reverse proxy or tunnel); without it each user's holder listens on that user's own port (the random 64xxx port by default) |
-| Finding it | Every instance and command tries the system `server.sock` first, then the user one. The system path is the platform path above and never follows `--data` or a directory setting |
-| First to bind | With neither answering, a long-running instance binds the user `server.sock` (first-to-bind wins). A one-shot command never binds it and never registers |
-| Holder exit | A surviving long-running instance re-binds the user `server.sock` and takes over the web UI |
-| System service starts later | A user holder notices the system `server.sock` at its next heartbeat, closes its web listener, removes its own `server.sock` and registers with the system one. When the system service stops, instances fall back to the user scope the same way |
+| One web server | The holder of `{internal_name}_server.sock` runs the web UI while `web.enabled` is truthy. The system service therefore gives a machine ONE web server on one port (one target for a reverse proxy or tunnel); without it each user's holder listens on that user's own port (the random 64xxx port by default) |
+| Finding it | Every instance and command tries the system `{internal_name}_server.sock` first, then the user one. The system path is the platform path above and never follows `--data` or a directory setting |
+| First to bind | With neither answering, a long-running instance binds the user `{internal_name}_server.sock` (first-to-bind wins). A one-shot command never binds it and never registers |
+| Holder exit | A surviving long-running instance re-binds the user `{internal_name}_server.sock` and takes over the web UI |
+| System service starts later | A user holder notices the system `{internal_name}_server.sock` at its next heartbeat, closes its web listener, removes its own `{internal_name}_server.sock` and registers with the system one. When the system service stops, instances fall back to the user scope the same way |
 | Trusting it | System socket directory 0755 and owned by root, socket 0666 (the pipe allows authenticated users), so every local user can read and write it. Before sending anything, an instance or command checks that its peer is root or the service user (SYSTEM or Administrator on Windows) and refuses any other |
 
-### `server.sock` Security
+### `{internal_name}_server.sock` Security
 
-**`server.sock` is a registry, never a control channel.** The list below is closed: a method that is not in it is answered with `METHOD_NOT_FOUND` and logged, and no project adds to it. IDEA.md features add their methods to `{name}.sock`, never here.
+**`{internal_name}_server.sock` is a registry, never a control channel.** The list below is closed: a method that is not in it is answered with `METHOD_NOT_FOUND` and logged, and no project adds to it. IDEA.md features add their methods to `{name}.sock`, never here.
 
 | Method | Params | What it does |
 |---|---|---|
@@ -3650,7 +3650,7 @@ Two kinds of socket, with two jobs:
 | Stored | The registry is a file: `--server system`: `/var/lib/{internal_org}/{internal_name}/sockets.json` (root, 0600; macOS, BSD and Windows: the system data directory); user scope: `{data_dir}/sockets/registry.json` (0600) |
 | Record | User (from the peer credential), `name`, `surface`, `title`, `pid`, `version`, `protocol`, the boot ID, started time and state |
 | Writing | On every register, deregister and title change, before the reply: temporary file, `fsync`, rename, `fsync` of the directory |
-| Start | The holder removes a stale `server.sock` only after nothing answers it, loads the registry and marks every record `unconfirmed`. It opens no path named in a record |
+| Start | The holder removes a stale `{internal_name}_server.sock` only after nothing answers it, loads the registry and marks every record `unconfirmed`. It opens no path named in a record |
 | Reconnect | Every instance notices the lost connection and retries forever (1 s, doubling to 30 s), then registers again: its record is `live` again |
 | Gone | A record from an earlier boot, or whose process no longer exists, is `gone`. It is kept and listed, so the user sees what existed and can restore or remove it |
 | Removal | Only `socket.deregister` removes a record: from the instance on a clean exit, or by its user from any UI. At the per-user limit the oldest `gone` record is dropped first and logged |
@@ -3661,7 +3661,7 @@ Two kinds of socket, with two jobs:
 
 | Rule | Detail |
 |---|---|
-| Path | `{data_dir}/sockets/named/{name}.sock` of the user who runs it (directories 0700, socket 0600); `{name}` is the socket's name (`Default`, for example). Any name is free, `server` and `admin` included: user sockets live in `named/`, apart from the server's own `server.sock`, which only records them. It matches the `name` rule of "`server.sock` Security", keeps the case the user gave, is unique per user without regard to case, and is the default name IDEA.md declares, or a random lowercase hex ID, when none is given. Windows: `\\.\pipe\{internal_name}-{username}-named-{name}`, DACL for that user and SYSTEM |
+| Path | `{data_dir}/sockets/client/{name}.sock` of the user who runs it (directories 0700, socket 0600); `{name}` is the socket's name (`Default`, for example). Any name is free, `server` and `admin` included: user sockets live in `client/`, apart from the server's own `{internal_name}_server.sock`, which only records them. It matches the `name` rule of "`{internal_name}_server.sock` Security", keeps the case the user gave, is unique per user without regard to case, and is the default name IDEA.md declares, or a random lowercase hex ID, when none is given. Windows: `\\.\pipe\{internal_name}-{username}-client-{name}`, DACL for that user and SYSTEM |
 | Access | Accepts its owner only, checked by peer credential. Root and the service are refused like anyone else |
 | Methods | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`, `instance.close`, plus the project's own, each under its own prefix; output arrives as `instance.output` notifications |
 
@@ -3681,7 +3681,7 @@ The server persona runs in one of two deployment modes, selected by `--server` (
 
 | Mode | Who starts it | Network binding | Serves |
 |---|---|---|---|
-| **Per-user mode** (`--server user`) | A user's instance that holds the user `server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
+| **Per-user mode** (`--server user`) | A user's instance that holds the user `{internal_name}_server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
 | **System service mode** (`--server system`) | The system service manager starts the binary as root per PART 22's service rules | ONE shared listener for the whole machine (a single port, or dual ports per PART 14) | Every enrolled system user |
 
 ### `--server {user|system}`
@@ -3691,11 +3691,11 @@ The server persona runs in one of two deployment modes, selected by `--server` (
 | Value | Meaning |
 |---|---|
 | `user` (default) | The invoking user's own configuration, data and directories, root and Administrator included: they are that user |
-| `system` | Requires root or Administrator (otherwise exit `77` with the reason on stderr). Uses the system `{config_dir}`, data and log directories of PART 3, holds the system `server.sock`, and runs the broker and the web server |
+| `system` | Requires root or Administrator (otherwise exit `77` with the reason on stderr). Uses the system `{config_dir}`, data and log directories of PART 3, holds the system `{internal_name}_server.sock`, and runs the broker and the web server |
 
-**The system scope covers the server only:** `server.sock`, the socket registry, the token store, the one web server and their own configuration, TLS certificates, logs and state. It never makes users' sockets, instances, data or `cli.yml` system level, and CLI, TUI and GUI stay user level.
+**The system scope covers the server only:** `{internal_name}_server.sock`, the socket registry, the token store, the one web server and their own configuration, TLS certificates, logs and state. It never makes users' sockets, instances, data or `cli.yml` system level, and CLI, TUI and GUI stay user level.
 
-The system service definitions start the binary with `--server system`; user-level services use the default. Wherever this document takes the system (privileged) paths or the root startup phase from "running as root", a HYBRID binary takes them from `--server system`. Commands that act on a server's configuration or state (`--maintenance`, `--service`) act on the system one only with `--server system`. Instances and UI commands find the running server the same way whatever the flag says: the system `server.sock` first, then the user one. Any other value is a usage error (exit `2`).
+The system service definitions start the binary with `--server system`; user-level services use the default. Wherever this document takes the system (privileged) paths or the root startup phase from "running as root", a HYBRID binary takes them from `--server system`. Commands that act on a server's configuration or state (`--maintenance`, `--service`) act on the system one only with `--server system`. Instances and UI commands find the running server the same way whatever the flag says: the system `{internal_name}_server.sock` first, then the user one. Any other value is a usage error (exit `2`).
 
 ### Privilege Separation
 
@@ -3703,7 +3703,7 @@ PART 22's rule, bind and then drop to the `{internal_name}` service user, applie
 
 | Process | Runs as | Does |
 |---|---|---|
-| Broker | root | Holds `server.sock` and the token hashes (root-owned, 0600), binds the ports and hands them down, starts relays as users. It parses no HTTP, no TLS and no browser input, and it loads no project feature code |
+| Broker | root | Holds `{internal_name}_server.sock` and the token hashes (root-owned, 0600), binds the ports and hands them down, starts relays as users. It parses no HTTP, no TLS and no browser input, and it loads no project feature code |
 | Web server | `{internal_name}` | TLS, HTTP and the web UI. It cannot open a user's socket, read the token store or add a record |
 | Relay | the signed-in user | Connects that session to that user's `{name}.sock` |
 
@@ -3715,7 +3715,7 @@ Restarting or upgrading the service never ends instances: an instance started th
 
 ### Security Invariants (System Service Mode)
 
-- Root code is the broker only, and nothing it receives, from `server.sock` or the web server, can make it run a command or touch a named file
+- Root code is the broker only, and nothing it receives, from `{internal_name}_server.sock` or the web server, can make it run a command or touch a named file
 - Token → system user resolution is the ONLY authorization input; no header, query parameter or client claim selects a user
 - A session authenticated as `alice` can never list, attach to, create or signal anything of `bob`'s
 - Everything read from a user socket is untrusted: parsed defensively, size-limited, never evaluated
@@ -8705,7 +8705,7 @@ if let Some(name) = command_help(&args, &["shell", "service", "maintenance", "up
 | **Help and usage** | `--help` and `--version` asked for explicitly: stdout, exit `0`. A usage error (bad flag, missing argument, or unknown child command after a recognized parent command) prints the one-line problem and a usage hint to stderr and exits `2`. In a CLI that supports bare search terms, a recognized command takes precedence; an unmatched first word is search input, and `-- <term>` explicitly searches for a term that matches a command name |
 | **Color and emoji output** | stdout must be a TTY for ANSI color or emojis; CLI/config cannot enable either for pipes or files. `--color=off` always disables color. A non-empty `NO_COLOR` disables all color and emojis and nothing overrides it. On a TTY, only CLI `--color=on` overrides `TERM=dumb` for ANSI; it never enables emoji or other terminal features. On a non-dumb TTY with `NO_COLOR` unset, explicit `output.color` and `output.emoji` decide for their own output. Where these preferences live: every binary reads them from its own configuration (`output.color` and `output.emoji` in `server.yml` for the server, `agent.yml` for the agent and `cli.yml` for the CLI; the server's are held in `ServerConfig.Output`), and the environment variables `{PROJECT_NAME}_OUTPUT_COLOR` and `{PROJECT_NAME}_OUTPUT_EMOJI` apply to all of them. |
 | **Logging is separate** | Log files, console log lines and their levels follow the logging PART; this section governs what a command prints as its own output. A fatal startup failure is printed to stderr before the process exits AND logged |
-| **`--status`** | Healthy: the result on stdout, exit `0`. Unhealthy: the reason on stderr, exit `1`. The update field follows “Persisted Update Check Result” and never makes a release-service request (`--status` itself only asks the running server over `server.sock`, and on Windows the Service Control Manager) |
+| **`--status`** | Healthy: the result on stdout, exit `0`. Unhealthy: the reason on stderr, exit `1`. The update field follows “Persisted Update Check Result” and never makes a release-service request (`--status` itself only asks the running server over `{internal_name}_server.sock`, and on Windows the Service Control Manager) |
 
 ### Exit Codes
 
@@ -10790,9 +10790,9 @@ Restore accepts only an active primary token (an owner's `own_` primary, or `ser
 | Format | `sys_` + 32 random base62 characters (distinct from the `adm_` operator and `own_` owner tokens) |
 | Generation | On a user's first run of any persona, generate the token and write it raw to `{user_config_dir}/user.token` (0600, owned by that user) |
 | Server-side storage | Only `SHA-256(token)` is stored, in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`) — the raw token is never stored server-side and never logged. In System Service Mode the hash and status that authenticate a session are kept by the broker in its own root-owned 0600 file, and `system_users` mirrors them for records and the admin view |
-| Enrollment | `token.set` on `server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "Identity & Trust") — the server process never reads user home directories |
+| Enrollment | `token.set` on `{internal_name}_server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "Identity & Trust") — the server process never reads user home directories |
 | Web login | The user presents the token (Bearer header, or login form → session cookie); hash lookup maps it to its `system_users` row and the web session is scoped to that OS user's instances, preferences, and resources |
-| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately; the session's relay sends `token.set` and rewrites `user.token`, since the web server cannot write the store) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `server.sock`, rewrites the `{user_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
+| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately; the session's relay sends `token.set` and rewrites `user.token`, since the web server cannot write the store) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `{internal_name}_server.sock`, rewrites the `{user_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
 | Scope | Never operator-scope — a `sys_` token grants access to its own user's context only; `server.token` remains the sole operator credential |
 | Per-user records | Every project table that holds a system user's records carries `username TEXT NOT NULL REFERENCES system_users(username) ON DELETE CASCADE` and an index on it (the database connection enforces foreign keys). The rule is mechanical: `data export --user` and `data delete --user` find those tables from the schema's foreign keys, so no table is ever listed, in IDEA.md or anywhere else. The one exception is a table that must be kept for a legal or contractual reason: IDEA.md declares it (name and reason), it carries `username` without the foreign key, and `data delete` replaces the value with the anonymized id |
 | Relation to accounts | There is no application-level account system in HYBRID (PART 2) — system user accounts ARE the accounts, and `sys_` tokens are the only per-user credential. In System Service Mode the shared listener resolves every request's `sys_` token to its system user before touching any socket (PART 4 → "System Service Mode") |
@@ -35947,7 +35947,7 @@ update:
 
 A successful manual `--update check` or `update_check` task upserts the singleton `id = 'server'` row in `update_check_state` with the active channel, running version, newest eligible release version, availability, and the UTC Unix time of the successful check. `latest_version` equals `current_version` when no newer eligible release exists. A failed network or parsing attempt leaves the last successful row unchanged and is reported through the scheduler/task error status; it never records a false “current” result.
 
-`--status` makes no release-service request for this field: it reads the persisted result only. The command itself still asks the running server over `server.sock` (and on Windows the Service Control Manager), as its platform rules state. It reports the persisted result as `available` or `current` only when `checked_at` is no more than 48 hours old and `current_version` matches the running binary. Otherwise it reports `unknown` with the last successful check time, if any. If the latest `update_check` task attempt failed, `--status` identifies the displayed result as the last successful result and includes the task failure state without replacing that result. This field does not change service health or its exit code.
+`--status` makes no release-service request for this field: it reads the persisted result only. The command itself still asks the running server over `{internal_name}_server.sock` (and on Windows the Service Control Manager), as its platform rules state. It reports the persisted result as `available` or `current` only when `checked_at` is no more than 48 hours old and `current_version` matches the running binary. Otherwise it reports `unknown` with the last successful check time, if any. If the latest `update_check` task attempt failed, `--status` identifies the displayed result as the last successful result and includes the task failure state without replacing that result. This field does not change service health or its exit code.
 
 ## Self-Update Implementation
 
@@ -47548,7 +47548,7 @@ pub fn enforce_private(_path: &std::path::Path, _mode: u32) -> anyhow::Result<()
 | Apply vanity address | `{project_name} --maintenance tor vanity apply` |
 | Import existing keys | `{project_name} --maintenance tor import-keys <path>` |
 
-**CLI-to-running-server control channel:** the running server owns the embedded Tor process, so a separately invoked `{project_name} --maintenance tor ...` command cannot touch Tor directly. It calls the `tor.*` methods on `admin.sock` (mode 0600, served by the process that runs Tor, never `server.sock`): `{data_dir}/sockets/admin.sock` of the user in the user scope, `/var/run/{internal_org}/{internal_name}/admin.sock` in the system scope (Windows: a pipe `{internal_name}-admin` with the same access).
+**CLI-to-running-server control channel:** the running server owns the embedded Tor process, so a separately invoked `{project_name} --maintenance tor ...` command cannot touch Tor directly. It calls the `tor.*` methods on `admin.sock` (mode 0600, served by the process that runs Tor, never `{internal_name}_server.sock`): `{data_dir}/sockets/admin.sock` of the user in the user scope, `/var/run/{internal_org}/{internal_name}/admin.sock` in the system scope (Windows: a pipe `{internal_name}-admin` with the same access).
 
 - **No Tor REST API**: there is no HTTP route for Tor, public or internal; only the socket methods exist.
 - **Authorization** is the peer credential: the user the server runs as, or root. No token is sent; any other peer gets the JSON-RPC error `FORBIDDEN`, and the command exits `77`.
@@ -50391,7 +50391,7 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 - [ ] The project is never described as an "API server" anywhere — code comments, docs, CLI help text, startup banners, and health output all say "server"
 - [ ] Optional server features (PARTs 28–29) are implemented ONLY when IDEA.md declares them — verified by requesting an undeclared feature's routes (expect 404, not 401/403) and checking its tables do not exist
 - [ ] If the project implements server admin: admin user and admin routes both exist (one feature), the main server admin account is provisioned via the token-based setup wizard, and the admin token authenticates as that account (PART 28)
-- [ ] Every running instance registers over `server.sock` (system one when the service runs, else the user one); the web instance switcher lists and attaches to the authenticated system user's instances only (PARTs 4, 15)
+- [ ] Every running instance registers over `{internal_name}_server.sock` (system one when the service runs, else the user one); the web instance switcher lists and attaches to the authenticated system user's instances only (PARTs 4, 15)
 - [ ] Per-system-user tokens: generated on first run, stored hash-only in `system_users`, rotation works via both web settings and `{project_name} token rotate`, and every socket operation is kernel peer-credential verified (PARTs 4, 8)
 - [ ] System service mode: the root-started service is the only TCP listener (single/dual port per PART 14); per-user instances bind no TCP ports in this mode and are reached only through per-user relays (PART 4 → "System Service Mode")
 - [ ] System service mode: a request with user A's `sys_` token can never reach user B's instances — verified with two system users and forged/blank tokens (expect 401/403, never cross-user routing)
