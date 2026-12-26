@@ -710,7 +710,8 @@ Public License instead of this License.  But first, please read
 
 ## Embedded Assets
 
-The bundled theme sources and unresolved license records are tracked in
+The Dracula palette is licensed under MIT; see the [official license](https://github.com/dracula/dracula-theme/blob/main/LICENSE).
+The other bundled theme sources and unresolved license records are tracked in
 [docs/theme-attributions.md](docs/theme-attributions.md). Their license and
 source revision review is incomplete.
 

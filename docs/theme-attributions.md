@@ -23,7 +23,7 @@ CASTERM bundles the following third-party theme files. The source URLs below are
 | `dark_pride.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `deep_space.toml` | [Upstream project](https://github.com/nicktindall/deep-space-theme) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `doom_one.toml` | [Upstream project](https://github.com/doomemacs/themes) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
-| `dracula.toml` | [Upstream project](https://draculatheme.com) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
+| `dracula.toml` | [Upstream project](https://draculatheme.com) | MIT; verified 2026-12-26 against the [official license](https://github.com/dracula/dracula-theme/blob/main/LICENSE); import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `enfocado_dark.toml` | [Upstream project](https://github.com/wuelnerdotexe/vim-enfocado) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `enfocado_light.toml` | [Upstream project](https://github.com/wuelnerdotexe/vim-enfocado) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `everforest_dark.toml` | [Upstream project](https://github.com/sainnhe/everforest) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
