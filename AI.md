@@ -263,6 +263,7 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-30; PART 3
   - the required defenses or explicit non-goals for each meaningful threat
 - If the project depends on an external service, API, webhook, identity provider, payment processor, or network source, `## Business logic` MUST state the trust assumption and failure mode - AI MUST NOT invent one later in code
 - If a security-sensitive choice is intentionally allowed (for example permanent root/admin runtime, external route compatibility, remote fetches, public uploads, or third-party embeds), the reason MUST be documented in `### Security decisions & exceptions`
+- `### Terminology` is REQUIRED when the project has words of its own, or gives a common word a narrower meaning; otherwise it is omitted. It is a table: `Term`, `Meaning` (one sentence), `Not` (words never used for it). One concept has one term, used exactly in code, commands, routes, config keys, English UI text and docs. It never changes what a term of AI.md means and never renames what AI.md names; a project that shows users another word for one of those declares that label here.
 
 ## Migrating Existing `CLAUDE.md` Into `IDEA.md`
 
@@ -270,7 +271,7 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-30; PART 3
 
 **What belongs in `IDEA.md`:**
 - project description / elevator pitch
-- project-specific terminology
+- project-specific terminology (under `### Terminology`)
 - project variables that can be expressed as `key: value`
 - business logic, roles, flows, constraints, trust boundaries, abuse cases, and security exceptions
 
@@ -52810,6 +52811,14 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 
 **License exceptions (only if an AGPL or vendored-C dep is used — see PART 25 → "License Compliance"):**
 - {crate, upstream license, rationale, `distribution_license` consequence if applicable}
+
+### Terminology
+
+{Only when the project has terms of its own; otherwise omit this subsection.}
+
+| Term | Meaning | Not |
+|------|---------|-----|
+| {term} | {one sentence} | {words never used for it, or —} |
 ```
 
 **Rules for the example contents above:**
