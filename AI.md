@@ -1374,8 +1374,8 @@ Both personas may make outbound network calls to remote services they consume (a
 
 **The mental model is VS Code and code-server as ONE product** (or a native SSH client and its web twin): the server persona serves the application's own UI over the web — the same workspace reached through a browser, not a separate website bolted onto an app. A user who starts the native GUI, a TUI in a terminal, and the web UI is looking at one product three ways. Three core mechanisms make that real:
 
-1. **Instance registry** — every running instance registers on a per-user Unix socket registry (PART 4 → "Instance Registry & Per-User Sockets")
-2. **Instance switcher** — the web UI lists the authenticated system user's running instances and switches between them like a desktop window switcher (PART 15 → "Instance Switcher")
+1. **Instance registry** — every running instance registers over the local `server.sock`, which knows them all (PART 4 → "Instance Registry & Sockets")
+2. **Instance switcher** — the web UI lists the authenticated user's instances and switches, creates and closes them, the same things CLI, TUI and GUI do (PART 15 → "Instance Switcher")
 3. **Per-system-user tokens** — web access is authenticated per OS user (PART 8 → "Per-System-User Tokens"); logging in with a user's token lands in that user's instances and context only
 
 ## How the Two Personas Coexist
@@ -1525,7 +1525,7 @@ Gate rules:
 - **Token auth is the baseline and always present.** Per-system-user `sys_` tokens (PART 8 → "Per-System-User Tokens") are core and map 1:1 to system user accounts. When the project implements server admin, the admin token maps to (authenticates as) the main server admin account — it is not a separate credential with its own identity.
 - **IDEA.md is the only declaration** — no runtime flag, env var, or config key may add a feature block that IDEA.md has not declared in scope, and none may switch an implemented block off.
 
-There is deliberately no application-level multi-user account system, no organizations/teams, no custom-domain hosting, and no clustering in a HYBRID project: HYBRID targets desktop-class applications where the operating system's user accounts ARE the accounts. Identity is always a system user, proven by socket ownership/peer credentials (PART 4 → "Instance Registry & Per-User Sockets") or a `sys_` token (PART 8). A project that needs app-level accounts, orgs, or multi-node clustering is a SERVER project, not a HYBRID project.
+There is deliberately no application-level multi-user account system, no organizations/teams, no custom-domain hosting, and no clustering in a HYBRID project: HYBRID targets desktop-class applications where the operating system's user accounts ARE the accounts. Identity is always a system user, proven by socket ownership/peer credentials (PART 4 → "Instance Registry & Sockets") or a `sys_` token (PART 8). A project that needs app-level accounts, orgs, or multi-node clustering is a SERVER project, not a HYBRID project.
 
 ---
 
@@ -3593,54 +3593,63 @@ fn install_windows_service() -> anyhow::Result<()> {
 
 **Note:** In system mode, create the service account with `--no-create-home` before creating its home directory. Then create `{data_dir}` and the other required paths and set ownership; do not let account tools create the home directory.
 
-## Instance Registry & Per-User Sockets
+## Instance Registry & Sockets
 
-**Core to every HYBRID project.** The application and server personas are one product (PART 2). So the web UI can list and attach to a system user's running instances, every instance — GUI, TUI, long-running CLI, or server-spawned — registers on a per-user Unix domain socket registry at startup.
+**Core to every HYBRID project.** CLI, TUI, GUI and the web UI are four views of the same running instances, and they reach them only over local sockets. CLI, TUI and GUI always run as a user; root or Administrator running them is that one user, never "the system". The web UI is an extension of those three: from it a user lists, switches between, creates and closes their own instances. CLI, TUI and GUI never talk to the web UI, never use HTTP and never need a token; HTTP exists only between a browser and the web UI.
 
-### Socket Layout
+### One `server.sock`
 
-```
-{data_dir}/sockets/
-  alice/            # 0700, owned by alice
-    server.sock     # broker/registry socket
-    a1b2c3.sock     # per-instance socket (GUI session)
-    d4e5f6.sock     # per-instance socket (TUI session)
-  bob/              # 0700, owned by bob
-    server.sock
-    9f8e7d.sock
-```
+There is exactly ONE `server.sock` for the instances it covers. Its holder is the **server**: it knows every instance, answers every list, create, switch and close request, and runs the web UI while `web.enabled` is truthy.
+
+| Scope | When | `server.sock` | Holder | Covers |
+|---|---|---|---|---|
+| **System** | The system service is running | Linux, macOS, BSD: `/var/run/{internal_org}/{internal_name}/server.sock`; Windows: `\\.\pipe\{internal_name}-server` | The system service (root or Administrator) | Every user's instances |
+| **User** | No system service answers | `{data_dir}/sockets/server.sock` of that user; Windows: `\\.\pipe\{internal_name}-{username}-server` | The user's first long-running instance (or user-level service) | That user's instances |
 
 | Rule | Detail |
 |---|---|
-| Parent directory | `{data_dir}/sockets/` — 0755, owned by root or the service user, sticky bit set (like `/tmp`) so users cannot remove each other's directories |
-| Per-user directory | `{data_dir}/sockets/$USER/` — 0700, owned by that user; created by the first instance that user starts (or by the server on that user's first web enrollment) |
-| Broker socket | `server.sock` — one per user, bound by the first long-running instance that user starts (first-to-bind wins); its holder runs the web UI while `web.enabled` is truthy. When the holder exits, the next surviving instance re-binds it and takes over the web UI |
-| Instance sockets | `{instance_id}.sock` — one per running instance; `{instance_id}` is a random lowercase hex ID (6+ chars) generated at instance start |
-| Windows | Named pipes replace Unix sockets: `\\.\pipe\{internal_name}-{username}-server` and `\\.\pipe\{internal_name}-{username}-{instance_id}`, each with a per-user DACL restricting access to that user and SYSTEM |
+| Finding the server | Every instance and command tries the system `server.sock` first, then the user one. The system path is the platform path above and never follows `--data` or a directory setting, so every user finds it |
+| First to bind | With neither answering, a long-running instance binds the user `server.sock` (first-to-bind wins). A one-shot command never binds it and never registers |
+| Holder exit | A surviving long-running instance re-binds the user `server.sock` and takes over the web UI |
+| System service starts later | An instance holding a user `server.sock` notices the system one at its next heartbeat, closes its web listener, removes its `server.sock` and registers with the system one. When the system service stops, instances fall back to the user scope the same way |
+| Instance sockets | `{data_dir}/sockets/{instance_id}.sock` in the data directory of the user who runs it (directory 0700, socket 0600); `{instance_id}` is a random lowercase hex ID (6+ chars) made at start. Windows: `\\.\pipe\{internal_name}-{username}-{instance_id}` |
+| System socket access | Its directory is 0755 and owned by root; the socket is 0666 (the pipe allows authenticated users). Access is decided per connection by peer credentials, never by file mode |
 
-### Registration Protocol
+### Socket Protocol
 
-Each instance registers with the broker at startup and maintains its record:
+Every socket speaks JSON-RPC 2.0, one message per line (UTF-8, newline-delimited, at most 1 MiB a message). It is not HTTP and is separate from the web API.
+
+| Method group | Methods |
+|---|---|
+| Registry (instance to `server.sock`) | `instance.register`, `instance.heartbeat`, `instance.deregister` |
+| Control (any UI to `server.sock`) | `instance.list`, `instance.create`, `instance.close`, `token.enroll`, `token.rotate` |
+| Attach (to an instance socket, or relayed by the server) | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`; output arrives as `instance.output` notifications |
+
+IDEA.md features add their methods under their own prefix, and CLI, TUI, GUI and web UI offer them alike.
+
+### Registration
+
+Each long-running instance registers with the server and keeps its record:
 
 | Field | Content |
 |---|---|
-| `instance_id` | The random ID matching the instance's socket filename |
-| `surface` | `gui` / `tui` / `cli` / `server` |
+| `instance_id` | The random ID matching the instance's socket |
+| `surface` | `gui` / `tui` / `cli` / `headless` |
 | `pid` | Process ID |
 | `started_at` | RFC 3339 start timestamp |
 | `title` | Human-readable label (active document/workspace/session name; falls back to the surface name) |
-| `socket` | Absolute path to the instance socket |
+| `socket` | Absolute path of the instance socket |
 | `version` | Binary version string |
 
-Lifecycle: heartbeat to the broker every 30 seconds; deregister on clean exit; the broker prunes stale records (dead PID or failed socket connect) on every enumeration and unlinks orphaned socket files. A crashed broker loses no durable state — the registry is rebuilt from live instance sockets on re-bind.
+The owning user is never a field: the server takes it from the peer credentials of the connection, and refuses a `socket` path that the same user does not own. Heartbeat every 30 seconds; deregister on clean exit; the server drops stale records (dead PID or failed connect). The registry holds no durable state and is rebuilt as instances register again.
 
 ### Identity & Trust (Kernel Peer Credentials)
 
-Every connection on any socket in `{data_dir}/sockets/$USER/` is verified with kernel peer credentials — `SO_PEERCRED` (Linux), `LOCAL_PEERCRED` (macOS/BSD), pipe security descriptors (Windows). The broker accepts registration, enumeration, and token operations only from processes whose UID matches the socket directory owner (or root/the service user for the server's read paths). **Ownership of the per-user socket IS the OS identity proof — no password or token is ever exchanged over local sockets.**
+Every connection on every socket is verified with kernel peer credentials — `SO_PEERCRED` (Linux), `LOCAL_PEERCRED` (macOS/BSD), the client token of a named pipe (Windows). A peer lists, attaches to, creates and closes only instances of its own user, root included. An instance socket accepts its own user and the system service. **The peer credential IS the identity proof: no password or token is exchanged over a local socket.** A user-scope server accepts only its own user.
 
-### Web UI Attachment
+### Web UI
 
-The server persona connects to a user's broker only after the web session has authenticated as that system user (PART 8 → "Per-System-User Tokens"). It enumerates instances via `server.sock` and attaches to individual instance sockets to render/relay that instance in the web UI (PART 15 → "Instance Switcher"). The server NEVER crosses users: a web session authenticated as `alice` can enumerate and attach to `alice`'s sockets only.
+The web UI is served by the holder of `server.sock`. A web session authenticates with a `sys_` token (PART 8 → "Per-System-User Tokens"), which resolves to exactly one user; from then on the session can do what that user can do with CLI, TUI or GUI, on that user's instances only (PART 15 → "Instance Switcher"). It NEVER crosses users.
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
@@ -3648,20 +3657,20 @@ The server persona runs in exactly one of two deployment modes, selected automat
 
 | Mode | Who starts it | Network binding | Serves |
 |---|---|---|---|
-| **Per-user mode** | A regular user's instance that holds `server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
+| **Per-user mode** | A regular user's instance that holds the user `server.sock` (interactive or user-level service) | That user's own port, on the addresses of `server.address` | Only that user's instances and `sys_` token |
 | **System service mode** | The system service manager starts the binary as root per PART 22's service rules | ONE shared listener for the whole machine: a single port, or dual ports when TLS redirect is enabled (HTTP redirect port + HTTPS port, per PART 14) | Every enrolled system user on the machine |
 
-System service mode exists precisely so a multi-user machine does not need per-user port binds: the root-started service is the only process that binds TCP, and every user reaches their own instances through it.
+System service mode exists so a multi-user machine needs ONE `server.sock` and one port: the root-started service holds the system `server.sock`, knows every instance on the machine, is the only process that binds TCP, and gives every user their own instances and no one else's.
 
 ### Request Flow (System Service Mode)
 
 1. A browser or API client connects to the shared port and presents a `sys_` token (PART 8 → "Per-System-User Tokens")
 2. The service hashes the token (SHA-256) and looks it up in `system_users` → resolves exactly one system user; unknown/revoked tokens get `401` with no hint of which users exist
-3. The service connects to that user's broker at `{data_dir}/sockets/{username}/server.sock` — root traverses the 0700 directory; kernel peer credentials still verify the instance side of every socket
-4. The broker enumerates that user's instances; the web UI's Instance Switcher (PART 15) and all attach/relay traffic flow over the per-instance sockets
+3. The service looks up that user's instances in its registry; an instance appears there because it registered over the system `server.sock` with that user's peer credential
+4. The web UI's Instance Switcher (PART 15) lists them, and attach traffic goes over the chosen instance's socket
 5. The response returns through the same path — the service relays instance traffic opaquely and never interprets it as its own commands
 
-In system service mode, per-user instances MUST NOT bind TCP ports — Unix sockets/named pipes are their only transport. The system service holds `{data_dir}/sockets/server.sock`; an instance that can connect to it starts no web listener. The socket registry above is the complete contract between the root listener and every user's instances; system service mode adds no second protocol.
+In system service mode, user instances bind no TCP port and no `server.sock`; Unix sockets and named pipes are their only transport. The socket registry and protocol above are the complete contract between the service and every user's instances.
 
 ### Spawning Instances as a User
 
@@ -3677,7 +3686,7 @@ If privilege drop fails at any step, the spawn is aborted and audited — the se
 
 ### Privilege Model (Exception to PART 22's Drop Rule)
 
-PART 22's default — bind, then drop to the `{internal_name}` service user — CANNOT apply in system service mode: traversing each user's 0700 socket directory and spawning instances as arbitrary users both require root. System service mode therefore follows the **sshd model** and is the spec-level exception to PART 22's privilege-drop rule (no IDEA.md declaration needed — it is inherent to HYBRID):
+PART 22's default — bind, then drop to the `{internal_name}` service user — CANNOT apply in system service mode: connecting to instance sockets in each user's 0700 directory and spawning instances as arbitrary users both require root. System service mode therefore follows the **sshd model** and is the spec-level exception to PART 22's privilege-drop rule (no IDEA.md declaration needed — it is inherent to HYBRID):
 
 - The listener/relay process retains root for its whole lifetime
 - Work that does not need root never runs as root: spawned instances always fully drop privileges (above), and request parsing is defensive, size-limited, and free of user-controlled code paths
@@ -10786,7 +10795,7 @@ Restore accepts only an active primary token (an owner's `own_` primary, or `ser
 | Format | `sys_` + 32 random base62 characters (distinct from the `adm_` operator and `own_` owner tokens) |
 | Generation | On a user's first run of any persona, generate the token and write it raw to `{user_config_dir}/user.token` (0600, owned by that user) |
 | Server-side storage | Only `SHA-256(token)` is stored, in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`) — the raw token is never stored server-side and never logged |
-| Enrollment | Over the user's own broker socket: the instance submits the hash via `server.sock`, and the kernel peer credential (UID) is the identity proof (PART 4 → "Identity & Trust") — the server process never reads user home directories |
+| Enrollment | Over `server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "Identity & Trust") — the server process never reads user home directories |
 | Web login | The user presents the token (Bearer header, or login form → session cookie); hash lookup maps it to its `system_users` row and the web session is scoped to that OS user's instances, preferences, and resources |
 | Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `server.sock`, rewrites the `{user_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
 | Scope | Never operator-scope — a `sys_` token grants access to its own user's context only; `server.token` remains the sole operator credential |
@@ -25001,14 +25010,14 @@ Startup (for configured FQDN)
 
 ## Instance Switcher (Core)
 
-**The web UI is a door into the same product as the native surfaces (PART 2).** After a web session authenticates as a system user (PART 8 → "Per-System-User Tokens"), the header exposes an instance switcher that lists that user's running instances — discovered live via the user's broker socket (PART 4 → "Instance Registry & Per-User Sockets") — and switches between them like a desktop window switcher.
+**The web UI is a door into the same product as the native surfaces (PART 2).** After a web session authenticates as a system user (PART 8 → "Per-System-User Tokens"), the header exposes an instance switcher that lists that user's running instances — discovered live via the user's broker socket (PART 4 → "Instance Registry & Sockets") — and switches between them like a desktop window switcher.
 
 | Rule | Detail |
 |---|---|
 | Placement | Header widget next to the theme toggle; keyboard shortcut cycles instances |
-| Listing | One row per registered instance: title, surface badge (GUI/TUI/CLI/server), started time (human-readable, e.g. "2 hours 15 minutes ago"), and a live/stale indicator |
+| Listing | One row per registered instance: title, surface badge (GUI/TUI/CLI/headless), started time (human-readable, e.g. "2 hours 15 minutes ago"), and a live/stale indicator |
 | Switching | Selecting an instance attaches the web session to that instance's socket and renders/relays it in the browser; the previous attachment detaches cleanly |
-| New instance | The switcher offers "New instance" which spawns a server-hosted instance for the user |
+| New instance | The switcher offers "New instance" (`instance.create`), which starts an instance as that user; "Close" ends one (`instance.close`) |
 | Isolation | The switcher shows ONLY the authenticated system user's instances — never another user's (enforced server-side via peer-credential-scoped enumeration, PART 4) |
 | Empty state | With no running instances, the switcher shows a clear empty state with the "New instance" action — never an error |
 
@@ -52628,7 +52637,7 @@ See **PART 8 → "Flag-to-Config Save Rules"** — flags only update `cli.yml` w
 - [ ] The project is never described as an "API server" anywhere — code comments, docs, CLI help text, startup banners, and health output all say "server"
 - [ ] Optional server features (PARTs 28–29) are implemented ONLY when IDEA.md declares them — verified by requesting an undeclared feature's routes (expect 404, not 401/403) and checking its tables do not exist
 - [ ] If the project implements server admin: admin user and admin routes both exist (one feature), the main server admin account is provisioned via the token-based setup wizard, and the admin token authenticates as that account (PART 28)
-- [ ] Every running instance registers on the per-user broker socket; the web instance switcher lists and attaches to the authenticated system user's instances only (PARTs 4, 15)
+- [ ] Every running instance registers over `server.sock` (system one when the service runs, else the user one); the web instance switcher lists and attaches to the authenticated system user's instances only (PARTs 4, 15)
 - [ ] Per-system-user tokens: generated on first run, stored hash-only in `system_users`, rotation works via both web settings and `{project_name} token rotate`, and every socket operation is kernel peer-credential verified (PARTs 4, 8)
 - [ ] System service mode: the root-started service is the only TCP listener (single/dual port per PART 14); per-user instances bind no TCP ports in this mode and are reached only via their socket registries (PART 4 → "System Service Mode")
 - [ ] System service mode: a request with user A's `sys_` token can never reach user B's instances — verified with two system users and forged/blank tokens (expect 401/403, never cross-user routing)
