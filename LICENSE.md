@@ -715,6 +715,7 @@ The Alacritty theme collection is licensed under Apache-2.0; see its [official l
 Gruvbox declares MIT/X11; Flat Remix uses GPL-3.0; Thelovelace uses the Unlicense. See their [license declarations](https://github.com/morhetz/gruvbox#license), [license text](https://github.com/daniruiz/flat-remix/blob/master/LICENSE), and [license text](https://github.com/cseelus/vim-colors-lucid/blob/master/UNLICENSE).
 The Tomorrow themes are licensed under MIT; see the [upstream license](https://github.com/chriskempson/tomorrow-theme/blob/master/LICENSE.md).
 Nord and Solarized palettes are licensed under MIT; see the [Nord license](https://github.com/nordtheme/nord/blob/develop/license) and [Solarized license](https://github.com/altercation/solarized/blob/master/LICENSE).
+Additional verified MIT palette sources include Alabaster, Ayu, Catppuccin, Challenger Deep, Doom One, Enfocado, Everforest, Falcon, Flexoki, GitHub, Gotham, Gruvbox Material, Hyper, Meliora, Noctis, Nordic, Omni, Oxocarbon, Palenight, PaperColor, Rose Pine, Selenized, Snazzy, Spacegray, Tender, Tokyo Night, and Vesper. See [docs/theme-attributions.md](docs/theme-attributions.md) for individual license links. Hardhacker is Apache-2.0; see its [upstream license](https://github.com/hardhackerlabs/theme-alacritty/blob/master/LICENSE).
 The other bundled theme sources and unresolved license records are tracked in
 [docs/theme-attributions.md](docs/theme-attributions.md). Their license and
 source revision review is incomplete.
