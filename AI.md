@@ -970,7 +970,7 @@ A HYBRID project implements every PART of this document that applies given `IDEA
 | 5 | Configuration | ✅ Implement fully |
 | 6 | Toolchain, Build & Packaging | ✅ Implement fully |
 | 7 | Version, Site & Build Metadata | ✅ Implement fully |
-| 8 | Server Binary CLI & Client | ✅ Implement fully |
+| 8 | Server Binary CLI, TUI & GUI | ✅ Implement fully |
 | 9 | Error Handling & Caching | ✅ Implement fully |
 | 10 | Database | ✅ Implement fully |
 | 11 | Security, Logging & Privacy | ✅ Implement fully |
@@ -989,8 +989,8 @@ A HYBRID project implements every PART of this document that applies given `IDEA
 | 24 | CI/CD, Releases & Automation | ✅ Implement fully |
 | 25 | Documentation, License & ReadTheDocs | ✅ Implement fully |
 | 26 | I18N & A11Y | ✅ Implement fully |
-| 27 | Overlay Networks (Tor & I2P) | ✅ Implement fully (27.1 Tor (`tor.enabled`, default true); 27.2 I2P (`i2p.enabled`, default on only in an application container)) |
-| 29 | Client (companion to PART 8) | ✅ Implement fully |
+| 27 | Overlay Networks | ➖ Nothing to implement: HYBRID has no Tor or I2P |
+| 29 | Local Access (companion to PART 8) | ✅ Implement fully |
 | 30 | Checklists | ✅ Verify all items |
 | 31 | IDEA.md Reference | ✅ Reference-only (do NOT modify) |
 
@@ -1705,8 +1705,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 │       ├── project-rules.md    # PART 1, 2, 3: Project Files/Governance/License, Application & Server Model, Project Structure & OS-Specific Paths
 │       ├── config-rules.md     # PART 4, 5: Runtime Mode Selection & Privilege Escalation, Configuration
 │       ├── build-rules.md      # PART 6, 7: Toolchain/Build/Packaging (incl. Makefile, Docker), Version/Site/Build Metadata
-│       ├── binary-rules.md     # PART 8, 22, 29: Server Binary CLI & Client, Service Support, Client (companion to PART 8)
-│       ├── backend-rules.md    # PART 9, 10, 11, 27: Error Handling & Caching, Database, Security/Logging/Privacy, Overlay Networks (Tor & I2P)
+│       ├── binary-rules.md     # PART 8, 22, 29: Server Binary CLI, Service Support, Local Access
 │       ├── api-rules.md        # PART 12, 13, 14: Server Configuration/Health/Versioning, API Structure, SSL/TLS & Let's Encrypt
 │       ├── frontend-rules.md   # PART 15, 28: Web Frontend, Admin Panel
 │       ├── features-rules.md   # PART 16-21: Email & Notifications, Scheduler, GeoIP, Metrics, Backup & Restore, Update Command
@@ -2120,7 +2119,7 @@ cd /path/to/project && docker build -f docker/Dockerfile .
 | Directory | Purpose | Examples |
 |-----------|---------|----------|
 | `{config_dir}` | User-editable configuration | `server.yml`, `server.d/`, `secrets.yml`, email templates, SSL certs |
-| `{data_dir}` | Application-managed data | databases, Tor keys, caches, GeoIP databases |
+| `{data_dir}` | Application-managed data | databases, caches, GeoIP databases |
 | `{log_dir}` | Log files | `access.log`, `error.log`, `audit.log` |
 | `{backup_dir}` | Backup files | `.tar.gz` backup archives |
 
@@ -2213,7 +2212,6 @@ The cache backends are exactly the `cache.type` values (`none`, `memory`, `valke
 | Purpose | Library | Notes |
 |---------|---------|-------|
 | **Router** | `axum` + `tower` + `tower-http` | Lightweight, async compatible |
-| **Tor** | external Tor process + SOCKS5 proxy | No pure Rust embedded Tor |
 | **WebSocket** | `tokio-tungstenite` | WebSocket support |
 | **CORS** | `tower-http` CORS layer | CORS middleware |
 | **Sockets** | `socket2` | Dual-stack listener (`set_only_v6(false)`, feature `all`) |
@@ -2447,7 +2445,6 @@ redis = { version = "1", features = ["tokio-comp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-# I2P .b32.i2p address encoding
 base32 = "0.5"
 # Date/time with serde and the embedded zone database (never chrono: unmaintained, RUSTSEC-2026-0543)
 jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
@@ -3102,8 +3099,6 @@ compliance report                     - Print the enabled standards, retention p
 email test [--to ADDRESS] [--dry-run] - Send a test message (--dry-run sends nothing)
                                         server.token OR root
 
-tor status|validate|restart|regenerate|vanity|import-keys
-                                      - Tor hidden-service operations
                                         server.token OR root; regenerate, vanity apply and import-keys need a typed confirmation
 
 Examples:
@@ -3337,7 +3332,7 @@ adduser -S -D -H -u {id} -G {internal_name} -h /var/lib/{internal_org}/{internal
 |-------|-----------|---------|
 | Start | root | launchd starts binary as root |
 | Bind | root | Bind privileged ports (<1024) |
-| Spawn children | — | None while root: Tor and I2P start after the drop as the service user |
+| Spawn children | — | None while root |
 | Drop | root→`{internal_name}` | Binary drops privileges |
 | Run | `{internal_name}` | Serve requests as unprivileged user |
 
@@ -4721,7 +4716,6 @@ impl CreateResourceRequest {
 | `DATABASE_URL` | The full database connection string, saved to `secrets.yml` when it carries a credential, otherwise to `server.yml` ("Connection Strings") |
 | `CACHE_URL` | The full cache connection string (`valkey://`, `valkeys://`, `redis://`, `rediss://`, or a Unix socket as `unix://`), saved the same way |
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | The separate cache settings (`type`, `host`, `port`, `db`, `username`, and the password, saved to `secrets.yml`) when `CACHE_URL` is not set ("Connection Strings" → "Separate settings (`CACHE_*`)") |
-| `I2P_ENABLED` | `i2p.enabled`, on the first run only like every variable in this table (it is not an every-start variable) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `notify.email.smtp_host`, `notify.email.smtp_port`, `notify.email.smtp_username`, `notify.email.smtp_tls` (an unset `SMTP_HOST` leaves SMTP autodetection on) |
 | `SMTP_PASSWORD` | `notify.email.smtp_password`, in `secrets.yml` |
 | `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `notify.email.from_name`, `.from_email` |
@@ -4780,14 +4774,14 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 ### Key Layout and Examples
 
-**One rule for every key: `{section}.{key}`, `{section}.{group}.{key}` or, when a group has members worth naming of its own, `{section}.{group}.{subgroup}.{key}`: at most FOUR levels, and every level names what it holds.** A section is a top-level YAML key with a short, singular name (`server`, `web`, `config`, `data`, `cache`, `log`, `db`, `tor`, `i2p`, `ssl`, `metrics`, `limit`, `user`, `org`, `notify`, `proxy`, ...). `server` holds only the process identity and address (`server.fqdn`, `server.port`, `server.address`, `server.mode`, `server.baseurl`, `server.api_version`, `server.admin_path`, `server.daemonize`, `server.pid`, `server.token`); every other setting is its own section (`tor.enabled`, never `server.tor.enabled`).
+**One rule for every key: `{section}.{key}`, `{section}.{group}.{key}` or, when a group has members worth naming of its own, `{section}.{group}.{subgroup}.{key}`: at most FOUR levels, and every level names what it holds.** A section is a top-level YAML key with a short, singular name (`server`, `web`, `config`, `data`, `cache`, `log`, `db`, `ssl`, `metrics`, `limit`, `user`, `org`, `notify`, `proxy`, ...). `server` holds only the process identity and address (`server.fqdn`, `server.port`, `server.address`, `server.mode`, `server.baseurl`, `server.api_version`, `server.admin_path`, `server.daemonize`, `server.pid`, `server.token`); every other setting is its own section (`web.enabled`, never `server.web.enabled`).
 
 | Name | Meaning |
 |------|---------|
 | `dir` | A directory: `config.dir`, `data.dir`, `cache.dir`, `log.dir`, `backup.dir` (the `--config`, `--data`, `--cache`, `--log` and `--backup` flags set them; flag, then environment, then key, then the platform default; `config.dir` can only come from the flag or the environment, because it locates the file itself) |
 | `file` | A file name inside its directory: `log.access.file`, `log.error.file` (default `{kind}.log`) |
 | `type` | A kind or layout choice: `log.access.type` (`apache`, `nginx`, `json`, `custom`), `cache.type`, `db.driver` |
-| `enabled` | A switch, any truthy or falsy form of "Boolean Handling" (`true`, `yes`, `on`, `1`; `false`, `no`, `off`, `0`): `tor.enabled`, `i2p.enabled` |
+| `enabled` | A switch, any truthy or falsy form of "Boolean Handling" (`true`, `yes`, `on`, `1`; `false`, `no`, `off`, `0`): `web.enabled` |
 | `token`, `password` | A secret, kept in `secrets.yml`: `metrics.loki.token.push`, `db.password` |
 
 A name joined with underscores is ONE setting whose words belong together (`notify.email.smtp_host`, `privacy.consent.buttons_accept`, `scheduler.backup_daily.enabled`); a set of related settings is a group with its own level instead (`metrics.loki.token.push` and `metrics.loki.token.pull`), up to four levels. Existing keys keep their names. One observability output has one home: `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.url`, `metrics.loki.token.push` (the bearer token the server sends when it pushes to Loki) and `metrics.loki.token.pull` (the token that protects the Loki delivery-status endpoint); `log.syslog.*` is the syslog sink.
@@ -4810,11 +4804,6 @@ log:
   error:
     file: error.log
 
-# tor.enabled and i2p.enabled: truthy or falsy
-tor:
-  enabled: true
-i2p:
-  enabled: false
 
 # web.cors: "*", "fqdn", "remote", an origin list, or a mix
 web:
@@ -4834,8 +4823,6 @@ metrics:
 | `log.dir` | `{log_dir}` | The log directory |
 | `log.access.type` | `apache`, `nginx`, `json`, `custom` | The access log layout |
 | `log.error.file` | `error.log` | The error log file name |
-| `tor.enabled` | `true` or `false` | Start the hidden service (needs the `tor` binary) |
-| `i2p.enabled` | `true` or `false` | Start the I2P eepsite (default on only in an application container) |
 | `web.cors` | `*` | Every origin allowed, credentials not allowed; `DOMAIN` entries and learned hosts are not consulted (the default) |
 | `web.cors` | `fqdn` | The origin of the resolved `{fqdn}`, plus the `DOMAIN` entries and the hosts learned from a trusted reverse proxy (a list is always additive) |
 | `web.cors` | `remote` | The hosts learned from a trusted reverse proxy, plus the `DOMAIN` entries (a list is always additive) |
@@ -4859,7 +4846,7 @@ metrics:
 |-----|---------|-------------|
 | `server.port` | `{random}` | Listen port; empty picks a free port in the 64xxx range at first run, then keeps it; `0:{https}` or `none:{https}` serves HTTPS only |
 | `server.address` | `"private"` | Comma-separated `private`, IP addresses and CIDR ranges; see "Listen Scope" (quote an IPv6 value) |
-| `web.enabled` | `true` | Run the web UI and its TCP listener; falsey opens no TCP listener and starts no overlay service, and everything else uses the sockets |
+| `web.enabled` | `true` | Run the web UI and its TCP listener; falsey opens no TCP listener, and everything else uses the sockets |
 | `server.mode` | `production` | `production`, `development` or `debug` (explicit opt-in) |
 | `server.fqdn` | `{hostname}` | Host name detected at first run, informational: `DOMAIN` fixes the public host |
 | `server.admin_path` | `administration` | URL path of the admin panel |
@@ -5251,8 +5238,6 @@ metrics:
 | `scheduler.ssl_renewal.schedule` | `"0 3 * * *"` | Cron expression or `@every {duration}` |
 | `scheduler.healthcheck_self.enabled` | `true` | Run the healthcheck self task |
 | `scheduler.healthcheck_self.schedule` | `"@every 5m"` | Cron expression or `@every {duration}` |
-| `scheduler.tor_health.enabled` | `true` | Run the tor health task |
-| `scheduler.tor_health.schedule` | `"@every 10m"` | Cron expression or `@every {duration}` |
 | `scheduler.timezone` | `America/New_York` | Timezone of scheduled tasks |
 | `scheduler.catch_up_window` | `1h` | Catch-up window |
 | `scheduler.cookie_key_rotation.schedule` | `"20 3 * * *"` | Cron expression or `@every {duration}` |
@@ -5272,8 +5257,6 @@ metrics:
 | `scheduler.ip_block_cleanup.schedule` | `"@every 1m"` | Cron expression or `@every {duration}` |
 | `scheduler.health_probe.enabled` | `true` | Run the health probe task |
 | `scheduler.health_probe.schedule` | `"@every 30s"` | Cron expression or `@every {duration}` |
-| `scheduler.i2p_health.enabled` | `true` | Run the i2p health task |
-| `scheduler.i2p_health.schedule` | `"@every 10m"` | Cron expression or `@every {duration}` |
 | `scheduler.disk_check.enabled` | `true` | Run the disk check task |
 | `scheduler.database_check.enabled` | `true` | Run the database check task |
 
@@ -5316,25 +5299,6 @@ metrics:
 | `update.auto_install` | `false` | Install updates the update check finds (false: notify only) |
 | `update.defer_days` | `0` | Adopt a release only after it is this many days old (0-365) |
 
-#### `tor.*`: Tor
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `tor.enabled` | `true` | Truthy or falsy: start the hidden service when the `tor` binary exists; false never starts Tor |
-| `tor.contact_email` | `""` | E-mail shown on Tor responses; empty = none |
-| `tor.binary` | `""` | Path to Tor binary (auto-detected if empty) Leave empty for auto-detection (recommended) |
-| `tor.expose` | `false` | Publish the `.onion` address in `/api/autodiscover` |
-| `tor.use_network` | `false` | Send outbound requests through Tor |
-
-#### `i2p.*`: I2P
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `i2p.enabled` | `false` | Truthy or falsy; the default is true in an application container and false elsewhere |
-| `i2p.expose` | `false` | Publish the `.b32.i2p` address in `/api/autodiscover` |
-| `i2p.binary` | `""` | Path of `i2pd`; empty = detect |
-| `i2p.sam_address` | `""` | External SAM bridge `host:port`, used only when no `i2pd` binary exists |
-
 #### `geoip.*`: GeoIP
 
 | Key | Default | Description |
@@ -5342,7 +5306,6 @@ metrics:
 | `geoip.deny_countries` | `[]` | Block these ISO country codes |
 | `geoip.allow_countries` | `[]` | Allow only these ISO country codes (wins over deny) |
 | `geoip.unknown_behavior` | `allow` | `allow` or `block` for a request whose successful lookup finds no country (`UNKNOWN`); independent of the country allowlist, so `allow` keeps those requests unrestricted even when an allowlist is set |
-| `geoip.tor_behavior` | `allow` | `allow` or `block` for Tor requests: the requests classified by "Tor Request Detection" (the `Host` matches `tor.onion_address`); no exit-node list is used |
 | `geoip.content_restrictions` | `{}` | Map of ISO country code to restricted content IDs |
 | `geoip.presets` | `{}` | Named country lists reused in allow and deny |
 
@@ -5404,7 +5367,7 @@ The `compliance.*` keys are exactly the switches above. An option of one standar
 | `third_party.maps.provider` | `openstreetmap` | openstreetmap or custom |
 | `third_party.maps.tile_url` | `"https://tile.openstreetmap.org/{z}/{x}/{y}.png"` | Map tile URL template |
 | `third_party.maps.attribution` | `"© OpenStreetMap contributors"` | Map attribution text |
-| `third_party.maps.proxy` | `false` | `true`: the server fetches the tiles and no browser contacts the provider (required for Tor and I2P visitors) |
+| `third_party.maps.proxy` | `false` | `true`: the server fetches the tiles and no browser contacts the provider |
 | `third_party.maps.geocoder_url` | `"https://nominatim.openstreetmap.org"` | Geocoder URL |
 
 #### `branding.*`: Branding
@@ -5511,7 +5474,7 @@ server:
   port: 8080
 ```
 
-**Public service with TLS terminated by the app and Tor:**
+**Public service with TLS terminated by the app:**
 
 ```yaml
 server:
@@ -5521,8 +5484,6 @@ ssl:
   letsencrypt:
     enabled: true
     email: admin@example.com
-tor:
-  enabled: true
 web:
   cors: "*"
 ```
@@ -5546,8 +5507,6 @@ These values are constants in code, never settings. A key of this name in a conf
 
 | Area | Fixed values |
 |------|--------------|
-| Tor | 32 circuits pending, startup timeout 60 s, circuit build timeout 60 s, bootstrap timeout 180 s, safe logging on, 100 streams per circuit with the circuit closed at the limit, bandwidth 1 MB/s with a 2 MB/s burst, monthly cap 100 GB (Tor's own accounting for its process only, never a project bandwidth cap: an aggregate cap shared by several services is a project-specific key that IDEA.md `## Business logic` defines with its own key name, unit, default, reset schedule fields and their bounds, never a `tor.*` key; an IDEA.md that names such a cap without those definitions is incomplete: the gap is reported, and the implementation neither invents the values nor ships a cap), 3 introduction points, virtual port 80 |
-| I2P | virtual port 80, tunnel length 3 inbound and outbound, 5 tunnels inbound and outbound, signature type 7 (EdDSA-SHA512-Ed25519), bootstrap timeout 300 s |
 | Audit log | every event category is recorded (authentication, configuration, security, tokens, users, backup, server); the per-token usage events are off |
 | Loki | batch 1000 lines, flush every 1 s, queue 10,000, the `service` label is `{project_name}`; authentication follows what is set (`metrics.loki.token.push` is a bearer token, `metrics.loki.username` with `metrics.loki.password` is Basic) |
 | CSP | no operator additions: the policy comes from the declared third-party services, the tracking provider and the resolved hosts |
@@ -5564,7 +5523,7 @@ These values are constants in code, never settings. A key of this name in a conf
 | Legacy key | Becomes |
 |------------|---------|
 | `ssl.letsencrypt.dns_credentials_{NAME}` (one flat key per credential) | the entry `NAME` of the `ssl.letsencrypt.dns_credentials` map; when both define the same `NAME` the map entry wins and the flat key is dropped with one warning that names it |
-| `server.{section}.…` (every key of the previous layout) | the new key: `{section}.…` for every section except the process identity keys, which stay `server.{key}` (`server.tor.enabled` → `tor.enabled`); renamed sections `logs` → `log`, `database` → `db`, `rate_limit` and `limits` → `limit`, `notifications` → `notify`, `users` → `user`, `orgs` → `org`, `pages` → `page`, `tokens` → `token`, `trusted_proxies` → `proxy`; `{kind}.format` → `{kind}.type` and `{kind}.filename` → `{kind}.file` under `log`; `logs.loki.*` → `metrics.loki.*` (`push_url` → `url`, `tenant_id` → `tenant`, `auth_bearer_token` → `token.push`); `metrics.auth.tokens.{service}` → `metrics.{service}.token` (`metrics.loki.token.pull` for `loki`); `server.pidfile` → `server.pid`; `server.cors` → `web.cors`; `server.csrf.*` → `web.csrf.*`; **precedence and the tail rule:** a more specific row of this table always wins over this general row (the specific row is applied alone); otherwise the `server.` prefix is dropped, the renamed section is applied, and a key that is then deeper than FOUR levels keeps its first three levels and joins the rest with `_` as the fourth (a key with no row of its own, such as `server.web.cache.static.max.age`, becomes `web.cache.static.max_age`); a key of four levels or fewer is unchanged apart from the rename; **language-map keys are exempt from the tail rule**: below `branding.content.{name}.body`, `branding.tagline` and `branding.description` the last level is a language tag (or `default`), data and not a key word, so `server.branding.content.about.body.default` becomes `branding.content.about.body.default` and keeps its map form, never `body_default` |
+| `server.{section}.…` (every key of the previous layout) | the new key: `{section}.…` for every section except the process identity keys, which stay `server.{key}`; renamed sections `logs` → `log`, `database` → `db`, `rate_limit` and `limits` → `limit`, `notifications` → `notify`, `users` → `user`, `orgs` → `org`, `pages` → `page`, `tokens` → `token`, `trusted_proxies` → `proxy`; `{kind}.format` → `{kind}.type` and `{kind}.filename` → `{kind}.file` under `log`; `logs.loki.*` → `metrics.loki.*` (`push_url` → `url`, `tenant_id` → `tenant`, `auth_bearer_token` → `token.push`); `metrics.auth.tokens.{service}` → `metrics.{service}.token` (`metrics.loki.token.pull` for `loki`); `server.pidfile` → `server.pid`; `server.cors` → `web.cors`; `server.csrf.*` → `web.csrf.*`; **precedence and the tail rule:** a more specific row of this table always wins over this general row (the specific row is applied alone); otherwise the `server.` prefix is dropped, the renamed section is applied, and a key that is then deeper than FOUR levels keeps its first three levels and joins the rest with `_` as the fourth (a key with no row of its own, such as `server.web.cache.static.max.age`, becomes `web.cache.static.max_age`); a key of four levels or fewer is unchanged apart from the rename; **language-map keys are exempt from the tail rule**: below `branding.content.{name}.body`, `branding.tagline` and `branding.description` the last level is a language tag (or `default`), data and not a key word, so `server.branding.content.about.body.default` becomes `branding.content.about.body.default` and keeps its map form, never `body_default` |
 | `server.email.smtp.host`, `.port`, `.username`, `.tls` and `server.notifications.email.smtp.host`, `.port`, `.username`, `.tls` (these SMTP rows win over the general `server.{section}` row above, which would give a wrong key) | `notify.email.smtp_host`, `notify.email.smtp_port`, `notify.email.smtp_username`, `notify.email.smtp_tls` (the value is kept; a canonical destination value wins) |
 | `server.email.smtp.password`, `server.notifications.email.smtp.password` | `notify.email.smtp_password`, renamed in the file where it was found; the secret rule ("Operator-set values") then moves it to `secrets.yml` at the same start |
 | `server.email.from_name`, `.from_email` and `server.notifications.email.from_name`, `.from_email` | `notify.email.from_name`, `notify.email.from_email` (the value is kept; a canonical destination value wins) |
@@ -5592,7 +5551,6 @@ These values are constants in code, never settings. A key of this name in a conf
 | `web.footer.custom_html` | `branding.content.footer` (format `html`, body: the old value) |
 | `server.pages.about.content`, `.privacy.content`, `.terms.content` | `branding.content.about`, `.privacy`, `.terms` (format `md`, body: the old value) |
 | `server.admin.email`, `server.admin.path` (legacy keys; `server.admin_path` is the only canonical key) | `contact.admin.email`, `server.admin_path` |
-| `server.admin.password`, `.token`, `.username`, `.two_factor.*` | removed (the operator token is `server.token`; there is no shared admin password in configuration, while each administrator account has its own password in the database) |
 | `server.https_port` | when `server.port` is a single number and `https_port` is greater than 0, folded into `server.port` as the quoted string `"{port},{https_port}"` ("Dual Port Support"); otherwise removed. An already-dual `server.port` is kept as written, and `ssl.enabled` is never changed by the migration |
 | `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `ssl.letsencrypt.dns_provider` (canonical provider ID); if both aliases are present and differ while the canonical key is absent, preserve both and skip their migration with degraded configuration health; equal aliases migrate once. An existing canonical value wins and both aliases are removed. |
 | `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge them into the single flat `ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and its `.bak`, leave that path unmigrated, log an error, and mark configuration health degraded with the reason `config_migration_failed`; never write plaintext or silently delete the value. |
@@ -5765,7 +5723,7 @@ sudo {project_name} --service --install
 
 **Default:** service starts with elevated privileges only when needed, then drops to dedicated service user after privileged setup/port binding.
 
-**Drop timing — the privilege drop is the FINAL root-phase action.** It happens only after ALL root-requiring initialization completes: service user/group creation, directory and file creation, ownership and permission setup, privileged port binding (<1024), and applying a staged update (step 7b, before everything else). Nothing after the drop may require root — anything that does is an init-ordering bug. Immediately after dropping, verify with getuid() != 0.
+**Drop timing — the privilege drop is the FINAL root-phase action.** It happens only after ALL root-requiring initialization completes: service user/group creation, directory and file creation, ownership and permission setup, privileged port binding (<1024), and applying a staged update (step 7b, before everything else). Nothing after the drop may require root — anything that does is an init-ordering bug. Immediately after dropping, verify with getuid() != 0. **HYBRID:** the process started as root never drops, because it starts relays as users. "The drop" everywhere in this document is the web server child leaving root; the broker keeps root (PART 4 → "Privilege Separation"). With `--server user` nothing drops.
 
 **Permanent-root exception:** allowed only for project-defined cases such as firewall control, packet capture, TUN/TAP/VPN, mount/filesystem management, package/service management, or other ongoing kernel/device operations. Such a project has no service user and never drops: startup steps 8h and 8i are skipped, whatever this document places after the drop happens after the root phase as root, and whatever it runs as the service user (child processes included) runs as root.
 
@@ -5775,8 +5733,8 @@ sudo {project_name} --service --install
 | 2 | **root** | Create system user `{project_name}` (if needed) |
 | 3 | **root** | Create directories, set ownership |
 | 4 | **root** | Bind configured ports (any port works) |
-| 5 | **root** | (no child process starts while root: Tor and I2P start after the drop) |
-| 6 | **root→user** | **DROP PRIVILEGES** to `{project_name}` user |
+| 5 | **root** | (no child process starts while root) |
+| 6 | **root** (broker) and **user** (web server) | Start the web server child, which drops to `{internal_name}`; the broker stays root |
 | 7 | **user** | Initialize config, database, etc. |
 | 8 | **user** | Start serving requests |
 
@@ -5786,7 +5744,6 @@ Service start (automatic after install):
     ├─ Create user/dirs if needed
     ├─ Bind port 80/443 (root)
     ├─ Drop to {internal_name} user
-    ├─ Start Tor (and I2P when enabled) as {internal_name}, never as root
     └─ Serve requests (user)
 ```
 
@@ -5807,7 +5764,7 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 
 #### Windows
 
-**Windows uses Virtual Service Account (VSA).** No privilege dropping - already minimal-privilege.
+**Windows uses Virtual Service Account (VSA).** No privilege dropping - already minimal-privilege. **HYBRID:** the `--server system` service is the exception and stays LocalSystem; its web server child runs under a restricted token (PART 4 → "Privilege Separation").
 
 | Step | Running As | Actions |
 |------|-----------|---------|
@@ -6049,7 +6006,6 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 | `--maintenance data <export\|delete> (--user <username> \| --owner <owner-id-or-primary-prefix>)` | 🔐 Auth | Requires `server.token` OR root | N/A |
 | `--maintenance compliance report` | 🔐 Auth | Requires `server.token` OR root | N/A |
 | `--maintenance email test [--to ADDRESS] [--dry-run]` | 🔐 Auth | Requires `server.token` OR root (`--dry-run` sends nothing) | N/A |
-| `--maintenance tor <status\|validate\|restart\|regenerate\|vanity\|import-keys>` | 🔐 Auth | Requires `server.token` OR root; `regenerate`, `vanity apply` and `import-keys` also need typed confirmation | N/A |
 | `--maintenance scheduler list`, `show <id>`, `history <id>` | 🔐 Auth | Requires `server.token` OR root | N/A |
 | `--maintenance scheduler run <id>`, `enable <id>`, `disable <id>` | 🔐 Auth | Requires `server.token` OR root; each run, enable and disable is audited | N/A |
 | (normal start) | ❌ No | Adapts paths to current user | N/A |
@@ -6318,7 +6274,6 @@ chown -R {internal_name}:{internal_name} /var/log/{internal_org}/{internal_name}
 chmod 755 /etc/{internal_org}/{internal_name}/
 chmod 700 /etc/{internal_org}/{internal_name}/security/
 chmod 700 /etc/{internal_org}/{internal_name}/ssl/
-chmod 700 /etc/{internal_org}/{internal_name}/tor/
 chmod 755 /var/lib/{internal_org}/{internal_name}/
 chmod 755 /var/cache/{internal_org}/{internal_name}/
 chmod 755 /var/log/{internal_org}/{internal_name}/
@@ -6377,7 +6332,7 @@ A user service always runs with the per-user paths of "User (non-privileged)" fo
 | 80 | 443 | Let's Encrypt challenges enabled, standard web ports |
 | 64xxx | 64xxx+1 | Common pattern for random ports |
 
-**HTTP redirect.** In a dual form that has an HTTP port the HTTP listener (HTTPS only has none, so it sends no redirect) has no setting and no off switch: it answers every request with `308 Permanent Redirect` (the method and body are kept on replay) to the same path and query on `https://{host}[:{https_port}]`, where the port is omitted when it is `443`. `{host}` is the request's host name when it is an own host (the request `Host` rule of "Resolution Order"), otherwise the resolved `{fqdn}`, so a forged `Host` header never makes an open redirect. Three kinds of request are never redirected and are served as plain HTTP: the ACME HTTP-01 challenge path (`/.well-known/acme-challenge/*`), a request whose peer is a loopback address (the local health query of `--status` and a container health check), and a request detected as a Tor or I2P request (an overlay address stays `http://`, never receives an HTTPS redirect and never gets HSTS, "overlay HTTP semantics"). An operator who needs plain HTTP uses the single-port form. The HTTPS listener adds HSTS as usual.
+**HTTP redirect.** In a dual form that has an HTTP port the HTTP listener (HTTPS only has none, so it sends no redirect) has no setting and no off switch: it answers every request with `308 Permanent Redirect` (the method and body are kept on replay) to the same path and query on `https://{host}[:{https_port}]`, where the port is omitted when it is `443`. `{host}` is the request's host name when it is an own host (the request `Host` rule of "Resolution Order"), otherwise the resolved `{fqdn}`, so a forged `Host` header never makes an open redirect. Three kinds of request are never redirected and are served as plain HTTP: the ACME HTTP-01 challenge path (`/.well-known/acme-challenge/*`), a request whose peer is a loopback address (the local health query of `--status` and a container health check). An operator who needs plain HTTP uses the single-port form. The HTTPS listener adds HSTS as usual.
 
 **`8090` and `8443` below are example values only, never defaults: the default is the random 64xxx port (`80` in an application container), see "Port Selection Logic".**
 
@@ -7148,7 +7103,7 @@ docker run --rm \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   -v "$BUILD_DIR:/app" \
   alpine:latest sh -c "
-    apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates
+    apk add --no-cache curl bash file jq tzdata ca-certificates
     /app/${PROJECT_NAME} --help
     /app/${PROJECT_NAME} --version
   "
@@ -7235,11 +7190,6 @@ make release
 | `{project_name}-windows-amd64.exe` | Windows AMD64 binary |
 | `{project_name}-windows-arm64.exe` | Windows ARM64 binary |
 | `{project_name}-freebsd-amd64` | FreeBSD AMD64 binary |
-
-### Client Binaries (If Project Has a Companion Client)
-
-| File | Description |
-|------|-------------|
 
 ### Metadata Files (Always)
 
@@ -7471,10 +7421,9 @@ CI workflows reference this image directly: `container: image: casjaysdev/rust:l
 | Builder stage | `casjaysdev/rust:latest` |
 | Runtime stage | `alpine:latest` |
 | Meta labels | All OCI annotations (see below) — never Dockerfile `LABEL` blocks |
-| Required packages | git, curl, bash, tini, tor, i2pd, tzdata, ca-certificates |
-| Image contract | EVERY image the project ships (release, `:devel`, the all-in-one Debian image, any variant) installs `bash`, `curl`, `tor`, `i2pd`, `tini`, `tzdata` and `ca-certificates` in its FINAL stage. `tor` and `i2pd` are installed: a missing package is an image bug, never a runtime fallback. A project may ADD packages and never remove these |
-| Image check | After every image build (`make docker`) and in CI, run `docker run --rm --entrypoint sh {image} -c 'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'` and fail on any missing command; the container's `/api/{api_version}/server/healthz` (the JSON health object; `/server/healthz` is the HTML page) must then report `features.tor.status` `healthy` (the status does not depend on `tor.expose`: only the `hostname` is withheld while `expose` is `false`, so the check never requires a hostname) within a fixed value (180 seconds): it is `starting` while Tor bootstraps and becomes `healthy` only once the hidden service address exists, so the check waits for the bootstrap timeout, not the shorter `startup_timeout`. The image contract assumes outbound network access, because Tor cannot bootstrap without it: on a runner with none, the check accepts `starting` or `unavailable` (never `error`), prints `SKIP: no outbound network` on stderr and does not fail, and `REQUIRE_OVERLAY=1` makes `healthy` mandatory |
-| Tor handling | Installed but **binary controls** it (see PART 27) |
+| Required packages | git, curl, bash, tini, tzdata, ca-certificates |
+| Image contract | EVERY image the project ships (release, `:devel`, the all-in-one Debian image, any variant) installs `bash`, `curl`, `tini`, `tzdata` and `ca-certificates` in its FINAL stage. A missing package is an image bug, never a runtime fallback. A project may ADD packages and never remove these |
+| Image check | After every image build (`make docker`) and in CI, run `docker run --rm --entrypoint sh {image} -c 'for c in bash curl tini; do command -v "$c" || exit 1; done'` and fail on any missing command; the container\'s `/api/{api_version}/server/healthz` must then report `healthy` within a fixed 180 seconds |
 | Binary location | `/usr/local/bin/{project_name}` |
 | Entrypoint script | `/usr/local/bin/entrypoint.sh` |
 | Init system | **tini** |
@@ -7543,14 +7492,11 @@ ARG LICENSE=GPL-3.0-or-later
 # See "OCI Annotations" above.
 
 # Install required packages
-# NOTE: Tor binary installed but NOT configured here - binary handles all Tor setup
 RUN apk add --no-cache \
     git \
     curl \
     bash \
     tini \
-    tor \
-    i2pd \
     tzdata \
     ca-certificates
 
@@ -7602,7 +7548,7 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 2. Optionally start helper services in the background
 3. `exec` the server binary (it replaces the shell and handles signals itself)
 
-**Binary handles EVERYTHING else:** directories, permissions, user/group, Tor, etc.
+**Binary handles EVERYTHING else:** directories, permissions, user/group, etc.
 
 ```bash
 #!/usr/bin/env bash
@@ -7611,7 +7557,6 @@ set -eo pipefail
 # =============================================================================
 # Container Entrypoint Script - MINIMAL
 # Only: set env, start optional helper services, exec the binary (the binary handles signals)
-# Binary handles: directories, permissions, user/group, Tor, etc.
 # =============================================================================
 
 APP_NAME="{project_name}"
@@ -7657,7 +7602,6 @@ log "Starting ${APP_NAME}..."
 set -f
 FLAGS="--port ${PORT:-80}"
 
-# Start binary (binary handles ALL setup: dirs, perms, user/group, Tor, etc.)
 if [ -n "${LISTEN:-}" ]; then FLAGS="--address $LISTEN $FLAGS"; fi
 exec $APP_BIN $FLAGS "$@"
 ```
@@ -7670,7 +7614,7 @@ exec $APP_BIN $FLAGS "$@"
 | **Service startup** | Optional: pre-flight checks before binary exec |
 | **Binary exec** | Runs binary with `exec` (replaces shell) |
 
-**Entrypoint does NOT:** create directories, set permissions, create user/group, manage Tor (see PART 27), or perform any other runtime initialization — the binary does all of this.
+**Entrypoint does NOT:** create directories, set permissions, create user/group, or perform any other runtime initialization — the binary does all of this.
 
 **Why `SIGRTMIN+3`:** matches systemd's own clean-shutdown signal, works well with Docker/Podman/Kubernetes, gives the application (which replaces the shell via `exec`) time to shut down gracefully before forced termination.
 
@@ -7684,7 +7628,7 @@ exec $APP_BIN $FLAGS "$@"
 | `LISTEN` | not set (`private`) | Listen scope ("Listen Scope") |
 | `PORT` | `80` | Listen port (update docker-compose ports: to match) |
 
-**MODE vs DEBUG:** `MODE=production` (shortcut `prod` — the default) is strict: minimal logging, full output/log sanitization. `MODE=development` (shortcuts `dev` / `devel`) sits between production and debug: relaxed security, verbose logging, sanitization still fully enforced. `MODE=debug` is explicit opt-in only — NEVER implied or auto-enabled — with minimal sanitization (internals, dumps, stack traces may be exposed); credentials (keys, tokens, passwords, secrets) are ALWAYS redacted in every mode, no exceptions. `DEBUG=truthy` enables the debug endpoints (`/debug/*`) regardless of MODE; nothing else may auto-enable debug. Every mode uses the cache when one is configured — cache use is config-driven, not mode-driven. Development mode uses the same configured rate limits as every other mode; it does not disable or relax abuse controls. Boolean env vars accept all truthy/falsy values (see Boolean Values table in PART 5). Tor is auto-enabled if the `tor` binary is installed — no `ENABLE_TOR` flag needed; the Docker image always includes Tor.
+**MODE vs DEBUG:** `MODE=production` (shortcut `prod` — the default) is strict: minimal logging, full output/log sanitization. `MODE=development` (shortcuts `dev` / `devel`) sits between production and debug: relaxed security, verbose logging, sanitization still fully enforced. `MODE=debug` is explicit opt-in only — NEVER implied or auto-enabled — with minimal sanitization (internals, dumps, stack traces may be exposed); credentials (keys, tokens, passwords, secrets) are ALWAYS redacted in every mode, no exceptions. `DEBUG=truthy` enables the debug endpoints (`/debug/*`) regardless of MODE; nothing else may auto-enable debug. Every mode uses the cache when one is configured — cache use is config-driven, not mode-driven. Development mode uses the same configured rate limits as every other mode; it does not disable or relax abuse controls. Boolean env vars accept all truthy/falsy values (see Boolean Values table in PART 5).
 
 ### Mandatory `docker run` Naming Convention
 
@@ -7830,8 +7774,6 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 └── {project_name}/                    # App config directory
     ├── server.yml                    # Main config file
     ├── ssl/                          # TLS certs and keys
-    └── tor/                          # Tor config (binary owns Tor)
-        └── torrc                     # Tor configuration
 
 /data/
 ├── {project_name}/                    # App data directory
@@ -7841,9 +7783,6 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 │   ├── assets/                       # Branding image files ("Image Files")
 │   ├── uploads/                      # User uploads
 │   ├── cache/                        # App cache
-│   └── tor/                          # Tor data (binary owns Tor)
-│       ├── hostname                  # .onion address
-│       └── hs_ed25519_*             # Hidden service keys
 ├── db/                               # All database storage
 │   ├── sqlite/                       # SQLite databases
 │   │   └── server.db                # Main app database
@@ -7852,15 +7791,14 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 │   └── {project_name}/               # App logs
 │       ├── access.log
 │       ├── error.log
-│       └── tor.log
 └── backups/                          # Backup archives
     └── {project_name}/
 ```
 
 | Path | Purpose |
 |------|---------|
-| `/config/{project_name}/` | App config (server.yml, ssl/, tor/) |
-| `/data/{project_name}/` | App data (uploads, cache, tor/) |
+| `/config/{project_name}/` | App config (server.yml, ssl/) |
+| `/data/{project_name}/` | App data (uploads, cache) |
 | `/data/db/sqlite/` | SQLite databases (server.db) |
 | `/data/db/valkey/` | Valkey/Redis persistence |
 | `/data/log/{project_name}/` | App logs |
@@ -7883,7 +7821,6 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 ```
 
 **Key principles:**
-- Binary owns Tor completely — Tor dirs are under `{project_name}/`, not separate
 - All SQLite databases in `/data/db/sqlite/` (not scattered)
 - Database name is ALWAYS `server.db` (globally consistent)
 - External services (valkey) have their own `/data/db/{service}/` dirs
@@ -7896,9 +7833,7 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 | Internal port | **80** (always) |
 | Config dir | `/config/{project_name}/` (binary's {config_dir}) |
 | Security dir | `/data/{project_name}/security/` |
-| Tor config dir | `/config/{project_name}/tor/` (binary owns Tor) |
 | Data dir | `/data/{project_name}/` (binary's {data_dir}) |
-| Tor data dir | `/data/{project_name}/tor/` (binary owns Tor) |
 | Database dir | `/data/db/{dbtype}/` (sqlite, valkey) |
 | Log dir | `/data/log/{project_name}/` |
 | Backup dir | `/data/backups/{project_name}/` |
@@ -8274,13 +8209,11 @@ $TEMP_DIR/
 |----------------|----------|
 | `/config/{project_name}/` | Binary's {config_dir} - server.yml, etc. |
 | `/config/{project_name}/ssl/` | TLS certs and keys |
-| `/config/{project_name}/tor/` | Tor config (torrc) - binary owns Tor |
 | `/config/{internal_name}/` | External service configs (valkey, nginx, etc.) |
 | `/data/{project_name}/` | Binary's {data_dir} |
 | `/data/{project_name}/security/` | Security DBs (geoip, blocklists, cve, trivy) |
-| `/data/{project_name}/tor/` | Tor data (hidden service keys) - binary owns Tor |
 | `/data/db/{dbtype}/` | Database data (sqlite, valkey) |
-| `/data/log/{project_name}/` | App logs (access.log, error.log, tor.log) |
+| `/data/log/{project_name}/` | App logs (access.log, error.log) |
 | `/data/log/{internal_name}/` | Service logs (nginx, caddy, etc.) |
 | `/data/backups/{project_name}/` | Backup files |
 | `/data/{internal_name}/` | External service data (nginx, apache, etc.) |
@@ -8356,21 +8289,6 @@ ${TMPDIR:-$HOME/.local/tmp}/casapps/linktree/
 
 **Why hardcoded defaults?** Works out of the box — no setup required; no confusion about required variables; a committed `.env.example` is documentation that nothing reads; users can override by editing docker-compose.yml directly.
 
-### Tor in Container
-
-**Tor is included in the container image and enabled by default (`tor.enabled` defaults to `true`; no configuration needed).**
-
-| Behavior | Description |
-|----------|--------------|
-| Auto-detection | Tor starts automatically if `tor` binary is installed |
-| Enabled by default | Docker image includes `tor` and `tor.enabled` defaults to `true`, so Tor runs in containers |
-| Config location | Torrc in `/config/{project_name}/tor/torrc` |
-| Data persistence | Tor keys in `/data/{project_name}/tor/site/` (survives restart) |
-| .onion address | Persists across container restarts via volume mount |
-| Binary owns Tor | Tor dirs under `{project_name}/`, not separate service |
-
-See PART 27 for the full Tor hidden-service specification.
-
 ### Container Detection
 
 **Container detection uses multiple methods (see PART 4 for full runtime-mode detection logic):**
@@ -8383,7 +8301,6 @@ See PART 27 for the full Tor hidden-service specification.
 |--------------------|----------|
 | Defaults | Use container-appropriate defaults |
 | Logging | Log to stdout/stderr (captured by container runtime) |
-| Tor | Application manages Tor process internally |
 
 ### Image Tags
 
@@ -8604,7 +8521,7 @@ All Docker builds use persistent Rust crate caching to avoid re-downloading depe
 
 ---
 
-# PART 8: SERVER BINARY CLI & CLIENT
+# PART 8: SERVER BINARY CLI, TUI & GUI
 
 **These are the command-line flags of the `{project_name}` binary.**
 
@@ -8922,7 +8839,6 @@ NO_COLOR=1 {project_name} --status | grep -E '✅|❌|⚠️|🚀'
 --color {auto|on|off}
 # Language for output (default: auto, from LANG env)
 --lang {code}
---maintenance {backup,restore,update,mode,setup,setup-token,pgp,security,secret,token,data,compliance,scheduler,config,email,tor,--help} [optional-file-or-setting-or-action]
 # Check/perform updates
 --update [check|yes|branch {stable|beta|devel}|--help]  # branch selection is server-mode only; clients follow the connected server
 # Shell integration
@@ -9004,8 +8920,8 @@ Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this binary can retur
 | **Permissions (root)** | Directories: `0755`, Files: `0644`, PID: `0644`, except the private paths below |
 | **Permissions (user)** | Directories: `0700`, Files: `0600`, PID: `0600` |
 | **Backup archives** | Created `0600`, owned by the service identity `{internal_name}:{internal_name}`. A root-run `--maintenance backup` (and any other root write into `{backup_dir}`) chowns every file and directory it creates to the service identity, so the service can later read, verify and prune them. A retention sweep that cannot delete a file logs a WARN with the path and mode, continues, and never fails the backup |
-| **Private paths (root AND user mode)** | Directories `0700` and files `0600`, whoever runs the server, on: `{config_dir}/server.yml`, `{config_dir}/secrets.yml`, `{config_dir}/server.d/` and its drop-ins, `{data_dir}/assets/`, `{config_dir}/ssl/`, `{config_dir}/tor/`, `{config_dir}/i2p/`, `{data_dir}/security/` and `{data_dir}/tor/` INCLUDING `tor/site/`, each with EVERYTHING below it. `secrets.yml` holds `server.token`, the encryption key and every other credential, and an operator may hand-write a secret into `server.yml` or a drop-in until the next start moves it, so those files are private too. Files and directories are CREATED with these modes (never created `0644`/`0755` and fixed later) |
-| **Private path enforcement** | `enforcePrivate` runs on every private path at every start, BEFORE the first read of `server.yml` and BEFORE any child process (tor, i2pd) is spawned. A wrong mode is FIXED, never reported as a config load failure; only a path that is neither private nor fixable stops the start, with an error naming the path and its mode (never any content). The unit test builds the tree at `0755`/`0644` and asserts every private path ends `0700`/`0600`, `tor/site` and `server.yml` included |
+| **Private paths (root AND user mode)** | Directories `0700` and files `0600`, whoever runs the server, on: `{config_dir}/server.yml`, `{config_dir}/secrets.yml`, `{config_dir}/server.d/` and its drop-ins, `{data_dir}/assets/`, `{config_dir}/ssl/`, `{data_dir}/security/`, each with EVERYTHING below it. `secrets.yml` holds `server.token`, the encryption key and every other credential, and an operator may hand-write a secret into `server.yml` or a drop-in until the next start moves it, so those files are private too. Files and directories are CREATED with these modes (never created `0644`/`0755` and fixed later) |
+| **Private path enforcement** | `enforcePrivate` runs on every private path at every start, BEFORE the first read of `server.yml` and BEFORE any child process is spawned. A wrong mode is FIXED, never reported as a config load failure; only a path that is neither private nor fixable stops the start, with an error naming the path and its mode (never any content). The unit test builds the tree at `0755`/`0644` and asserts every private path ends `0700`/`0600`, `server.yml` included |
 | **Windows private ACL (system mode)** | Under `%ProgramData%` the inherited ACL lets `BUILTIN\Users` read, so every private path gets a PROTECTED ACL (inheritance removed) granting Full Control only to `NT SERVICE\{internal_name}` (the service identity), `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`, applied to the directory with inheritance to its children (`icacls "{path}" /inheritance:r /grant:r "NT SERVICE\{internal_name}:(OI)(CI)F" "NT AUTHORITY\SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F"`, or the equivalent `SetNamedSecurityInfo` call). User mode keeps the ACL inherited from `%APPDATA%` and `%LOCALAPPDATA%`, which already is user-only. `enforcePrivate` applies it at every start like the Unix modes |
 | **PID directory (root)** | `/var/run/{internal_org}/{internal_name}/`, one directory per service, `0755`, owned by `{internal_name}:{internal_name}`, created in the root phase (PART 8 startup step 8b) or by the init script before the start. Never a directory shared between services of one org: a service account can then remove only its own PID file on shutdown and can never touch another service's |
 | **Parent dirs** | Create parent directories as needed (`fs::create_dir_all` equivalent) |
@@ -9014,13 +8930,51 @@ Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this binary can retur
 | **Every start** | Creation, ownership and modes are checked and repaired on EVERY start (PART 8 startup steps 8a-8d, or step 9 in user mode), recursively on every app path except `{backup_dir}`, whose directory alone is handled; only an entry whose owner or mode differs is changed, and each repair is logged at INFO with the path and the old and new values |
 | **Never world-writable** | The only modes the app uses are `0700`/`0600` (private and user mode), `0755`/`0644` (general paths in system mode) and `2750`/`0640` (the audit log group, PART 8 step 8d3). No path the app owns is ever group- or world-writable (`0777`, `0666`, `0775`, `0664`, sticky `1777` included); such a bit is removed at the next start |
 
+**`enforce_private`:**
+
+```rust
+/// Makes a private directory (mode 0o700) or file (mode 0o600) private to the server.
+/// A chmod that fails with a permission error is tolerated ONLY when the path is already
+/// private (no group or other bits): that is a container volume owned by another uid and
+/// it must not stop the server. The path must then be usable by the server.
+#[cfg(unix)]
+pub fn enforce_private(path: &std::path::Path, mode: u32) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(path)?;
+    let current = meta.permissions().mode() & 0o777;
+    if current != mode {
+        if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
+            if e.kind() != std::io::ErrorKind::PermissionDenied || current & 0o077 != 0 {
+                return Err(anyhow!("chmod {:?}: {}", path, e));
+            }
+        }
+    }
+    if meta.is_dir() {
+        let probe = path.join(format!(".probe-{}", std::process::id()));
+        std::fs::File::create(&probe)
+            .map_err(|e| anyhow!("{:?} is not writable by the server: {}", path, e))?;
+        let _ = std::fs::remove_file(&probe);
+    } else {
+        std::fs::OpenOptions::new().read(true).write(true).open(path)
+            .map_err(|e| anyhow!("{:?} is not usable by the server: {}", path, e))?;
+    }
+    Ok(())
+}
+
+// Windows uses inherited ACLs from the user profile; nothing to enforce.
+#[cfg(not(unix))]
+pub fn enforce_private(_path: &std::path::Path, _mode: u32) -> anyhow::Result<()> {
+    Ok(())
+}
+```
+
 ### Symlinked App Paths
 
 **Any path the app owns may be a symlink to a place the operator chooses**, for example `{config_dir}/server.d` -> `/my_external_dir`, `{data_dir}/assets` -> `/srv/{some_dir}/assets`, or the SQLite file `{db_dir}/server.db` -> `/opt/databases/{project_name}/server.db`. The app uses the link as if the target were at that path.
 
 | Rule | Behavior |
 |------|----------|
-| **Which paths** | Every app directory (`{config_dir}`, `{data_dir}`, `{cache_dir}`, `{log_dir}`, `{backup_dir}`, `{db_dir}`, and every directory below them such as `server.d/`, `assets/`, `ssl/`, `tor/`) and every app file (`server.yml`, `secrets.yml`, the database files) may be a symlink; the target may be anywhere |
+| **Which paths** | Every app directory (`{config_dir}`, `{data_dir}`, `{cache_dir}`, `{log_dir}`, `{backup_dir}`, `{db_dir}`, and every directory below them such as `server.d/`, `assets/`, `ssl/`) and every app file (`server.yml`, `secrets.yml`, the database files) may be a symlink; the target may be anywhere |
 | **Resolution** | Resolved once per start (the real path, all link levels), before the root phase uses it, and logged at INFO as `{path} -> {target}`. A dangling link to a missing DIRECTORY gets that directory created at the target (with its parents); a dangling link to a missing file is treated as the missing file (created at the target when the app creates that file). A link loop, or a link whose target cannot be resolved, is an error naming the path; for a required path it is a startup error, for an optional one a WARN and the feature stays off |
 | **Ownership and modes** | The every-start repair (PART 8 startup steps 8c and 8d, or step 9 in user mode) applies to the TARGET exactly as it would to the original path: the same owner and the same modes (`{backup_dir}`: the directory itself only). A target the service cannot change (an NFS root-squash mount, a read-only mount, a file the process does not own) is used as it is with ONE warning per start naming the path, under the same read-only rules as "Configuration Files" → Permissions, EXCEPT a private path ("Private paths") whose target group or others can access: it cannot be made private, so the start stops with the error of "Private path enforcement" |
 | **Nested links** | The recursive repair never follows a symlink it finds INSIDE an app tree: only the app paths above are resolved. A symlink inside an app tree (an individual drop-in in `server.d/`, an image in `assets/`) may point anywhere and is READ through the link, but the app never writes, chowns or chmods it; a change to a key that such a drop-in supplies is refused like any read-only file ("Where a change is written"), and an asset behind such a link cannot be replaced or deleted from the admin panel |
@@ -9265,7 +9219,6 @@ fn remove_pid_file(pid_path: &Path) -> anyhow::Result<()> {
       (SSE: send `event: shutdown` then end the stream); clients reconnect with
       backoff + jitter (SSE sends `retry: 3000`), they never wait on a dead socket
    c. Drain in-flight requests (bounded by the shutdown timeout)
-   d. Stop child processes (Tor, I2P), close the database, then flush logs last
 3. Remove PID file
 4. Exit
 ```
@@ -9287,14 +9240,13 @@ fn remove_pid_file(pid_path: &Path) -> anyhow::Result<()> {
 | A schema migration step that cannot proceed | Log ONE error naming the table and statement, mark the database check `error` and start in the `maintenance` status; the migration is retried by self-healing in this process (PART 5) and again at every start |
 | A dataset, blocklist, GeoIP, CVE or certificate download that fails | Log one warning, keep the previous copy or run without it, report its check as `degraded` or `error` and retry by its scheduler task; never `unhealthy` unless it was registered `critical` |
 | An upstream (a search engine, a mail relay, a remote API) that fails | Per-upstream `degraded` or `error`; the feature that depends on it answers with a clear message, the rest keeps working |
-| Tor, I2P or any overlay | `unavailable` in health and one warning; never blocks, restarts or fails the server |
 | An optional feature that cannot start | Disabled for this run with one warning |
 
 **The only startup exits:** a command-line usage error (exit `2`); a state in which the process cannot serve anything at all (no listener can be bound after the port rules, or the data directory cannot be written after the permission repair); a configuration directory that cannot be read or created, and a private path that is neither private nor fixable (exit `78`, "Private path enforcement"). Each exits with one error naming the cause and the fix. A `server.yml`, drop-in or `secrets.yml` that is unreadable after the permission repair or cannot be parsed is NOT one of them: it is handled like an unparseable file (ONE error naming the path, the layer is skipped or its last good copy kept). A private file that group or others can read or write and that cannot be fixed is not "unreadable": it is the private-path case above and stops startup. Everything else degrades. **GeoIP, blocklists, CVE data and other downloaded datasets, and third-party upstreams such as search engines, are NEVER registered `critical`**: a failed download or a dead upstream must not turn the health response into `503`.
 
 ### Start Checklist
 
-**Every start repeats the whole root phase, in this order, and dropping to the service user is always the last root step.** Each step checks the real state and repairs it, so nothing is ever stale and no later step can fail on ownership, a mode or a bind. The detailed steps are 8a-8h of the sequence below.
+**Every start repeats the whole root phase, in this order, and starting the web server child, which drops to the service user, is always the last root step.** Each step checks the real state and repairs it, so nothing is ever stale and no later step can fail on ownership, a mode or a bind. The detailed steps are 8a-8h of the sequence below.
 
 | # | Step (every start, as root) | Why it is here |
 |---|-----------------------------|----------------|
@@ -9302,7 +9254,7 @@ fn remove_pid_file(pid_path: &Path) -> anyhow::Result<()> {
 | 2 | Create every missing directory and file, and refresh an installed service definition | Ownership and modes can only be set on paths that exist |
 | 3 | Set ownership and modes recursively (`{backup_dir}`: the directory only); never group- or world-writable ("Directory Validation Rules") | The config files are readable with correct modes before anything reads them |
 | 4 | Resolve the listen port and address (flag, every-start environment variable, then the files) and bind every privileged port | Binding needs root; the port comes from files that step 3 made safe |
-| 5 | Drop to `{internal_name}:{internal_name}` and verify the drop | Last: nothing after it needs root |
+| 5 | Start the web server child as `{internal_name}:{internal_name}` and verify its drop; the broker stays root | Last: the web server needs nothing as root |
 
 A start as a regular user (step 9) runs steps 2 and 3 for its own paths on every start and skips 1, 4's privileged ports and 5.
 
@@ -9356,7 +9308,6 @@ PHASE 3: Handle maintenance commands (NO startup)
    ├─ --maintenance scheduler  → list, show, run, enable, disable or history a task, exit
    ├─ --maintenance config → print the merged configuration with the source of each key, exit
    ├─ --maintenance email → send a test message, exit
-   └─ --maintenance tor → Tor hidden-service operations, exit
 
 PHASE 4: Handle update commands (NO startup)
 ────────────────────────────────────────────
@@ -9390,8 +9341,6 @@ PHASE 5: Server startup (actual server start)
       The service identity is fixed to `{internal_name}:{internal_name}` (when `{internal_name}` holds uppercase, the ACCOUNT and GROUP names are its lowercase form, for example `wordList` gives `wordlist`, because standard account tools reject mixed case; every path keeps the original spelling, and wherever this spec writes `{internal_name}:{internal_name}` as an account, read the lowercase form): no config key selects another user or group, so the early peek never reads one.
       The account's home directory is `{data_dir}`, and the account is created WITHOUT creating that directory (`useradd --no-create-home`, `pw useradd` without `-m`): step 8b creates every directory and step 8c chowns it, so the order account, directories, ownership never depends on a home directory that exists already.
    b. Create ALL directories, files and service definitions that are missing (while still root, every start):
-      ├─ {config_dir}/ and subdirs (ssl/, ssl/letsencrypt/, tor/)
-      ├─ {data_dir}/ and subdirs (db/, security/, security/geoip/, security/blocklists/, security/cve/, security/trivy/, update/, tor/, tor/site/)
       ├─ {cache_dir}/ and {cache_dir}/tmp/ (the temporary directory of the backup and of every scheduled task)
       ├─ {log_dir}/
       ├─ {backup_dir}/
@@ -9399,7 +9348,6 @@ PHASE 5: Server startup (actual server start)
       ├─ /var/run/{internal_org}/{internal_name}/ (the per-service PID directory, owned by {internal_name}:{internal_name})
       └─ Service definition: only when one was installed (`--service --install`), regenerate it and rewrite it only when it differs from what this binary generates, then reload the service manager's configuration (never a restart; launchd has no reload that leaves a running job alone, since `launchctl unload`/`bootout` stops it, so on launchd the rewritten plist is only written and takes effect at the next service start, and the binary calls no `launchctl` here); a missing one is never installed here. Operator customizations belong in the service manager's override mechanism (a systemd drop-in, for example), which is never touched
    c. Set ownership (every start, recursive; only an entry whose owner differs is changed, so a repeated start is cheap; a symlinked app path is repaired at its target and a symlink found inside a tree is never followed, "Symlinked App Paths"): chown -R {internal_name}:{internal_name} on every dir above EXCEPT {backup_dir}. {backup_dir} gets only the directory itself chowned, never recursively: it is often a NAS or another mount holding many archives, where a recursive chown is slow and fails under root squash. A chown refused on {backup_dir} is a WARN, not a startup failure; step 8j decides whether the service user can use it
-   d. Set permissions (every start, recursive with the same {backup_dir} exception as 8c; only an entry whose mode differs is changed): 0755 general dirs and 0644 general files; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, server.d/). Nothing the app owns is ever group- or world-writable: such a bit is removed ("Never world-writable")
    d2. For system-mode audit permissions only, read just `log.audit.group` and `log.audit.file` from the merged `server.yml`/`server.d/` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. `filename` is accepted only as a plain file name (1-64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit, never a path); any other value is treated as the default `audit.log` and reported by the normal full load. A missing or malformed group is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
    d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create the audit file (`audit.log` unless `filename` names another) with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group in system mode, keep `{log_dir}` at general-directory mode `0755` and create the audit file at `0600`. In user mode, ignore a nonempty group setting, log one warning, and keep `{log_dir}` at `0700` and the audit file at `0600`.
    d4. For a configured DNS key file only (`ssl.letsencrypt.dns_credentials.DNSUPDATE_TSIG_FILE`), read that one path from the merged `server.yml`/`server.d/` view while still root, then read and parse the file it names as "RFC 2136 (dynamic DNS update)" → "Key file import" describes, and keep the parsed values in memory only. The file is never written, moved, copied or changed, and nothing else is read or written here: step 13 applies the values to the settings. A file that is missing, unreadable or invalid logs ONE error and the start continues.
@@ -9421,9 +9369,8 @@ PHASE 5: Server startup (actual server start)
       ├─ For each port < 1024: create and bind a socket on the resolved listen address, store fd
       ├─ If ANY privileged port fails: exit with error
       └─ Unprivileged ports (>= 1024) bound later in step 18
-   g. (reserved) No child process is started while root. Tor and I2P start in step 17 as the service user, after the drop; their directories were created and chowned in steps 8b-8c
-   h. DROP PRIVILEGES to the {internal_name} user (skipped under the permanent-root exception)
-   i. Verify privilege drop succeeded (getuid() != 0) (skipped under the permanent-root exception)
+   h. Start the web server as a child that drops to the {internal_name} user; this process stays root as the broker (under the permanent-root exception the web server does not drop either)
+   i. Verify in the child that the drop succeeded (getuid() != 0) (skipped under the permanent-root exception)
    j. Verify, as the service user, that {backup_dir} accepts a write (create and remove a probe file). A failure logs ONE error naming the path, its owner and mode and the service user, and the server still starts; the backup task then reports backup.failed with the same detail. It NEVER falls back silently to another directory, because existing backups would be orphaned
 
 9. IF `--server user` (the default, root included) - setup user directories:
@@ -9491,32 +9438,7 @@ PHASE 5: Server startup (actual server start)
     │   └─ ... and others (see PART 17)
     └─ Start scheduler async task
 
-17. Start overlay networks - see PART 27:
-
-    17a. Start Tor (only if the resolved tor.enabled is true, the default, and the tor binary is available) - see PART 27.1:
-    ├─ tor.enabled false → skip entirely (no torrc, no process, no .onion)
-    ├─ tor not found in PATH → log INFO "Tor not available", skip
-    ├─ tor found:
-    │   ├─ Create directories: {config_dir}/tor/, {data_dir}/tor/, {data_dir}/tor/site/
-    │   ├─ Set permissions: 0700 for dirs, 0600 for files
-    │   ├─ Generate and write {config_dir}/tor/torrc
-    │   ├─ Start dedicated tor process (TorrcFile + DataDir)
-    │   ├─ Control: localhost TCP via 127.0.0.1:auto
-    │   ├─ Return at once: bootstrap runs in the background and never delays step 18
-    │   │   (health reports `starting` until bootstrap completes or the timeout elapses)
-    │   ├─ The hidden service is created when bootstrap completes; the .onion address is read
-    │   │   from the HiddenServiceDir hostname file as soon as tor writes it, and logged once
-    │   └─ Error → log WARN, continue without Tor (non-fatal)
-
-    17b. Start I2P (only if the resolved i2p.enabled is true; default ON in an application container, off elsewhere) - see PART 27.2:
-    ├─ i2p.enabled false → skip entirely (no port, no config)
-    ├─ enabled, resolve provider:
-    │   ├─ i2pd binary found → Model A: create {config_dir}/i2p/, {data_dir}/i2p/site/;
-    │   │   allocate backend port; regenerate {config_dir}/i2p/i2pd.conf; start i2pd; SAM session + forward
-    │   ├─ else `i2p.sam_address` set and reachable → Model B: SAM SESSION CREATE + STREAM FORWARD
-    │   └─ neither → log WARN "no I2P provider", continue without I2P (non-fatal)
-    └─ Destination creation runs in the background and never delays step 18 (health reports
-       `starting`); the .b32.i2p address is logged once when it exists
+17. (reserved)
 
 18. Start HTTP server:
     ├─ For each configured port:
@@ -9539,7 +9461,6 @@ PHASE 5: Server startup (actual server start)
     — see "Resolution Order (Reverse Proxy Preferred)"):
     ├─ Resolve {fqdn}: DOMAIN env var → system `hostname` → $HOSTNAME env var
     │  → public IPv6 → public IPv4 → unresolved, `{fqdn}` stays EMPTY (priorities 2-7;
-    │  priorities 0-1, Tor onion match and reverse-proxy headers, require a
     │  request and do NOT apply here)
     ├─ Resolve {proto}: TLS enabled on the bound listener → `https`,
     │  else default `http` (priority 5; header-based priorities 1-4 do not
@@ -9560,13 +9481,11 @@ PHASE 5: Server startup (actual server start)
     │  the API and frontend show the resolved {fqdn} from step 20, the banner
     │  its lines 4 and 8)
     ├─ Log "Mode: {production|development|debug}"
-    ├─ Log "Tor: {.onion address}" (if enabled and already known; otherwise the Tor manager logs it once when it appears)
     └─ If first_run: log path to generated `server.yml`
 
 22. Enter main loop (block until shutdown signal received)
 ```
 
-**Overlay networks start asynchronously.** Steps 17a and 17b only start the Tor and I2P managers and return at once: no overlay bootstrap, hidden-service creation or destination creation ever delays step 18, so the HTTP listener is up while an overlay is still coming up (Tor bootstrap can take minutes). Health reports the overlay as `starting` until it is `healthy`, or `unavailable` once the fixed Tor bootstrap timeout (I2P: its own fixed timeout) elapses without success, exactly as "Overlay Network Health" defines; a stalled or failed overlay is a single WARN and never blocks, restarts or fails the server (only the overlay's own monitor restarts a crashed Tor process at runtime, "Tor Process Lifecycle"; a bootstrap timeout is reported, not retried by restarting the server). The `.onion` and `.b32.i2p` addresses are read from each overlay's `hostname` file (Tor writes its own; the I2P manager writes `{data_dir}/i2p/site/hostname` with only the public `.b32.i2p` address derived from the destination in `site-keys.dat`, and the private key never leaves `site-keys.dat`) shortly after they start (before bootstrap completes): the startup banner shows an address only when it is already known at step 20 (waiting at most 5 seconds for the file, never for bootstrap), and an address that is not known yet is omitted from the banner and logged once, as a single INFO line, when it appears.
 
 | Step | Runs As | Why |
 |------|---------|-----|
@@ -9580,14 +9499,14 @@ PHASE 5: Server startup (actual server start)
 | 8d. Set permissions | **root** | Easier while root, ensures correct perms |
 | 8e. Determine ports | **root** | Need to know before binding |
 | 8f. Bind privileged ports | **root** | Only root can bind port < 1024 |
-| 8g. (reserved) | — | No child process starts while root: Tor and I2P start in step 17 as the service user |
-| **8h. DROP PRIVILEGES** | **root→user** | Security: minimize time running as root |
+| 8g. (reserved) | — | No child process starts while root: child processes start in step 17 as the service user |
+| **8h. Start the web server child** | **user (child)** | The part that parses browser input leaves root; the broker stays root |
 | **IF USER (step 9):** | | |
 | 9. Setup user directories | **user** | Create ~/.config/, ~/.local/share/, etc. |
 | **COMMON PATH:** | | |
 | 10-22. Everything else | **user** | Dirs exist, privileged sockets bound (if any) |
 
-**Security principle:** Drop privileges as EARLY as possible, but AFTER:
+**Security principle:** the web server child drops privileges as EARLY as possible, but AFTER:
 1. Creating the service user/group
 2. Creating directories/files and setting ownership + permissions
 3. Binding any privileged ports (< 1024)
@@ -9603,7 +9522,6 @@ PHASE 5: Server startup (actual server start)
 - Writing files to directories owned by app user (logging, config, database, PID)
 - Binding to unprivileged ports (>= 1024)
 - Accepting connections on pre-bound privileged sockets
-- Starting child processes (tor, i2pd) and the scheduler, as the service user after the drop
 - Signal handling
 
 **Port binding examples (see PART 5 for full rules):**
@@ -9623,12 +9541,12 @@ PHASE 5: Server startup (actual server start)
 |------|----------|
 | **One event, one line** | Every event is logged exactly once, as a plain-text log line (no icons, colors or box drawing: "Console Output Rules"). A decorated copy of the same event (`✅ GraphQL API enabled`, `⚠️ Failed to start ...`, `📡 For documentation see ...`, `🕐 Ready: ...`) is a second line and is forbidden. The startup banner and `--status` are the only decorated output |
 | **No extra console lines** | Nothing but the banner (step 20) and log lines is written to the console at startup. "Ready", "Documentation" and "feature enabled" announcements are NOT separate lines: the banner carries the URLs, and a feature is logged once at INFO when it starts |
-| **The banner is one write** | The banner is built as ONE string and written with ONE write while holding the lock the logger uses (the process stdout lock, which the logger's console writer takes for every line), so no log line from any goroutine (Tor, I2P, scheduler, file watcher) can land between two banner lines. Work that finishes after step 20 is logged after the banner |
+| **The banner is one write** | The banner is built as ONE string and written with ONE write while holding the lock the logger uses (the process stdout lock, which the logger's console writer takes for every line), so no log line from any goroutine (scheduler, file watcher) can land between two banner lines. Work that finishes after step 20 is logged after the banner |
 | **Banner header** | Line 1 of "Responsive Startup Banner" (`{app_name}: {project_version}`) shows the version in every layout except small, the one layout that prints only the name, the first URL and, when this start generated `server.token`, the token value without its label. The first-run state is the token line inside the banner (line 9), never a replacement for the version |
-| **Banner order** | One sequence, in this order: the startup log lines of steps 1–19, then the banner (step 20, one contiguous write), then the step 21 lines (`Listening on {address}:{port}`, `Mode`, `Tor`, `I2P`) and any work that finishes after step 20, then the main loop. Nothing credential- or setup-related comes before the banner: the first-start `token: ... (shown once)` line is part of the banner (in every layout) and the setup URL line follows it in the same write; neither is printed earlier or in any other wording |
-| **Disabled is silent** | An optional feature that is not active logs nothing at INFO or above: I2P with `i2p.enabled` false (step 17b; I2P enabled with no provider is a requested feature that cannot start, so it logs the ONE WARN of that step), or a feature the project does not have. A missing Tor binary logs only the one INFO line of step 17 |
+| **Banner order** | One sequence, in this order: the startup log lines of steps 1–19, then the banner (step 20, one contiguous write), then the step 21 lines (`Listening on {address}:{port}`, `Mode`) and any work that finishes after step 20, then the main loop. Nothing credential- or setup-related comes before the banner: the first-start `token: ... (shown once)` line is part of the banner (in every layout) and the setup URL line follows it in the same write; neither is printed earlier or in any other wording |
+| **Disabled is silent** | An optional feature that is not active logs nothing at INFO or above: an optional feature that is disabled or that the project does not have |
 | **Failure wording** | `Failed to start {feature}: {reason}` is only for an enabled feature that failed, logged ONCE at WARN (step 17: "log WARN, continue") |
-| **Tests** | A startup test captures the console and asserts: no emoji outside the banner, every log message appears once, the banner lines are contiguous, the step 21 lines come after the banner and the step 1–19 lines before it, and a default start (I2P off) has no I2P line. A banner test renders every layout (Plain with stdout not a TTY, Boxed, Lines, Micro) and asserts the lines and their order from "Responsive Startup Banner", the `Server started on` timestamp format, no box and no emoji in Plain, no box line wider than the terminal, the `token: ... (shown once)` line inside the banner (only on a start that generated `server.token`) and nowhere else in the console output, and the setup URL line right after the banner (first run only) |
+| **Tests** | A startup test captures the console and asserts: no emoji outside the banner, every log message appears once, the banner lines are contiguous, the step 21 lines come after the banner and the step 1–19 lines before it. A banner test renders every layout (Plain with stdout not a TTY, Boxed, Lines, Micro) and asserts the lines and their order from "Responsive Startup Banner", the `Server started on` timestamp format, no box and no emoji in Plain, no box line wider than the terminal, the `token: ... (shown once)` line inside the banner (only on a start that generated `server.token`) and nowhere else in the console output, and the setup URL line right after the banner (first run only) |
 
 ### Daemonization (--daemon flag)
 
@@ -10041,7 +9959,6 @@ Use --service --install for Windows Service (it also enables and starts it)
 2. Set shutdown flag (health checks return 503)
 3. Stop accepting new connections
 4. Wait for in-flight requests (with timeout)
-5. Stop child processes (Tor, I2P) with SIGTERM, so their exit diagnostics are still logged
 6. Wait for children (with timeout)
 7. Close database connections
 8. Flush logs and metrics (last, so every earlier step is logged)
@@ -10182,7 +10099,6 @@ pub async fn graceful_shutdown(server_handle: axum_server::Handle<std::net::Sock
     // Stop accepting new connections, wait for in-flight (30s timeout)
     server_handle.graceful_shutdown(Some(Duration::from_secs(30)));
 
-    // Stop child processes (Tor, etc.) - platform-specific
     stop_child_processes(Duration::from_secs(10)).await;
 
     // Close database connections
@@ -10262,7 +10178,6 @@ The app automatically watches config files and hot-reloads what it can. Settings
 |---------|-----|
 | `server.baseurl` | Router must be rebuilt; in-flight requests finish on the old routes |
 | `limit.read_timeout`, `limit.write_timeout`, `limit.idle_timeout` | The HTTP server is rebuilt behind the existing listener |
-| `tor.*` | Only the Tor child process is restarted, in-process, while the server keeps serving ("Tor Restart Triggers") |
 
 **Requires Restart:**
 
@@ -10783,7 +10698,7 @@ The `api_tokens` table stores token hashes for validation and AES-256-GCM encryp
 
 `GET /server/preferences/tokens` only renders the page and masked list. It never issues, rotates, extends, or decrypts a token. When the browser has no valid owner cookie, the page offers explicit **New token** and **Use an existing token** forms; with a valid cookie, **Use an existing token** is a collapsed form inside **This browser**, and restoring another owner's primary token there LINKS the current owner into it in one transaction: its resources and linked tokens move to the pasted owner, its primary becomes a never-expiring `read-write` linked token of that owner, a per-owner unique clash keeps the pasted owner's row and suffixes the other ` (2)`, identical rows become one, a result above `max_linked` is refused with nothing changed, and the audit event is `token.merged`. Nothing is lost. Restore submits the pasted active primary token to `POST /server/preferences/token/restore`; successful constant-time hash validation sets the owner cookie and redirects back without changing token rows or owner data. Invalid, expired, revoked, malformed, and linked tokens receive the same generic restore error, with no value echoed or owner-existence hint. Token creation, reveal, rotation, linked-token management, restoration, and revocation require their documented explicit POST routes, CSRF protection for web forms, rate limiting, and audit events. A plain visit or reload always reuses the existing owner session.
 
-The `owner_token` response field remains fixed. The owner cookie name is `{project_name}_owner_token_XXXXXXXX`, where the eight lowercase-letter suffix is recorded in IDEA.md and remains stable for the project's lifetime. The cookie is HttpOnly, Secure, and SameSite=Strict (omit Secure on I2P), and its expiry never changes token validity. API routes require Bearer authentication and ignore cookies; web forms may use the HttpOnly cookie with CSRF protection. The operator may revoke an owner or token through the documented maintenance commands; operator credentials never become owner credentials.
+The `owner_token` response field remains fixed. The owner cookie name is `{project_name}_owner_token_XXXXXXXX`, where the eight lowercase-letter suffix is recorded in IDEA.md and remains stable for the project's lifetime. The cookie is HttpOnly, Secure, and SameSite=Strict, and its expiry never changes token validity. API routes require Bearer authentication and ignore cookies; web forms may use the HttpOnly cookie with CSRF protection. The operator may revoke an owner or token through the documented maintenance commands; operator credentials never become owner credentials.
 
 **Tokens page layout:** use a server-rendered responsive stack of cards, usable with JavaScript disabled: page header; when no valid owner cookie exists, separate **New token** and **Use an existing token** cards; primary token; linked-token list; create-linked-token form; **This browser** with **Forget this browser** and the collapsed **Use an existing token** form; and the destructive **Revoke primary token** card last. Ordinary page loads show masked values. Reveal, create, and rotate display a raw value only after their explicit POST, through the one-use view-cookie flow with `Cache-Control: no-store`; a plain page GET never decrypts a value. Forget clears only the owner cookie and noncredential browser storage, leaving the primary token and owner valid.
 
@@ -10825,7 +10740,7 @@ Restore accepts only an active primary token (an owner's `own_` primary, or `ser
 | Format | `sys_` + 32 random base62 characters (distinct from the `adm_` operator and `own_` owner tokens) |
 | Generation | On a user's first run of any persona, generate the token and write it raw to `{user_config_dir}/user.token` (0600, owned by that user) |
 | Server-side storage | Only `SHA-256(token)` is stored, in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`) — the raw token is never stored server-side and never logged. In System Service Mode the hash and status that authenticate a session are kept by the broker in its own root-owned 0600 file, and `system_users` mirrors them for records and the admin view |
-| Enrollment | `token.set` on `{internal_name}_server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "Identity & Trust") — the server process never reads user home directories |
+| Enrollment | `token.set` on `{internal_name}_server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "`{internal_name}_server.sock` Security") — the server process never reads user home directories |
 | Web login | The user presents the token (Bearer header, or login form → session cookie); hash lookup maps it to its `system_users` row and the web session is scoped to that OS user's instances, preferences, and resources |
 | Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately; the session's relay sends `token.set` and rewrites `user.token`, since the web server cannot write the store) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `{internal_name}_server.sock`, rewrites the `{user_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
 | Scope | Never operator-scope — a `sys_` token grants access to its own user's context only; `server.token` remains the sole operator credential |
@@ -10960,35 +10875,14 @@ async fn build_health_response(state: &AppState) -> HealthResponse {
         // Features (PUBLIC only - do NOT include /server/metrics)
         features: FeaturesInfo {
             geoip: "active",
-            tor: TorInfo {
-                enabled: state.tor_manager.enabled(),
-                running: state.tor_manager.is_running(),
-                status: state.tor_manager.status(),
-                hostname: state.tor_manager.hostname()
-            },
-            i2p: I2PInfo {
-                // true when i2p.enabled is true AND a provider was found
-                enabled: state.i2p_manager.enabled(),
-                running: state.i2p_manager.is_running().await,
-                // "disabled", "starting", "healthy" or "unavailable"
-                status: state.i2p_manager.status().await,
-                // "abc...uv.b32.i2p" (empty when disabled)
-                hostname: state.i2p_manager.eepsite_address().await,
-                // "i2pd", "sam", or "none"
-                provider: state.i2p_manager.provider().await
-            }
         },
 
-        // Component checks (core checks are ok/error; dataset and overlay checks may also be degraded, PART 13 - no details)
+        // Component checks (core checks are ok/error; dataset checks may also be degraded, PART 13 - no details)
         checks: ChecksInfo {
             database: check_database(state).await,
             cache: check_cache(state).await,
             disk: check_disk(),
             scheduler: check_scheduler(state),
-            // Only when a tor binary was found (Option field, skipped when None)
-            tor: state.tor_manager.enabled().then(|| check_tor(state)),
-            // Only when an I2P provider was found (Option field, skipped when None)
-            i2p: state.i2p_manager.enabled().then(|| check_i2p(state))
         },
 
         // Stats (public-safe aggregates only)
@@ -11058,8 +10952,6 @@ $ kill -TERM $(cat /var/run/myorg/myapp/myapp.pid)
 [INFO] 2025-01-15T10:30:45-05:00 Stopping HTTP server...
 [INFO] 2025-01-15T10:30:46-05:00 Waiting for 3 in-flight requests...
 [INFO] 2025-01-15T10:30:47-05:00 HTTP server stopped
-[INFO] 2025-01-15T10:30:47-05:00 Stopping Tor process (PID 12346)...
-[INFO] 2025-01-15T10:30:48-05:00 Tor stopped
 [INFO] 2025-01-15T10:30:48-05:00 Closing database connections...
 [INFO] 2025-01-15T10:30:48-05:00 Flushing logs...
 [INFO] 2025-01-15T10:30:48-05:00 Removing PID file...
@@ -11280,9 +11172,6 @@ export LOG_DIR="/data/log/${APP_NAME}"
 export DATABASE_DIR="/data/db/sqlite"
 export BACKUP_DIR="/data/backups/${APP_NAME}"
 
-# Tor directories under binary's dirs (binary owns Tor)
-# ${CONFIG_DIR}/tor/ = /config/{project_name}/tor/
-# ${DATA_DIR}/tor/   = /data/{project_name}/tor/
 ```
 
 ### Docker Compose Mapping
@@ -11474,7 +11363,7 @@ Raw machine values belong to JSON/API responses, Prometheus metrics, and logs on
 | **Shared helpers** | One implementation: `format::duration()` / `format::size()` / `format::count()` in the shared/common formatting module — never per-page ad-hoc formatting |
 | **i18n** | Unit names go through translation keys (plural messages `plurals.duration.seconds`, `.minutes`, `.hours` and `.days`, each holding the language's own CLDR categories, PART 26 → "Plural Rules"; never flat `_one`/`_other` keys) — never hardcoded English unit strings |
 | **Raw value preserved** | HTML MAY carry the machine value in a `title=`/`data-` attribute for tooltips; the visible text is always the human form |
-| **Machine surfaces unchanged** | JSON API fields, Prometheus metrics, and log files keep raw base units (seconds, bytes) — formatting is a presentation concern only. The one exception is the health `uptime`, which is the compact string `{d}d {h}h {m}m` on the machine surfaces, the JSON and the API text form, while the HTML health page shows it through `format.Duration()` (PART 13 → "`uptime` (JSON, API text)" and "`uptime` (frontend)"); a numeric uptime is a metric (`uptime_seconds`), never the health field |
+| **Machine surfaces unchanged** | JSON API fields, Prometheus metrics, and log files keep raw base units (seconds, bytes) — formatting is a presentation concern only. The one exception is the health `uptime`, which is the compact string `{d}d {h}h {m}m` on the machine surfaces, the JSON and the API text form, while the HTML health page shows it through `format.Duration()` (PART 12 → "`uptime` (JSON, API text)" and "`uptime` (frontend)"); a numeric uptime is a metric (`uptime_seconds`), never the health field |
 
 ## URL & FQDN Detection
 
@@ -11484,7 +11373,7 @@ Raw machine values belong to JSON/API responses, Prometheus metrics, and logs on
 
 | Rule | Description |
 |------|-------------|
-| **Never hardcode public origins** | Do not hardcode a public origin or user-facing URL. Required internal loopback defaults for Tor, I2P SAM, and SMTP auto-detection are allowed only for local service connections; they must never be presented as the server's public origin. |
+| **Never hardcode public origins** | Do not hardcode a public origin or user-facing URL. Required internal loopback defaults for SMTP auto-detection are allowed only for local service connections; they must never be presented as the server's public origin. |
 | **NEVER display** | `GET /api/`, `POST /api/` without full URL |
 | **ALWAYS use** | `{proto}://{fqdn}:{port}/path` format |
 | **ALWAYS detect** | `{proto}`, `{fqdn}`, `{port}` from request context |
@@ -11514,8 +11403,6 @@ All templates, Swagger/OpenAPI, GraphQL, email links, etc. MUST use these resolv
 | `{port}` | Port number (ALWAYS stripped if 80/443) | `8080` or empty |
 | `{address}` | Listen IP address | `203.0.113.50` |
 | `{app_mode}` | Application mode | `production`, `development`, or `debug` |
-| `{onion_address}` | Tor .onion address (if enabled) | `abc...xyz.onion` |
-| `{i2p_address}` | I2P address (if enabled) | `abc...xyz.b32.i2p` |
 | `{smtp_address}` | SMTP server address (if configured) | `172.17.0.1` |
 | `{smtp_port}` | SMTP server port | `25` |
 | `{startup_datetime}` | Server start time in the server's timezone (`TZ`, default `America/New_York`), human-readable like every user-facing timestamp (`%B %d, %Y at %H:%M:%S %Z`) | `January 15, 2025 at 09:00:00 EST` |
@@ -11535,7 +11422,6 @@ All templates, Swagger/OpenAPI, GraphQL, email links, etc. MUST use these resolv
 
 | Priority | Source | Description |
 |----------|--------|-------------|
-| 0 | **`tor.onion_address` match** | Only when `Host == tor.onion_address`; forces `http://` proto, no port; bypasses proxy headers |
 | 1 | **Reverse Proxy Headers** | `X-Forwarded-Host`, `X-Real-Host`, `X-Original-Host` |
 | 1b | **Request `Host` header** | A valid host name that is an own host (the set of "Own-origin trust"); the rule below the table |
 | 2 | **DOMAIN env var** | Comma-separated list (first is primary) |
@@ -11554,7 +11440,7 @@ All templates, Swagger/OpenAPI, GraphQL, email links, etc. MUST use these resolv
 
 **The request `Host` header (between priorities 1 and 2).** Priority 1 applies only when the TCP peer is a trusted proxy (PART 12 → "Trusted Proxies"); forwarded headers from any other peer are ignored. When no usable forwarded host exists, the request's own `Host` header is used when it is a valid hostname (RFC 1123, optional port) AND an OWN host: a host name of the own-origin set defined once in "Own-origin trust" below (host names only, without scheme and port; nothing is restated here). A `Host` that is not an own host is NEVER copied into a URL, redirect, sitemap, feed, `robots.txt` or email link: priorities 2-7 supply the host instead, the first `DOMAIN` entry when `DOMAIN` is set (host-header injection defense). The loopback names of the node's self-identity (`localhost` and the loopback addresses) belong to the own-origin set for `Origin` checks only: a request `Host` of that kind is never used as `{fqdn}` or in a URL, redirect, sitemap, feed or email link, because `localhost` is never a value of `{fqdn}` (priority 7). Priorities 2-7 apply when no request exists (the startup banner) or when this rule found nothing.
 
-**Own-origin trust (the `Origin` checks of MCP and WebSocket).** A check that asks whether an `Origin` is this server's OWN never compares it with the request `Host` alone: with `DOMAIN` empty the `Host` header is whatever the client sent, so a DNS-rebinding page whose name resolves to this server sends `Host: evil.example` with `Origin: http://evil.example`, and the two always match. The own-origin set is the origins (scheme, host and port) of: every `DOMAIN` host and every host matching the wildcard inferred from them ("Auto-infer wildcard"); the Tor and I2P addresses when exposed; every host learned through a trusted proxy (PART 12 → "Trusted Proxies"); and, only while `DOMAIN` is empty, the node's self-identity: `localhost` and the loopback addresses, its system hostname, and the addresses configured on its own network interfaces. Each is taken with the listening port(s) and the schemes the listener serves. An `Origin` outside the set is not own, whatever the `Host` says, and the CORS `*` fallback never adds to it.
+**Own-origin trust (the `Origin` checks of MCP and WebSocket).** A check that asks whether an `Origin` is this server's OWN never compares it with the request `Host` alone: with `DOMAIN` empty the `Host` header is whatever the client sent, so a DNS-rebinding page whose name resolves to this server sends `Host: evil.example` with `Origin: http://evil.example`, and the two always match. The own-origin set is the origins (scheme, host and port) of: every `DOMAIN` host and every host matching the wildcard inferred from them ("Auto-infer wildcard"); every host learned through a trusted proxy (PART 12 → "Trusted Proxies"); and, only while `DOMAIN` is empty, the node's self-identity: `localhost` and the loopback addresses, its system hostname, and the addresses configured on its own network interfaces. Each is taken with the listening port(s) and the schemes the listener serves. An `Origin` outside the set is not own, whatever the `Host` says, and the CORS `*` fallback never adds to it.
 
 **Public IP Detection (latest stable Rust):**
 - Uses `ip.is_global()` (nightly) or manual RFC 1918 / loopback / link-local check
@@ -11809,10 +11695,6 @@ This properly handles complex suffixes like `.co.uk`, `.com.au`, `.org.uk`, etc.
 - `.home.arpa`, `.intranet`, `.corp`, `.private`
 - `{project_name}` - dynamic (e.g., `app.jokes`, `dev.quotes`, `my.api`)
 
-**Overlay Network TLDs (App-Managed, not set in DOMAIN):**
-- `.onion` - Tor hidden services (RFC 7686) - app generates/manages
-- `.i2p` - I2P eepsites - app generates/manages
-- `.exit` - Tor exit notation - app generates/manages
 
 These are NOT set via `DOMAIN` env var. App handles registration and displays them in console.
 
@@ -11872,11 +11754,6 @@ fn is_valid_host(host: &str, dev_mode: bool, project_name: &str) -> bool {
         return false;
     }
 
-    // Overlay network TLDs - valid but app-managed (not set via DOMAIN)
-    if lower.ends_with(".onion") || lower.ends_with(".i2p") || lower.ends_with(".exit") {
-        return true;
-    }
-
     // Check dynamic project-specific TLD (e.g., app.jokes, dev.quotes)
     if !project_name.is_empty()
         && lower.ends_with(&format!(".{}", project_name.to_lowercase()))
@@ -11925,7 +11802,7 @@ fn is_valid_host(host: &str, dev_mode: bool, project_name: &str) -> bool {
 | `{project_name}` | ✗ | ✓ | Exact project name is permitted only as a development `DOMAIN` value |
 | other single-label | ✗ | ✗ | No dot and not the exact project name |
 
-**Note:** DOMAIN and HOSTNAME environment variables MUST pass host validation for the current mode, and an environment value never carries an overlay TLD (`.onion`, `.i2p`, `.exit`): `IsValidHost` accepts those for internal validation only, so the environment loader rejects them before calling it. The loader cleans every `DOMAIN` entry first ("Normalize on load"); `HOSTNAME` and the `os.Hostname()` value are cleaned by the same normalizer before they are validated, and `IsValidHost` itself receives only bare host names: it rejects anything else and never normalizes. Invalid values are skipped with ONE warning at startup (`DOMAIN` entries and `HOSTNAME` alike) and detection continues to the next source. A development `DOMAIN` entry of `localhost` is a valid entry (it counts for the own-origin set) but is never `{fqdn}`: resolution skips it, without a warning, and continues with the next entry, then the next source. `IsValidHost` validates host NAMES and rejects IP literals always; it is not applied to the runtime public-IP fallback of `{fqdn}` (priorities 5 and 6), which is an address the server discovered itself, never input.
+**Note:** DOMAIN and HOSTNAME environment variables MUST pass host validation for the current mode. The loader cleans every `DOMAIN` entry first ("Normalize on load"); `HOSTNAME` and the `os.Hostname()` value are cleaned by the same normalizer before they are validated, and `IsValidHost` itself receives only bare host names: it rejects anything else and never normalizes. Invalid values are skipped with ONE warning at startup (`DOMAIN` entries and `HOSTNAME` alike) and detection continues to the next source. A development `DOMAIN` entry of `localhost` is a valid entry (it counts for the own-origin set) but is never `{fqdn}`: resolution skips it, without a warning, and continues with the next entry, then the next source. `IsValidHost` validates host NAMES and rejects IP literals always; it is not applied to the runtime public-IP fallback of `{fqdn}` (priorities 5 and 6), which is an address the server discovered itself, never input.
 
 ### SSL/Let's Encrypt FQDN Requirements
 
@@ -11936,11 +11813,6 @@ When requesting SSL certificates (Let's Encrypt), the FQDN must be **publicly re
 fn is_valid_ssl_host(host: &str) -> bool {
     let lower = host.to_lowercase();
 
-    // Overlay hosts never get a certificate, issued or self-signed: the overlay already encrypts
-    if lower.ends_with(".onion") || lower.ends_with(".i2p") || lower.ends_with(".exit") {
-        return false;
-    }
-
     // SSL always requires production-valid host (dev_mode=false)
     is_valid_host(host, false, "")
 }
@@ -11948,9 +11820,8 @@ fn is_valid_ssl_host(host: &str) -> bool {
 
 **Behavior:**
 - SSL with Let's Encrypt: Must pass production-mode validation (no dev TLDs)
-- Overlay hosts (`.onion`, `.i2p`, `.exit`): no certificate is ever issued or self-signed; the overlay layer already encrypts
 - If Let's Encrypt requested with invalid host: Log warning, skip cert request, continue without SSL
-- Self-signed certs: any valid host for the current mode, never an overlay host
+- Self-signed certs: any valid host for the current mode
 - Input: `IsValidSSLHost` takes a BARE host name, exactly like `IsValidHost`, and never normalizes: a value with a scheme, port, path, query, userinfo or surrounding whitespace is not a host name and returns `false`. A caller holding raw input (a settings form, an API body) cleans it first with the one normalizer of "Normalize on load", validates the cleaned value, and passes that same cleaned value to the ACME client, so what is validated is what is requested
 
 ### Reverse Proxy Header Support (All Headers Supported)
@@ -12395,7 +12266,7 @@ impl DisplayEnv {
         if self.terminal_type == "dumb" {
             return DisplayMode::Cli;
         }
-        // The environment allows a GUI: a client built without GUI support maps this result (PART 33 "Display Environment Detection (CLI-Specific)")
+        // The environment allows a GUI: a client built without GUI support maps this result (PART 8 "Display Environment Detection (CLI-Specific)")
         if self.has_display && !self.is_ssh && !self.is_mosh {
             return DisplayMode::Gui;
         }
@@ -14438,7 +14309,7 @@ the stale client and evicts its caches in one response.
 
 | Rule | Detail |
 |------|--------|
-| **Build-stamp cookie** | Every successful top-level HTML document response (the same cases as "Top-level documents only" below) sets `{project_name}_build={asset_stamp}` (`Path=/`, `Max-Age=31536000`, `Secure` (omitted on an I2P request: the overlay cookie rule of PART 8 wins), `SameSite=Lax`, NOT HttpOnly-sensitive — the stamp is public). Essential cookie — no consent required. |
+| **Build-stamp cookie** | Every successful top-level HTML document response (the same cases as "Top-level documents only" below) sets `{project_name}_build={asset_stamp}` (`Path=/`, `Max-Age=31536000`, `Secure`, `SameSite=Lax`, NOT HttpOnly-sensitive — the stamp is public). Essential cookie — no consent required. |
 | **Mismatch → purge** | If an HTML request carries a `{project_name}_build` cookie whose value ≠ the running stamp, the response adds `Clear-Site-Data: "cache", "storage"` — evicts the HTTP cache, all Cache API caches, and unregisters service workers in one shot. |
 | **`"cookies"` is FORBIDDEN here** | It would destroy the session and every cookie-stored preference (theme, language, consent). No `Clear-Site-Data` response ever includes `"cookies"`: a revocation response removes its own cookie with an explicit `Set-Cookie` (`Max-Age=0`, same attributes). |
 | **Naturally one-shot** | The same response re-sets the cookie to the new stamp, so the next request matches and no purge loop is possible. First-ever visit (no cookie) never purges. |
@@ -15174,7 +15045,6 @@ For SQLite this retry lives in the `write` helper of "SQLite Concurrency Contrac
 | `request_count_24h`, `active_connections`, `total_connections` | `/server/healthz` (under `metrics`) | Operational, aggregate |
 | `unique_visitors_24h`, `peak_concurrent` | `/server/healthz` (aggregate only) | Bragging rights / monitoring; no per-IP detail |
 | Public domain(s) the app serves (`{fqdn}`, learned reverse-proxy hosts) | `/api/autodiscover`, banners | Already public — that's how visitors got here |
-| Tor `.onion` / I2P address (if Tor/I2P enabled and `tor.expose` / `i2p.expose` is `true`) | `/api/autodiscover` | Operator opt-in; advertised on purpose. The same switch is the one exposure policy for every public surface: the `hostname` of `/server/healthz`, the shared footer link target and the `/server/help` Tor and I2P sections show the address only while `tor.expose` / `i2p.expose` is `true`, and are empty or omitted otherwise |
 | OpenAPI spec, GraphQL schema | `/api/{api_version}/server/swagger`, `/api/swagger`, `/server/docs/*` | API surface is intentionally public |
 | Public OG / social metadata | HTML `<meta>` | Required for sharing / SEO |
 
@@ -15520,7 +15390,6 @@ The root secret all other derived material hangs off. Without it, in-flight HMAC
 | TLS key exchange | X25519 | A recorded session can be decrypted later | Rust: `rustls` with the `aws-lc-rs` provider and its `prefer-post-quantum` feature (`X25519MLKEM768` first, classical groups after it), on the listener and on every outbound client. The `ring` provider has no ML-KEM and `rustls` has deprecated it. `aws-lc-rs` vendors C, which the static-binary rule allows because its test is the binary: every release target still passes the static check ("Static Binary Rule"). It builds with the C compiler already in the toolchain image, without cmake and without the `fips` feature. Every crate that brings its own TLS uses the same provider: `sqlx` with `tls-rustls-aws-lc-rs`, `hickory-proto` with `dnssec-aws-lc-rs`, `reqwest` 0.12 with `rustls-tls-webpki-roots-no-provider` (the app installs the provider once at start with `rustls::crypto::aws_lc_rs::default_provider().install_default()`), so the dependency tree has no `ring`: `cargo tree -i ring` prints nothing. This set was built together in `casjaysdev/rust:latest` as a `static-pie` musl binary with no `NEEDED` entry | Now |
 | TLS certificates (ACME) | Whatever the CA issues (RSA or ECDSA) | Forgery matters only once a quantum computer exists; nothing recorded is exposed | Nothing is pinned: the ACME client installs what the CA issues, and no code names a certificate algorithm | CAs issue post-quantum certificates and browsers accept them |
 | Security-report PGP keypair ("GPG Keypair Management") | Ed25519 + Curve25519 | Reports stay encrypted to it for the retention period, so they can be harvested | Keep it. The rotation already re-encrypts every stored body to the new key, so a move is a rotation | The project's OpenPGP library implements the OpenPGP post-quantum composite keys (ML-KEM with X25519, ML-DSA with Ed25519) |
-| Tor v3 and I2P keys | Ed25519 | Defined by Tor and I2P, not by this template | Follow those networks | They change |
 | Passkeys, OIDC, SAML and JWT signatures | Chosen by the browser, the identity provider or the library | Follows them | Algorithm lists are the library's defaults or configuration, never a hardcoded list that would exclude a newer algorithm | The browser or the provider changes |
 
 **Algorithm agility.** Every stored or transmitted object that depends on an algorithm names it: `enc:v1:` for encrypted values, `alg` and `kid` for signatures, `$argon2id$` for password hashes. A verifier accepts a closed list and rejects any other name. A new algorithm is a new value; an existing value never changes its meaning. A post-quantum algorithm is used as a HYBRID with the classical one (both must hold) until the standards and the libraries have settled. No project implements its own post-quantum cryptography.
@@ -15763,13 +15632,12 @@ Server-Timing: db;dur=12.4, render;dur=3.1, total;dur=18.7
 | Rule | Detail |
 |------|--------|
 | **Declared first** | Every third-party service is declared in IDEA.md `## Business logic` → `### Trust boundaries & external services` with: name, the purpose that needs it, the data that leaves the server or the browser (never user or server credentials, account identifiers or more of the client address than the call needs; the API key the provider issued for this service is sent as its contract requires, over HTTPS, and is never logged), the policy URL and the failure mode. A service that is not declared there is not added, and one whose purpose the application does not have is refused |
-| **Code is never third-party, except the defined exceptions** | Scripts, stylesheets, fonts and icons are served from `'self'`, and `script-src` stays `'self'` except for these exceptions, the complete list: (1) **analytics**: the provider configured in `tracking`, only after the visitor's analytics consent and never over Tor or I2P ("Tracking and CSP"); (2) **CAPTCHA**: the selected provider, only on the forms it protects ("Captcha providers"); (3) **embedded media**: a player or post frame from a named `frame-src` host, loaded only after the visitor's click and only with the Preferences consent the embed placeholder asks for ("Embedded media" below). Each exception adds its provider's hosts by name, only on the pages that use it, only while the feature is configured, never `'unsafe-inline'`, a wildcard scheme or another provider; a third-party script outside this list is a defect. Otherwise a service supplies data or media only: map tiles, geocoding results, routing results, an embedded video. A map or media library is a pinned release vendored under `static/vendor/{tool}/`, loaded only by the page that uses it, exactly like the Swagger and GraphiQL libraries ("Vendor files") |
+| **Code is never third-party, except the defined exceptions** | Scripts, stylesheets, fonts and icons are served from `'self'`, and `script-src` stays `'self'` except for these exceptions, the complete list: (1) **analytics**: the provider configured in `tracking`, only after the visitor's analytics consent ("Tracking and CSP"); (2) **CAPTCHA**: the selected provider, only on the forms it protects ("Captcha providers"); (3) **embedded media**: a player or post frame from a named `frame-src` host, loaded only after the visitor's click and only with the Preferences consent the embed placeholder asks for ("Embedded media" below). Each exception adds its provider's hosts by name, only on the pages that use it, only while the feature is configured, never `'unsafe-inline'`, a wildcard scheme or another provider; a third-party script outside this list is a defect. Otherwise a service supplies data or media only: map tiles, geocoding results, routing results, an embedded video. A map or media library is a pinned release vendored under `static/vendor/{tool}/`, loaded only by the page that uses it, exactly like the Swagger and GraphiQL libraries ("Vendor files") |
 | **Server-side by default** | A call the server can make is made by the server: geocoding, routing, search and data APIs are server-side calls with the outbound-URL policy of "Remote URL Fetching" (a configured host, never a request-supplied URL; a feature whose purpose is to fetch a URL a user supplies, declared in IDEA.md, is not a third-party service and follows "Remote URL Fetching"), a timeout, a response cache, the provider's rate limit and an identifying `User-Agent`; the browser never contacts them (`connect-src` stays `'self'`). Only media the browser must load itself (map tiles, a video frame) may be contacted by the browser, and then through the rules below |
-| **Disclosed** | Every enabled service is listed in `privacy.third_party.services` automatically (name, purpose, `data_sent`, `policy_url`) and therefore on `/server/privacy`; the admin list cannot remove an entry for a service that is enabled. A service the visitor's browser contacts (the analytics script, the CAPTCHA widget, an embed) necessarily receives the visitor's IP address and says so in `data_sent`; analytics is never proxied or anonymized by the server to hide it, which is why it needs consent and never loads over Tor or I2P |
+| **Disclosed** | Every enabled service is listed in `privacy.third_party.services` automatically (name, purpose, `data_sent`, `policy_url`) and therefore on `/server/privacy`; the admin list cannot remove an entry for a service that is enabled. A service the visitor's browser contacts (the analytics script, the CAPTCHA widget, an embed) necessarily receives the visitor's IP address and says so in `data_sent`; analytics is never proxied or anonymized by the server to hide it, which is why it needs consent |
 | **Narrow CSP** | An enabled service that the browser contacts adds its host, by name, to the one directive it needs (`img-src` for tiles, `frame-src` for an embed) and only on the pages that use it (the default `img-src` already allows `https:`; an operator who tightens it keeps the named hosts): never `script-src` or `connect-src`, except the three defined exceptions above |
 | **Failure is quiet** | When a service is down, slow or refused, the feature degrades to a text fallback (coordinates and a link, the address as text) and the page still renders; a service never blocks the page and never fails a request that did not need it |
 | **Source URLs are verified** | Every remote URL the project puts in its code or defaults (a data set, a block or threat list, a feed, an API endpoint) is checked before it ships: a test in `make test` requests each one (`HEAD`, falling back to a ranged `GET` of the first bytes) and fails on `404` or `410`, naming the source and URL; a source whose endpoint is authenticated or answers only a method other than `GET` (a `POST` query API) declares that in its source entry and is not probed anonymously: its probe uses the credential and method of the real call, and when the credential is not available the test skips that source and says so; a probe answer of `401`, `403`, `405` or `501` means a missing credential or an unsupported method, never a retired source, and only `404` or `410` from the method and credential the real call uses counts as gone; a probe never changes state, so an endpoint whose real call creates, submits, sends or deletes something (the keyserver uploads `/vks/v1/upload` and `/pks/add`, a webhook, an e-mail or SMS send API) is never called by the test, with a real or a sample payload: the test skips that source and says so, and the answer of its real calls at runtime is its only verification; with no network the test is skipped and says so, it never passes silently. At runtime a `404` or `410` of the real call is permanent, not transient, while `401`, `403` and `405` are configuration failures and never a gone source. For both kinds the reason goes to the log and to the component's detail endpoint, never into a health response ("Health Output Invariants"): the source's health check carries only its source id as the check key and the status word `error` (a blocklist source keeps its fail-open `degraded` state), the last good copy stays in use, and ONE `WARN` is logged per source per day through the logger (`Data source {id} is gone: HTTP {status} for {url}` for `404`/`410`; `Data source {id} configuration failure: HTTP {status} for {url}` for `401`/`403`/`405`), never once per attempt and never as an ad-hoc `{app}: {package}: warning:` line. Any other failure (timeout, `5xx`, `429`) is transient and retried on the normal schedule |
-| **Tor and I2P** | A request that arrives over Tor or I2P never makes the browser contact a clearnet host ("Third-party clearnet embeds"): a map is shown only through the tile proxy below, otherwise the map is replaced by its text fallback |
 | **Terms of use** | The provider's usage policy is part of the contract: the attribution the license requires is always visible, bulk download and prefetching are never done, an identifying `User-Agent` and a `Referer` are sent where the policy asks for them, and a provider that forbids the use is not used. The public OpenStreetMap servers are for modest use; an application with real map traffic points `tile_url` at its own or a commercial tile server |
 
 **Service classes and how each is allowed:**
@@ -15778,7 +15646,7 @@ Server-Timing: db;dur=12.4, render;dur=3.1, total;dur=18.7
 |-------|----------|--------------|-----|
 | **Map tiles** | OpenStreetMap, OpenTopoMap, a self-hosted tile server, a commercial provider | The application shows a location, an area, a route or a place | Tiles are images: the host is added to `img-src` on the map page only. The library (Leaflet or MapLibre GL) is vendored. The attribution control is always rendered with the license text (for OpenStreetMap: "© OpenStreetMap contributors" linking to its copyright page). With `proxy: true` the server fetches the tiles and serves them from `/server/maps/tiles/{z}/{x}/{y}` (same origin, cached, bounded to valid tile coordinates, the configured host only; registered like every route with `x-mounted-when: third_party.maps.proxy`), so no browser contacts the provider and no visitor address reaches it |
 | **Geocoding and routing** | Nominatim, Photon, OSRM, Valhalla | The application searches addresses or places or computes routes | Server-side only. The query is sent without client identifiers; results are cached; the provider's limit is enforced in a queue (the public Nominatim allows at most one request per second); an unavailable provider answers `503` with `Retry-After` |
-| **Embedded media** | A video player frame, a social post | IDEA.md says the content is part of the product | A link or a poster image first; the frame loads only after the visitor's click, from a named `frame-src` host, with a restrictive `sandbox`, and never over Tor or I2P |
+| **Embedded media** | A video player frame, a social post | IDEA.md says the content is part of the product | A link or a poster image first; the frame loads only after the visitor's click, from a named `frame-src` host, with a restrictive `sandbox`, |
 | **Data and enrichment APIs** | Weather, exchange rates, an IP or ASN dataset | The application's purpose is that data | Server-side only, cached, with the key in `secrets.yml` and never in a page, a log or a URL the browser sees |
 | **Identity, payment, mail, push** | OIDC, SAML, a payment provider, SMTP, a push service | Defined by their own parts (authentication, billing, notifications) | Those parts govern them; this section adds only the declaration and disclosure rules above |
 | **Analytics and ads** | Any tracker | Never by default | Only through `tracking` and the consent rules of PART 11, after the visitor accepts |
@@ -15794,7 +15662,7 @@ third_party:
     provider: openstreetmap
     tile_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
     attribution: "© OpenStreetMap contributors"
-    # true: the server fetches tiles and no browser contacts the provider (required for Tor and I2P visitors)
+    # true: the server fetches tiles and no browser contacts the provider
     proxy: false
     geocoder_url: "https://nominatim.openstreetmap.org"
 ```
@@ -15804,7 +15672,7 @@ third_party:
 | `enabled` | A service that IDEA.md does not declare cannot be enabled: the key is rejected with `422` on save and an unknown `{id}` is ignored with one warning at load |
 | `tile_url`, `geocoder_url` | `https://` only, a fixed host, no credentials or fragment; `{z}`, `{x}` and `{y}` are the only placeholders; the host is the one added to the CSP and to the privacy page |
 | `attribution` | Plain text, never empty, always rendered; the provider's required wording is the default |
-| `proxy` | Default `false`; `true` is forced for a Tor or I2P request that shows a map |
+| `proxy` | Default `false` |
 
 ## Content Security Policy
 
@@ -15812,7 +15680,7 @@ third_party:
 
 ### Default Policy (per-directive)
 
-**`upgrade-insecure-requests` is conditional:** the `upgrade-insecure-requests` line below is sent only when the effective request is HTTPS (TLS on the listener, or a trusted proxy reported `https`). On plain HTTP, and for Tor and I2P responses, it is omitted, because it would upgrade same-origin CSS, scripts and forms to an HTTPS port that does not exist.
+**`upgrade-insecure-requests` is conditional:** the `upgrade-insecure-requests` line below is sent only when the effective request is HTTPS (TLS on the listener, or a trusted proxy reported `https`). On plain HTTP it is omitted, because it would upgrade same-origin CSS, scripts and forms to an HTTPS port that does not exist.
 
 ```
 default-src 'self';
@@ -15852,7 +15720,7 @@ report-uri /api/{api_version}/server/reports/csp
 | `base-uri` | `'self'` | Prevents `<base>` tag injection redirecting relative URLs. |
 | `form-action` | `'self'` | Forms can only submit back to the app. The configured OAuth providers are added automatically. |
 | `object-src` | `'none'` | Blocks `<object>`, `<embed>`, `<applet>` — legacy plugin attack surface. |
-| `upgrade-insecure-requests` | when HTTPS | Sent only when the effective request is HTTPS; browsers then upgrade `http://` references to `https://`, eliminating mixed-content warnings. Omitted on plain HTTP and for Tor and I2P |
+| `upgrade-insecure-requests` | when HTTPS | Sent only when the effective request is HTTPS; browsers then upgrade `http://` references to `https://`, eliminating mixed-content warnings. Omitted on plain HTTP |
 | `report-to` | `default` group | Modern Reporting API. Group definition is in the `Report-To` header above. |
 | `report-uri` | `/api/{api_version}/server/reports/csp` | Legacy CSP-report fallback for browsers that don't support `report-to` yet. |
 
@@ -16049,7 +15917,7 @@ pub fn extract_context_from_path(path: &str) -> Result<Context, anyhow::Error> {
 
 | Tier | Entries | Rule |
 |------|---------|------|
-| **Required** (every project, no toggle) | `security.txt`, `llms.txt` | Always served; never disabled by config; an operator file in `{data_dir}/web/.well-known/` may replace the generated body of the SAME entry for clearnet requests, but the entry itself cannot be turned off; over Tor the operator file is never served ("Tor Privacy Rules"), the generated Tor variant answers |
+| **Required** (every project, no toggle) | `security.txt`, `llms.txt` | Always served; never disabled by config; an operator file in `{data_dir}/web/.well-known/` may replace the generated body of the SAME entry for clearnet requests, but the entry itself cannot be turned off |
 | **Feature-gated** (exists automatically with its feature) | `pgp-key.asc` and `acme-challenge/{token}` | Present exactly while the feature exists and `404` otherwise; there is no separate toggle, because the feature IS the toggle |
 | **Optional** (present when defined) | `webfinger`, `nodeinfo`, `openid-configuration`, `oauth-protected-resource`, `oauth-authorization-server`, `assetlinks.json`, `apple-app-site-association`, `mta-sts.txt`, `gpc.json`, `openpgpkey/`, `est/`, `autoconfig/mail/config-v1.1.xml` | Present only when the matching feature is defined in `IDEA.md` or project config (Optional-entry rule); there is no runtime switch: once present it is always served, and a project that does not define the feature has no such route (it answers `404` like any unknown entry) |
 
@@ -16074,7 +15942,7 @@ pub fn extract_context_from_path(path: &str) -> Result<Context, anyhow::Error> {
 | `/.well-known/est/**` | When defined | Project runs an RFC 7030 EST service in `IDEA.md` | Dynamic handler | per method, see "Well-Known Protocol Exceptions" | Certificate enrollment; the only entry family with `POST` and a credential |
 | `/.well-known/autoconfig/mail/config-v1.1.xml` | When defined | Project serves mail client autoconfiguration in `IDEA.md` | Dynamic handler | `application/xml` | Mozilla autoconfig document; otherwise 404 |
 
-**Required entry details.** `security.txt` is the RFC 9116 file described in "security.txt (RFC 9116)" (`Contact`, `Expires` and `Policy` are mandatory fields); `llms.txt` is the generated AI-discovery file described in "llms.txt (AI Discovery)". Both are served with `GET` and `HEAD`, carry no authentication, resolve every URL per request with `BuildURL`, and over Tor use the onion host. A path in the matrix that is not enabled for the project, and any path not in the matrix, answers `404`.
+**Required entry details.** `security.txt` is the RFC 9116 file described in "security.txt (RFC 9116)" (`Contact`, `Expires` and `Policy` are mandatory fields); `llms.txt` is the generated AI-discovery file described in "llms.txt (AI Discovery)". Both are served with `GET` and `HEAD`, carry no authentication, resolve every URL per request with `BuildURL`. A path in the matrix that is not enabled for the project, and any path not in the matrix, answers `404`.
 
 **Drift-test reading of this matrix.** The matrix has no method column, so the drift test reads it with its own fixed rule instead of the generic inventory parser: every row is a `GET` route (`HEAD` follows), and the rows of "Well-Known Protocol Exceptions" are read with the methods that table declares, the path cell lists one path or two joined by `and`, `{token}` and `{hash}` are path parameters, and the `x-mounted-when` value of each row is this exact mapping:
 
@@ -16106,7 +15974,7 @@ Files can be served from:
 3. Embedded files in binary for file-backed entries the project implements only
 4. Dynamically generated config-backed content (for example `security.txt`, `pgp-key.asc`, or generated JSON discovery files)
 
-**Serving-order rule:** a file in `{data_dir}/web/.well-known/` may override an embedded default for the SAME implemented entry, but it MUST NOT override protocol-owned dynamic handlers such as `/.well-known/acme-challenge/{token}`. An operator `security.txt` file replaces the CLEARNET body only: a request that arrives as a Tor request ("Tor Hidden Service Configuration") is always answered with the generated Tor variant and never with the file, because an arbitrary replacement cannot be guaranteed free of clearnet content; the file is not transformed or validated for Tor, it is ignored there.
+**Serving-order rule:** a file in `{data_dir}/web/.well-known/` may override an embedded default for the SAME implemented entry, but it MUST NOT override protocol-owned dynamic handlers such as `/.well-known/acme-challenge/{token}`. An operator `security.txt` file replaces the CLEARNET body only:
 
 ### Adding New Well-Known Entries
 
@@ -16181,7 +16049,7 @@ web:
 |-------|----------|-------------|
 | `Contact` | YES | One or more lines in order of preference (RFC 9116): first the repo's GitHub private vulnerability reporting URL (`web.security.report_url`), then the instance security-report form (`/server/contact?security_id={id}`, auto-generated — see "Security Reports"), last the `mailto:` CC address (prefix added automatically) |
 | `Expires` | YES | Expiration date (auto-renewed yearly by default) |
-| `Preferred-Languages` | NO | Derived, never configured separately: the language tags of `i18n.available_languages` (BCP 47, comma-separated as RFC 9116 section 2.5.8 requires), `i18n.default_language` first; omitted when only one language is available, and always omitted over Tor and I2P (locale fingerprinting) |
+| `Preferred-Languages` | NO | Derived, never configured separately: the language tags of `i18n.available_languages` (BCP 47, comma-separated as RFC 9116 section 2.5.8 requires), `i18n.default_language` first; omitted when only one language is available |
 | `Policy` | YES | The disclosure policy page at `/server/security/policy` (RFC 9116: a link to the security policy). The overview at `/server/security` renders the same information as this file plus plain-language reporting instructions. See "Security Reports" → "Public Pages". |
 
 **Canonical contact source and order:** `contact.security.email` is the only stored source for the optional `mailto:` contact. The ordered `contact` array in the settings API is a projection, not a second store: generated `security.txt`, `/server/security`, and its JSON mirror emit `web.security.report_url` first when set, the generated instance report URL second when enabled, and `mailto:{contact.security.email}` last when non-empty. A PATCH may change `report_url` and the canonical email via its URL and `mailto:` entries; the generated report-form URL is read-only and, if supplied, must match the current generated URL. Omitted entries are unchanged, an empty `mailto:` value clears only the email, and duplicate/unknown entries are rejected. The admin form, API, preview, and rendered public surfaces all read/write those same two configuration keys.
@@ -16491,7 +16359,7 @@ CREATE TABLE IF NOT EXISTS security_thanks (
 
 | Section | Default content |
 |---------|-----------------|
-| Scope | The application served at `{fqdn}` (and the other hosts in `DOMAIN`, the Tor address and the I2P address when published), including its API |
+| Scope | The application served at `{fqdn}` (and the other hosts in `DOMAIN`), including its API |
 | Out of scope | Denial of service and volumetric testing, social engineering of operators or users, physical attacks, findings in third-party services or dependencies without an exploitable path here, automated scanner output without a demonstrated impact, and missing best-practice headers on non-sensitive pages |
 | Coordinated disclosure | Please report privately through `/server/security` and allow 90 days from the report to publish; the window ends early once a fix is released, and may be extended by agreement |
 | Safe harbor | Good-faith research that follows this policy, avoids privacy violations and service disruption, accesses only what is needed to show the issue and stops when it has done so is authorized, and no legal action will be taken for it |
@@ -16883,7 +16751,6 @@ metrics:
 | `config.smtp_updated` | SMTP settings changed | Actor and IP, only when the change came from an interactive source (web, API, MCP or CLI): a file edit is `config.file_changed` and carries no IP (NOT credentials) |
 | `config.ssl_updated` | SSL certificate changed | Subject, expiry |
 | `config.ssl_expired` | SSL certificate expired | Domain |
-| `config.tor_address_regenerated` | Onion address regenerated | Actor and IP under the same rule as `config.smtp_updated`; the first 8 characters of the old and new `.onion` address, never the keys |
 | `config.branding_updated` | Branding settings changed | Actor and IP under the same rule as `config.smtp_updated` |
 
 ### Security Events
@@ -17054,7 +16921,6 @@ log:
 **ALWAYS Log:**
 - ✓ Timestamp in UTC with milliseconds
 - Client IP address for every event that arrives over the network (`web`, `api`, `mcp`); autonomous events have `actor.type: system` and no IP
-- Actor identity on every event: `actor.type` always; `actor.id` (the User ID) whenever the actor has one. `actor.type: system` (startup, shutdown, backups, scheduler tasks) and `actor.type: anonymous` (a visitor with no account or owner cookie) carry no `actor.id`: the field is omitted, never filled with a placeholder or a hash of the IP
 - ✓ Event result (success/failure)
 - ✓ Unique event ID
 
@@ -17381,7 +17247,7 @@ When GDPR/CCPA (right to erasure) conflicts with HIPAA/SOC2 (retention requireme
 | `/server/ccpa` | POST | The CCPA "Do Not Sell" opt-out form on the privacy page (CSRF-protected; rendered only when `privacy.data.sold` is `true`); sets the `ccpa_opt_out` cookie and redirects back |
 | `/server/announcements/dismiss` | POST | Dismiss an announcement banner (CSRF-protected form; field `id`); appends the id to the `dismissed_announcements` cookie and redirects back |
 
-**DPO contact source:** `contact.dpo.email` (with optional `contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present: an absolute URL, the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, so on an onion or I2P request it carries that address, or `null` only when no origin resolves at all (the `{fqdn}` order including its machine-hostname fallbacks yields nothing), because an origin is never invented; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
+**DPO contact source:** `contact.dpo.email` (with optional `contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present: an absolute URL, the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, or `null` only when no origin resolves at all (the `{fqdn}` order including its machine-hostname fallbacks yields nothing), because an origin is never invented; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
 
 **Compliance is configured entirely in the config files (`compliance`, set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"). Consent state is stored client-side in the `consent` cookie (server-readable on every request) — there is no server-side user consent table. Operators run `{project_name} compliance report` for a compliance summary.**
 
@@ -17415,7 +17281,7 @@ Compliance status is an implementation checklist, not a certification claim. Eac
 | `compliance.data_export_completed` | Data export ready | Opaque subject ID, request ID, file size |
 | `compliance.data_deletion_requested` | User requested deletion | Opaque subject ID, request ID |
 | `compliance.data_deletion_completed` | Deletion completed | Opaque subject ID, request ID, deleted/anonymized counts; audit entries are never rewritten |
-| `compliance.consent_updated` | A visitor or owner changed cookie consent | Consent type, new value, policy version (`privacy.consent.policy_version`); `actor.id` only when the visitor holds an owner cookie, otherwise `actor.type: anonymous` and no `actor.id`; `actor.ip` the real client address (never anonymized, "Privacy settings schema contract"); for a Tor request `actor.ip` is the `tor:{circuit_id}` key, or the sentinel `tor` when circuit-ID export is off ("Tor Request Logging & Identity"), never an IP address |
+| `compliance.consent_updated` | A visitor or owner changed cookie consent | Consent type, new value, policy version (`privacy.consent.policy_version`); `actor.id` only when the visitor holds an owner cookie, otherwise `actor.type: anonymous` and no `actor.id`; `actor.ip` the real client address (never anonymized, "Privacy settings schema contract"),|
 | `compliance.report_generated` | Compliance report generated | Report type, generated by |
 
 ### Data Protection
@@ -17799,11 +17665,8 @@ All of these headers are supported regardless of proxy vendor (Nginx, Caddy, HAP
 
 **Middleware ordering — preserve the original TCP peer.** Any real-IP middleware/extractor that replaces the request's peer address with the resolved client IP MUST first store the original TCP peer (socket address) in the request extensions/context. The trusted-peer check — and every `trusted_proxies` gate in the spec (`build_url(headers, ...)`, `X-Forwarded-Prefix` handling, domain learning, CORS/CSP origin learning) — MUST evaluate that preserved original peer, never the rewritten value. Client-IP consumers (rate limiting, blocklists, access logs, GeoIP) use the resolved client IP. Rewriting first and trust-checking later makes every later gate judge the end client's public IP: proxy headers are silently dropped and `{proto}` downgrades to `http` behind a working proxy.
 
-**Tor exception:** Tor requests bypass this gate entirely. When `tor.onion_address` is set and the incoming `Host` matches it, FQDN/proto/port are resolved from `tor.*` config — no proxy header inspection, no IP check. See "Tor Hidden Service Configuration" below.
 
-**I2P exception:** identical to the Tor exception. When I2P is active (a provider was found) and `i2p.b32_address` is set, a request whose `Host` matches it is resolved from `i2p.*` config — always `http://`, no proxy header inspection, no IP check (the eepsite backend is a plain loopback listener with no PROXY header). When I2P is disabled or the address is unset, `.b32.i2p` Host headers are treated like any other host. See **PART 27.2 → "I2P Eepsite"**.
 
-**`i2p.b32_address` is not a configuration key either.** It names the `.b32.i2p` hostname the I2P manager learns when the destination exists: runtime state, never written to `server.yml`, and unset until the address is known.
 
 | Always trusted (no config required) | Reason |
 |--------------------------------------|--------|
@@ -17827,122 +17690,6 @@ proxy:
 ```
 
 **On a public-facing direct deployment (no proxy in front)** leave `additional: []`. The X-Forwarded headers from random internet peers are then dropped, falling back to the `Host` header and `peer_addr` for URL construction — exactly the behavior we want.
-
-## Tor Hidden Service Configuration
-
-```yaml
-tor:
-  # Contact email for .onion responses (security.txt, contact pages, error pages)
-  # If unset, no email is shown on Tor responses — never fall back to the clearnet email
-  contact_email: ""
-```
-
-**`tor.onion_address` is not a configuration key.** In this specification it names the `.onion` hostname that the Tor manager reads from the HiddenServiceDir `hostname` file once tor has written it (PART 31): runtime state, never written to `server.yml`. While it is unknown (no Tor binary, or tor has not published the address yet) Tor detection is off. The only configured Tor value in this section is `tor.contact_email`.
-
-### Tor Request Detection
-
-A request is a **Tor request** when the `Host` header (after proxy resolution) matches `tor.onion_address`. When `tor.onion_address` is unset, Tor detection is disabled and `.onion` Host headers are treated like any other host.
-
-When a Tor request is detected, `get_url_vars(headers)` / `build_url(headers, path)` return:
-- **FQDN:** `tor.onion_address`
-- **Proto:** `http://` — Tor hidden services are always HTTP; TLS terminates in the Tor layer
-- **Port:** always `None` (never appended)
-
-This check is **priority 0** in the FQDN resolution table — evaluated before reverse proxy headers, always trusted, no IP check against `trusted_proxies` required.
-
-**Tor parity principle:** a Tor request MUST behave **exactly like the equivalent clearnet request** — same routes, same features, same responses — with only two classes of difference:
-
-1. **Clearnet-identifying data is swapped or omitted** — absolute URLs use `tor.onion_address`; the clearnet FQDN and clearnet contact email never appear (see "Tor Privacy Rules" below).
-2. **Operations genuinely impossible over Tor fail loudly, never silently** — when a feature cannot work for a Tor request (an OAuth provider that rejects `.onion` redirect URIs, a third-party API with no `.onion` while outbound Tor is disabled, etc.), return a clear error/warning whose message is written for that specific context and names the Tor-specific reason. Never degrade silently, never fall back to a clearnet URL, never report false success.
-
-Everything not covered by those two points works exactly as it does on clearnet.
-
-### Tor HTTP Semantics (No HTTPS Upgrade)
-
-Tor hidden services are always plain `http://` — the `.onion` address is itself the cryptographic identity and the Tor circuit provides end-to-end encryption, so TLS/HTTPS semantics do not apply. For every request detected as a Tor request:
-
-| HTTPS mechanism | Behavior on a Tor request |
-|-----------------|---------------------------|
-| **HTTP→HTTPS redirect** | Never issued — there is no HTTPS endpoint to redirect to; a redirect would break the hidden service. |
-| **`Strict-Transport-Security` (HSTS)** | Never sent — HSTS would make the browser refuse the `http://` onion, taking the site offline. |
-| **CSP `upgrade-insecure-requests`** | Omitted from the CSP for Tor responses — it would rewrite same-origin `http://{onion}` references to a nonexistent `https://{onion}`. |
-| **Clearnet HTTPS-only mode** | Never inherited — a clearnet port-443 / HTTPS-only configuration does NOT propagate to the onion; the onion stays `http://` regardless. |
-| **`Secure` cookie flag** | Still set — a `.onion` is a W3C "potentially trustworthy" secure context in Tor Browser, so `Secure` cookies are stored and sent normally; `secure: auto` treats a matched Tor request as a secure context. **I2P differs:** a `.b32.i2p` site is plain HTTP and browsers do NOT treat it as a secure context, so they drop a `Secure` cookie. On a matched I2P request no cookie (session, CSRF, owner token, preference) is set with `Secure`, whatever `secure` says; `HttpOnly`, `SameSite` and the host-only scope stay. |
-| **Canonical / `Location` / absolute links** | Built via `build_url(headers, path)` → `http://{onion_address}`; never `https://`, never the clearnet host. |
-
-These rules apply only to requests detected as Tor requests. Clearnet requests keep full HTTPS enforcement (redirect, HSTS, upgrade-insecure-requests) unchanged.
-
-### Tor Capability Limitations (Examples)
-
-These are concrete cases of parity-principle point 2 — features that cannot work, or must adapt, for a Tor request. The list is illustrative, not exhaustive; whenever one is reached on a Tor request, either substitute a Tor-appropriate behavior or fail loudly with a context-specific message — never silently, and never by reaching out to a clearnet endpoint.
-
-| Feature | Why it differs over Tor | Correct behavior |
-|---------|-------------------------|------------------|
-| **Client IP address / geolocation** | Onion routing hides the client; the request arrives from the local Tor daemon, so the connection's remote address is loopback (`127.0.0.1`). The real client IP and its country are unknowable by design. | Never log or display a "real" IP for Tor requests; skip GeoIP; derive locale from the `Accept-Language` header, never from IP geolocation. |
-| **IP-based rate limiting / allow-deny lists / abuse blocking** | Every Tor request appears to come from loopback, so per-IP counters and CIDR rules collapse into a single bucket. | Rate-limit Tor traffic by session, account, API token, or a global onion-wide limit instead of by IP; if Tor's `HiddenServiceExportCircuitID haproxy` is enabled, key limits on the exported per-circuit ID (an opaque PROXY-protocol token, not an IP) for a per-session bucket without deanonymization; never apply clearnet IP allow/deny lists to Tor requests. |
-| **Public-CA / Let's Encrypt certificates** | ACME cannot validate a `.onion` and there is no HTTPS endpoint on the hidden service. | None needed — the Tor circuit already encrypts end-to-end (see "Tor HTTP Semantics"). |
-| **HTTP/3 (QUIC)** | QUIC runs over UDP; Tor carries TCP only. | Serve HTTP/1.1 or HTTP/2 over the onion; never advertise `Alt-Svc: h3` to a Tor request. |
-| **Third-party clearnet embeds** — external CDNs, fonts, scripts, remote images, analytics | Loading a clearnet URL from a `.onion` page either fails or deanonymizes the user by forcing a non-Tor request. | Serve every asset same-origin from the onion; ship fonts/scripts/images locally; disable third-party analytics for Tor requests. |
-| **Third-party OAuth / SSO login** | Many providers reject `.onion` redirect URIs and will not federate to a hidden service. | Offer local or onion-native auth for Tor; if an external provider is required and unavailable, show a clear "not available over Tor" message — never redirect to a clearnet callback. |
-| **CAPTCHA (reCAPTCHA, hCaptcha) and other clearnet security services** | These are clearnet endpoints; calling them from a `.onion` leaks the request off Tor and usually fails. | Use a self-hosted / Tor-friendly challenge or a proof-of-work / rate-limit alternative. |
-| **Payment gateways, webhooks, outbound callbacks to clearnet** | The target is a clearnet URL; an onion-origin request to it defeats anonymity or is rejected. | Route through a Tor-aware integration if one exists; otherwise fail loudly and tell the user the action isn't available over Tor. **Exception:** a notification webhook (the contact and security-report copy) is optional, never the action itself: over Tor or I2P it is skipped with one WARN log, and the submission is still accepted and processed exactly as it would be without the webhook (a security report is stored as PART 11 defines; any other contact message follows its normal email routing), with the same response the caller would get otherwise. The webhook is only an extra copy, never the delivery path and never a storage mechanism. |
-| **Absolute / cross-network links and email links** | A link to the clearnet FQDN pushes the user off Tor and leaks the clearnet identity. | Build every absolute URL (canonical tags, redirects, webhook/callback URLs, reset/verification email links) from `tor.onion_address` for Tor requests. |
-
-### Tor Request Logging & Identity
-
-For a Tor request the connection's remote address is the local Tor daemon (loopback), so it is meaningless as a client identifier and misleading in logs — it collides with genuine localhost traffic and looks like an identifier when it is not. Wherever the app would record or display a client IP — access logs, audit trails, admin UI, rate-limit keys — substitute the **Tor circuit ID** exported via `HiddenServiceExportCircuitID haproxy` (read from the PROXY-protocol header), clearly marked as a Tor circuit (e.g. `tor:{circuit_id}`). When circuit-ID export is not enabled, use the literal sentinel `tor` instead. **Never** log or display `127.0.0.1` for a Tor request.
-
-### Tor Timestamp Normalization (UTC)
-
-User-facing timestamps normally render in the zone of "Time zone for formatting" (PART 26: a signed-in user's timezone where the project has accounts, otherwise the server timezone `TZ`; e.g. `EST`), and that one order already puts Tor first; this section explains why. Rendered in the server timezone over the onion, a timestamp leaks the operator's timezone, and thus their rough location — a server-side deanonymization vector. For Tor requests, render all user-facing timestamps in **UTC** (force the zone to `UTC`, never the server's local zone). Audit any other locale-, timezone-, or `Accept-Language`-derived output for the same operator-location leak and normalize or omit it for Tor requests.
-
-### Onion-Location Advertisement (Clearnet Responses)
-
-When `tor.onion_address` is set, **clearnet** responses advertise the hidden service so Tor Browser shows the ".onion available" indicator and can upgrade automatically:
-
-- **Gate:** the header advertises the onion address, so it counts as publication: it is sent only when `tor.onion_address` is set AND `tor.expose` is `true` (default `false`: never sent).
-- Send `Onion-Location: http://{onion_address}{request_path}` on clearnet **HTML document** responses only (2xx, top-level navigations) — never on the onion's own responses, never on API/JSON responses, never on static assets or redirects.
-- The value is built from `tor.onion_address` (never the clearnet host) and always uses `http://` (see "Tor HTTP Semantics"); construct it with `build_url` against the onion host so the request path and query are preserved.
-- An equivalent `<meta http-equiv="onion-location" content="http://{onion_address}{request_path}">` in the HTML `<head>` is acceptable where a response header cannot be set; do not send both.
-- This is the only Tor-related header that appears on **clearnet** responses; the onion's own responses never carry `Onion-Location`.
-
-### Tor Privacy Rules
-
-These rules apply to **all responses** when the request is detected as a Tor request:
-
-| Rule | Requirement |
-|------|-------------|
-| **Email** | Show `tor.contact_email` only; if unset, omit email entirely from all responses (security.txt, contact pages, error pages, footers). Never fall back to the clearnet contact email. |
-| **I2P email** | I2P responses carry NO contact email address of the project, its operator or a user: no I2P contact key exists, so `security.txt`, contact pages, error pages and footers served on the `.b32.i2p` host omit every email contact, and the clearnet contact email (and a user's public-profile email) is never shown there either, exactly as on Tor when `tor.contact_email` is unset. An address a visitor types into the contact form is the visitor's own input, not a contact address: the form works on the I2P host and shows that address back on the review page and in the JSON response of that one submission |
-| **URLs** | All absolute URLs in responses must use `tor.onion_address`. Never embed clearnet FQDN. Applies to: `security.txt`, `llms.txt`, OpenAPI `servers[0].url`, GraphQL endpoint, OAuth redirect URIs, email verification links, pagination links. |
-| **Clearnet links** | Any link that would normally point to the clearnet site must use the onion address or be omitted entirely. |
-| **Third-party and user-authored links** | An operator-authored external CLEARNET link (a privacy-policy URL, a Markdown link, a link inside an operator page body such as `branding.content`) is rendered as plain text without a link, so a Tor visitor's browser never contacts a clearnet host; a relative link and a link to the same overlay address stay links. `/api/autodiscover` answers a Tor request with an empty `urls` (never a clearnet origin) and the onion address only in its dedicated `onion` field, and only when `tor.expose` is `true`: overlay addresses are never in `urls`. |
-| **CORS** | The onion address is added to the CORS allow-list automatically when `tor.onion_address` is set. The clearnet origin must NOT appear in Tor response CORS headers. |
-| **OAuth / external auth** | Redirect URIs must use the onion address. If the OAuth provider does not support `.onion` redirect URIs, that provider is disabled for Tor requests with a `503` error. |
-| **Operator override file** | An operator file that replaces the `security.txt` (or `llms.txt`) body applies to clearnet requests only. Over Tor it is bypassed and the generated Tor variant answers (onion URLs, `tor.contact_email`, no clearnet identifier), because a hand-written body cannot be checked for a clearnet host name |
-| **`Preferred-Languages`** | Omitted from `security.txt` served over Tor — locale selection leaks fingerprinting information. |
-
-### Tor Variant of `/.well-known/security.txt`
-
-When `tor.onion_address` is set, a separate `security.txt` is generated for Tor requests. The clearnet `{report_url}` is never in it (every absolute URL in a Tor response uses the onion host or is omitted):
-
-```
-# Served at http://{tor.onion_address}/.well-known/security.txt
-Contact: http://{tor.onion_address}/server/contact?security_id={security_id}
-{tor_contact_line}
-Policy: http://{tor.onion_address}/server/security/policy
-Expires: {expiry_date}
-```
-
-- `{tor_contact_line}` = `Contact: mailto:{tor.contact_email}` — **omitted entirely if `tor.contact_email` is unset**; never falls back to the clearnet contact email
-- The first `Contact` line is the onion contact form, which exists only while `page.contact.enabled` is `true`. When the form is disabled the line is omitted, and `{tor_contact_line}` is then the only `Contact` line; when `tor.contact_email` is unset too, the file would have no `Contact` (RFC 9116 requires one), so the server answers `404` for the Tor `/.well-known/security.txt` instead of serving an invalid file, and never falls back to a clearnet contact
-- All URLs use `http://` and `tor.onion_address` — no clearnet FQDN appears anywhere in this file
-- `Preferred-Languages:` line is **omitted** (locale fingerprinting risk on Tor), whatever `i18n.available_languages` holds; the Tor variant has no other language-dependent content, so it is byte-identical for every request language
-- Served per-request via `build_url(headers, path)`; never cached or frozen at startup
-
-> **Full Tor implementation:** The above covers request detection, `build_url` integration, and privacy rules only. For Tor binary lifecycle, hidden service setup, outbound routing, and external tor binary integration, see **PART 27.1 → "Tor Hidden Service"**.
->
-> **Full I2P implementation:** the same overlay HTTP semantics apply to `.b32.i2p` (always `http://`, no cert, no HSTS, no upgrade). For the eepsite provider lifecycle (i2pd process or SAM bridge), `i2pd.conf` generation, and destination-key persistence, see **PART 27.2 → "I2P Eepsite"**.
 
 ## Rate Limiting
 
@@ -18135,7 +17882,7 @@ Every outbound webhook POST includes these headers so the receiver can verify th
 | `X-Webhook-Timestamp` | Unix seconds of THIS delivery attempt, set again on every retry (the payload `timestamp` stays the immutable event time) — receiver SHOULD reject if delta exceeds `±5 min` to prevent replay |
 | `X-Webhook-ID` | UUID v7 (PART 11) — idempotency key the receiver can use to deduplicate retries |
 | `X-Webhook-Event` | The event type (e.g., `security.report_received`, `admin.backup_failed`) |
-| `User-Agent` | `{project_name}/{version}`, the server's one User-Agent for every outbound request ("Binary naming rules"); never the `{app_url}`, which would reveal a private or hidden-service origin to the receiver |
+| `User-Agent` | `{project_name}/{version}`, the server's one User-Agent for every outbound request ("Binary naming rules"); never the `{app_url}`, which would reveal a private origin to the receiver |
 
 The signature applies to **all** transports — even built-in adapters (Telegram, Discord, Slack) get an `X-Webhook-Signature` header in the unlikely case their endpoint is forwarded somewhere that wants to verify origin. Adapters that the target service doesn't read (Telegram doesn't care about the header) ignore it harmlessly.
 
@@ -18191,7 +17938,6 @@ Use only the canonical contact keys in all new config, examples, docs, UI, and c
 - `contact.general.email`
 - `contact.dpo.email` (with the optional `contact.dpo.name`)
 
-The one other recipient key is `tor.contact_email`, the only address shown on Tor responses (PART 31).
 
 Do NOT introduce flat aliases, duplicate names, or migration shims for contact recipients unless the user explicitly requests a migration feature.
 
@@ -18349,7 +18095,6 @@ tracking:
 - Every inline `<script>` body is served as same-origin JavaScript from `GET /server/tracking.js`, generated from the `tracking` config. It sends `Cache-Control: no-cache` and returns `404` when tracking is disabled or consent has not been given.
 - The page includes only external tags: the provider's `<script async src="...">` line and `<script async src="/server/tracking.js"></script>`, and only when tracking is configured AND consent is given.
 - The CSP builder adds only the configured provider's host to `script-src` and `connect-src` (for example `https://www.googletagmanager.com`, `https://www.google-analytics.com`, or the Matomo, Piwik or OWA host). No `'unsafe-inline'`, nonce or hash is ever added for tracking.
-- **Tor and I2P:** tracking is never rendered for requests served through the onion or I2P address — provider scripts are clearnet endpoints and calling them leaks the request off Tor — and `/server/tracking.js` returns `404` there.
 
 ```rust
 /// What one provider contributes: external tags for the page and an optional
@@ -18443,7 +18188,6 @@ pub fn tracking_script(cfg: &TrackingConfig) -> String {
 /// What GET /server/tracking.js serves (Content-Type application/javascript,
 /// Cache-Control: no-cache). The handler answers 404 when this is empty,
 /// tracking is disabled, consent is missing, or the request came through the
-/// onion or I2P address.
 pub fn tracking_script_body(cfg: &TrackingConfig) -> String {
     tracker_for(cfg).map(|t| t.body).unwrap_or_default()
 }
@@ -19321,11 +19065,7 @@ pub struct SelfHealingInfo {
 // For project-specific optional features, add fields here when implemented.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeaturesInfo {
-    // PART 27.1: Tor Hidden Service
-    pub tor: TorInfo,
 
-    // PART 27.2: I2P Eepsite (built in; runtime activation by `i2p.enabled`)
-    pub i2p: I2PInfo,
 
     // PART 18: Always the literal "active"; availability is reported by checks.
     pub geoip: &'static str,
@@ -19343,38 +19083,6 @@ pub struct CacheInfo {
     pub fallback: bool
 }
 
-// TorInfo - from Tor manager (PART 27.1)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TorInfo {
-    // Tor binary found (the hidden service is active on this instance)
-    pub enabled: bool,
-    // Hidden service active
-    pub running: bool,
-    // Full lifecycle for operators: "disabled", "no_provider", "starting", "building", "running" or "error" (the CLI --status values)
-    pub state: String,
-    // The normalized four-word contract for clients, mapped from state: "disabled", "starting", "healthy" or "unavailable" - never free text
-    pub status: String,
-    // "abc123...xyz.onion" (56 chars, v3)
-    pub hostname: String
-}
-
-// I2PInfo - from I2P manager (PART 27.2). Every field is always present, `state` (the lifecycle, for operators) and `status` (the four-word contract, for clients, mapped from `state`) alike; clients branch on `status`, never on `state`; disabled means enabled false, running false, status "disabled", empty hostname and provider "none".
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct I2PInfo {
-    // features.i2p.enabled (true when i2p.enabled is true AND a provider was found)
-    pub enabled: bool,
-    // Eepsite active
-    pub running: bool,
-    // Full lifecycle for operators: "disabled", "no_provider", "starting", "building", "running" or "error" (the CLI --status values)
-    pub state: String,
-    // The normalized four-word contract for clients, mapped from state: "disabled", "starting", "healthy" or "unavailable" - never free text
-    pub status: String,
-    // "abc...uv.b32.i2p" (empty when disabled)
-    pub hostname: String,
-    // "i2pd", "sam", or "none"
-    pub provider: String
-}
-
 // ChecksInfo - component health (ok/degraded/error - no details)
 // Dataset/dependency checks (GeoIP, blocklists, data files) are registered dynamically
 // and emitted as sibling keys after the core checks - see "Dataset & Dependency Checks"
@@ -19389,11 +19097,7 @@ pub struct ChecksInfo {
     // PART 17: "ok" or "error"
     pub scheduler: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    // PART 27.1: "ok" or "error" (if enabled)
-    pub tor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    // PART 27.2: "ok" or "error" (only when I2P is active)
-    pub i2p: Option<String>,
     // APP-SPECIFIC: Add your checks here
     // Example: pub storage: Option<String>
 }
@@ -19429,16 +19133,12 @@ pub struct StatsInfo {
 | `uptime` | `format_uptime(start_time)` | - |
 | `mode` | `cfg.server.mode` | 4 |
 | `timestamp` | `jiff::Timestamp::now()` | - |
-| `features.tor.*` | `tor_manager.*` | 27.1 |
-| `features.i2p.*` | `i2p_manager.*` | 27.2 |
 | `features.geoip` | Always present; literal `"active"` | 18 |
 | `features.*` (project-specific) | Show actual status when project-specific optional features used | - |
 | `checks.database` | `check_database()` | 10 |
 | `checks.cache` | `check_cache()` | 10 |
 | `checks.scheduler` | `check_scheduler()` | 17 |
-| `checks.tor` | `check_tor()` | 27.1 |
 | `checks.geoip_*`, `checks.blocklist_*`, `checks.data_*` | health registry (dataset checks) | see "Dataset & Dependency Checks" |
-| `checks.i2p` | `check_i2p()` (only when I2P is active) | 27.2 |
 | `stats.*` | `stats_collector.*` | - |
 
 ### Core Check Probes
@@ -19469,9 +19169,8 @@ pub struct StatsInfo {
 | **Values** | `ok` = loaded, parsed, non-empty, and within its maximum age · `degraded` = loaded but stale (update failing, past its max age) or running on the last known good copy · `error` = missing, empty, or unparseable with no usable copy (the one exception: GeoIP and the other enrichment datasets whose features fail open, such as blocklists and `extra_sources`, report `degraded` with no usable copy, because they never make the service unhealthy) |
 | **Disabled features** | Optional disabled features are omitted from `checks`; GeoIP is always active and its dataset checks are registered even when data is missing (reported `degraded`) |
 | **Aggregation** | `error` on `database` or `disk` → `unhealthy`. `error` on `cache` from an unavailable optional external backend → `degraded` while `features.cache.fallback` is true and local rate-limit counters serve; cache failure alone never makes the service `unhealthy`. A dataset check at `degraded` → `degraded`, whether or not it is `critical`. A dataset check at `error` → `degraded`, unless it was registered `critical` (the app cannot do its core job without it; downloaded datasets such as GeoIP, blocklists and CVE data and third-party upstreams such as search engines are never critical, "Startup Never Fails"), which makes the service `unhealthy` |
-| **Overlay networks** | A Tor or I2P check at `degraded` → overall `degraded`. It is never `critical` and never makes the overall status `unhealthy` (see "Overlay Network Health") |
 | **Stable keys** | `{kind}_{id}` is a stable snake_case identifier — NEVER a file path, URL, or filename (public-safe; see Security) |
-| **Order** | Core checks first (`database`, `cache`, `disk`, `scheduler`), then `tor`, `i2p`, then dataset checks in registration order; the struct, the JSON example and the HTML table all use this one order. JSON emits keys in exactly this order (custom marshaller — never an unordered map) |
+| **Order** | Core checks first (`database`, `cache`, `disk`, `scheduler`), then dataset checks in registration order; the struct, the JSON example and the HTML table all use this one order. JSON emits keys in exactly this order (custom marshaller — never an unordered map) |
 | **Cost** | `/server/healthz` reads CACHED results. The scheduler re-runs dataset checks at most every 60 seconds and after every data-set reload/update; a request NEVER triggers a probe, disk scan, parse, or network fetch |
 | **Freshness** | Each data set declares a `max_age` (e.g. 21 days for GeoIP, 72 hours for every blocklist source, fixed, not configurable per source (each source's own last-update time is a stored `{id}.last_updated` file, PART 17); the GeoIP update itself runs weekly, so 21 days is three missed runs, and each database uses its own `{data_dir}/security/geoip/{database}.last_updated` marker); each check compares that database’s last successful replacement against its max age |
 | **Public-safe** | `ok` / `degraded` / `error` only — no paths, URLs, sizes, record counts, versions, or error text |
@@ -19498,7 +19197,7 @@ pub struct StatsInfo {
 | 2 | **Status** | `status` | `.status-banner.status-ok/error/warning` | Large centered banner with icon |
 | 3 | **Version & Build** | `version`, `rust_version`, `build.*` | `.section-card` + `.info-list` | Key-value pairs, version/commit in `<code>` |
 | 4 | **Runtime** | `uptime`, `mode`, `timestamp` | `.section-card` + `.info-list` | Uptime as text, mode as `.badge` |
-| 5 | **Features** | `features.*` | `.section-card` + `.feature-list` | Icons per feature, Tor address (56 chars) with copy button |
+| 5 | **Features** | `features.*` | `.section-card` + `.feature-list` | Icons per feature |
 | 6 | **Checks** | `checks.*` | `.section-card` + `.table-wrapper` + `.data-table` | Table with `.status-ok`/`.status-error` badges |
 | 7 | **Stats** | `stats.*` | `.section-card` + `.info-list` | Key-value with formatted numbers (commas) |
 
@@ -19517,7 +19216,6 @@ pub struct StatsInfo {
 | Uptime | plain text | No | `2 days 5 hours` (via `format::duration()`) |
 | Mode | `.badge` | No | `<span class="badge badge-production">Production</span>` (class is badge-{mode}: badge-production / badge-development / badge-debug) |
 | Timestamp | `<time>` | No | `<time datetime="...">January 15, 2024 at 10:30:00 UTC</time>` |
-| Tor address | `.code-block` | **Yes** | 56-char v3 onion, copy button, horizontal scroll |
 | Feature enabled (one per line) | `.feature-enabled` | No | `<li class="feature-enabled">🌍 GeoIP (always active)</li>` |
 | Feature disabled | `.feature-disabled` | No | Muted, strikethrough; optional configurable features only—GeoIP is always active and is never listed as disabled |
 | Check ok | `.status.status-ok` | No | `<span class="status status-ok">✅ OK</span>` |
@@ -19530,7 +19228,7 @@ pub struct StatsInfo {
 |------|--------|
 | **Applies to** | `/server/healthz` and `/healthz` in HTML AND text (curl). The API routes (`/api/**`) and JSON keep machine values |
 | **Uptime** | `format::duration()` → `3 days 10 hours` (never `3d 10h 37m`) |
-| **Timestamps** | In the HTML page, `timestamp` and `build.date` use the one user-facing timestamp contract ("Footer timestamp format"): `%B %d, %Y at %H:%M:%S %Z` is its `en` rendering (`November 10, 2026 at 22:24:04 UTC`), the layout is the locale's `format.datetime` and the zone is the one resolved per request (Tor `UTC`, else the server timezone: this template has no user timezone, so not always UTC); the page keeps the ISO value in `<time datetime="...">`. The JSON payload keeps RFC 3339 |
+| **Timestamps** | In the HTML page, `timestamp` and `build.date` use the one user-facing timestamp contract ("Footer timestamp format"): `%B %d, %Y at %H:%M:%S %Z` is its `en` rendering (`November 10, 2026 at 22:24:04 UTC`), the layout is the locale's `format.datetime` and the zone is the one resolved per request (the server timezone: this template has no user timezone, so not always UTC); the page keeps the ISO value in `<time datetime="...">`. The JSON payload keeps RFC 3339 |
 | **Build commit** | the short hash is shown as-is (it is an identifier, not a value to format) |
 | **Counts** | thousands separators (`22,087`) |
 | **Features** | ONE per line / one `<li>` each; address on the same entry (HTML: nested copy block) |
@@ -19571,7 +19269,7 @@ pub struct StatsInfo {
 | Layout | Standard public layout (header, main.container, footer) |
 | CSS patterns | PART 15 global classes |
 | Field order | Same as backend struct (1-8) |
-| Copy buttons | Required for Tor address and other long identifiers |
+| Copy buttons | Required for long identifiers |
 
 **HTML Structure:**
 
@@ -19626,25 +19324,6 @@ pub struct StatsInfo {
       <h2>🎛️ Features</h2>
       <!-- Only NON-NEGOTIABLE features. Show actual enabled/disabled status. -->
       <ul class="feature-list">
-        <li class="feature-enabled">
-          🧅 Tor: <span class="status status-ok">✅ healthy</span>
-          <div class="code-block">
-            <code class="code-content">abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.onion</code>
-            <button class="copy-btn" data-js-copy data-copy="abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.onion">
-              <span class="copy-icon">📋</span><span class="copy-text" aria-live="polite">Copy</span>
-            </button>
-          </div>
-        </li>
-        <!-- I2P row mirrors Tor exactly (PART 27.2) — only rendered when features.i2p.enabled -->
-        <li class="feature-enabled">
-          🔗 I2P: <span class="status status-ok">✅ healthy</span>
-          <div class="code-block">
-            <code class="code-content">abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.b32.i2p</code>
-            <button class="copy-btn" data-js-copy data-copy="abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.b32.i2p">
-              <span class="copy-icon">📋</span><span class="copy-text" aria-live="polite">Copy</span>
-            </button>
-          </div>
-        </li>
         <li class="feature-enabled">🌍 GeoIP (always active)</li>
         <!-- PROJECT-SPECIFIC: Add project-specific feature flags here if applicable -->
       </ul>
@@ -19787,21 +19466,13 @@ pub struct StatsInfo {
   "mode": "production",
   "timestamp": "2024-01-15T10:30:00Z",
   "features": {
-    "tor": {
-      "enabled": true,
-      "running": true,
-      "state": "running",
-      "status": "healthy",
-      "hostname": "abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.onion"
-    },
     "geoip": "active"
   },
   "checks": {
     "database": "ok",
     "cache": "ok",
     "disk": "ok",
-    "scheduler": "ok",
-    "tor": "ok"
+    "scheduler": "ok"
   },
   "stats": {
     "requests_total": 1234567,
@@ -19834,7 +19505,7 @@ These rules apply to the health payload in every format and on every health rout
 |----------|---------------|---------|
 | **Version** | App version, Rust version, build info | `1.0.0`, `<rustc version>` |
 | **Status** | Health status, uptime | `healthy`, `2 days 5 hours` |
-| **Features** | Enabled PUBLIC features only (not /server/metrics) | `tor: enabled` |
+| **Features** | Enabled PUBLIC features only (not /server/metrics) | `multi_user: false` |
 | **Checks** | Service status (ok/error only) | `database: ok` |
 | **Stats** | Aggregate counts only | `requests_total: 12345` |
 | **Mode** | Production/development/debug | `production` |
@@ -19861,8 +19532,6 @@ Mode:      production
 Checked:   January 15, 2024 at 10:30:00 UTC
 
 Features
-  Tor:     healthy - abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.onion
-  I2P:     disabled
   GeoIP:   active
 
 Checks
@@ -19870,7 +19539,6 @@ Checks
   Cache:              ok
   Disk:               ok
   Scheduler:          ok
-  Tor:                ok
   GeoIP country:      ok
   Blocklist: ads:     ok
   Data: countries:    degraded
@@ -19884,7 +19552,7 @@ Statistics
 | Rule | Detail |
 |------|--------|
 | **One feature per line** | `{Label}: {status}` plus ` - {hostname}` when the feature has an address. Never one line per sub-field (`enabled`/`running`/`status`/`hostname` are NOT separate lines) |
-| **Status words** | `healthy`, `starting`, `disabled`, `error: {short message}` (from `features.*.status`, for non-overlay features only: Tor and I2P use their fixed status words and never free text, and a Tor or I2P failure is the word `unavailable` in JSON, text and CLI output alike, with the reason in the log only); a boolean feature shows `enabled` / `disabled` |
+| **Status words** | `healthy`, `starting`, `disabled`, `error: {short message}` (from `features.*.status`,); a boolean feature shows `enabled` / `disabled` |
 | **Durations** | `format::duration()` — `2 days 5 hours`, never `2d 5h 30m` or raw seconds |
 | **Timestamps** | The same user-facing timestamp contract as the HTML page ("Footer timestamp format": `%B %d, %Y at %H:%M:%S %Z` is the `en` rendering, locale `format.datetime`, request-resolved zone) — never ISO 8601 and never the `Z`-suffixed machine form in the text output |
 | **Counts** | thousands separators (`1,234,567`) |
@@ -19892,7 +19560,7 @@ Statistics
 
 #### Plain Text — API (`/api/{api_version}/server/healthz`, `.txt`, `Accept: text/plain` on API routes)
 
-**Machine surface: raw values (ISO 8601 timestamps, compact uptime), dot notation, ONE feature per line.** Feature lines are `features.{name}: {status}` followed by an optional hostname and optional `key=value` pairs (`provider=i2pd state=running`); a boolean feature prints its JSON value, `true` or `false` (the machine surface uses the raw values of the JSON response; the words `enabled` and `disabled` belong to the human plain text and the HTML page only).
+**Machine surface: raw values (ISO 8601 timestamps, compact uptime), dot notation, ONE feature per line.** Feature lines are `features.{name}: {status}` followed by an optional hostname and optional `key=value` pairs (`provider=local state=running`); a boolean feature prints its JSON value, `true` or `false` (the machine surface uses the raw values of the JSON response; the words `enabled` and `disabled` belong to the human plain text and the HTML page only).
 
 **Fields in canonical order, flattened with dot notation. References specification PARTS.**
 
@@ -19917,8 +19585,6 @@ mode: production
 timestamp: 2024-01-15T10:30:00Z
 
 # 5. Features - NON-NEGOTIABLE only (show actual status), ONE line per feature
-features.tor: healthy abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.onion
-features.i2p: healthy abc123def456ghi789jkl012mno345pqr678stu901vwx234yz.b32.i2p provider=i2pd state=running
 features.geoip: active
 features.cache.fallback: false
 # features.database.fallback: false is printed here only with a remote primary database (this example is local SQLite)
@@ -19927,7 +19593,6 @@ checks.database: ok
 checks.cache: ok
 checks.disk: ok
 checks.scheduler: ok
-checks.tor: ok
 checks.geoip_country: ok
 checks.blocklist_ads: ok
 checks.data_countries: degraded
@@ -19968,17 +19633,6 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `build.date` | Build timestamp |
 | `features.*` | Feature status; shape is feature-specific |
 | `features.geoip` | Always the literal string `active`; dataset availability appears only in `checks.geoip_*` |
-| `features.tor.enabled` | The resolved `tor.enabled` is true (default) AND the `tor` binary was found, so the hidden service is active on this instance |
-| `features.tor.running` | The hidden service is serving |
-| `features.tor.state` | Full lifecycle for operators: `disabled`, `no_provider`, `starting`, `building`, `running`, `error` (the same values as CLI `--status`, PART 27.1) |
-| `features.tor.status` | `disabled`, `starting`, `healthy` or `unavailable`; never free text (see "Overlay Network Health") |
-| `features.tor.hostname` | Onion address (if running) |
-| `features.i2p.enabled` | The resolved `i2p.enabled` is true (on by default in an application container, opt-in elsewhere) AND a provider was found |
-| `features.i2p.running` | The eepsite is serving |
-| `features.i2p.status` | `disabled`, `starting`, `healthy` or `unavailable`; never free text (mapped from `features.i2p.state`, see "Overlay Network Health") |
-| `features.i2p.state` | Full lifecycle: `disabled`, `no_provider`, `starting`, `building`, `running`, `error` (the same values as CLI `--status`, PART 27.2) |
-| `features.i2p.hostname` | `.b32.i2p` address (if running) |
-| `features.i2p.provider` | i2pd, sam, or none |
 | `features.cache.fallback` | `true` while the external cache is unreachable and the in-process counters serve ("Counter backend unavailable"); `false` otherwise |
 | `features.database.fallback` | Present only with a remote primary database: `true` while it is unreachable and the local mirror serves reads and writes (PART 8 → "Local SQLite Mirror"); `false` otherwise |
 | `checks.*` | Service health (ok, degraded, error), including dataset checks (`geoip_*`, `blocklist_*`, `data_*`) |
@@ -20044,32 +19698,7 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | **Status precedence** | `shutting_down`, then `maintenance`, then `unhealthy`, then `degraded`, then `restart_required`, then `healthy`. The first that applies is the overall `status` |
 | **Frontend text** | `/server/healthz` and `/healthz` return the human layout of "Plain Text — Frontend" for curl and other CLI clients. The dotted `key: value` layout is ONLY for the API text routes; a frontend route that prints `project.name:` is a bug |
 | **Frontend HTML sections** | Project header, Status banner, then one card per section in this order with these default headings (i18n keys `health.section.{name}`): `version` Version, `runtime` Runtime, `features` Features, `checks` Component Status, `stats` Server Statistics. Every section is always rendered, including Runtime |
-| **Coherence** | `features.{tor,i2p}.status` and `checks.{tor,i2p}` follow the table in "Overlay Network Health" exactly; `enabled: false` with any status but `disabled` is a bug, and an `unavailable` network with an overall `healthy` is a bug |
 | **Tests** | Table-driven tests per format for key order, the always-present keys, the `uptime` and `timestamp` formats, the status precedence, a frontend `curl` request, and the overlay states |
-
-### Overlay Network Health (Tor & I2P)
-
-**Tor and I2P report through ONE fixed contract. `features.tor.status` and `features.i2p.status` are ALWAYS exactly one of four words. They are never free text: no error message, path, exit code or library error ever appears in a health response (details go to the log and to `--status` only).**
-
-| `status` | `enabled` | `running` | `hostname` | `checks.tor` / `checks.i2p` | Meaning |
-|----------|-----------|-----------|------------|-----------------------------|---------|
-| `disabled` | `false` | `false` | empty | omitted | The network is not active on this instance: `tor.enabled` false or no `tor` binary (Tor), or `i2p.enabled` false or no provider found (I2P) |
-| `starting` | `true` | `false` | empty | `ok` | The provider was launched and is bootstrapping or building tunnels |
-| `healthy` | `true` | `true` | the address while `expose` is `true`, otherwise empty | `ok` | Serving at `hostname` |
-| `unavailable` | `true` | `false` | empty | `degraded` | Active and the provider exists, but it is not serving: failed to start, bootstrap timeout, a directory permission problem, or the provider exited |
-
-- **`enabled` means "active on this instance", not "currently running".** Tor: `tor.enabled` is true AND a `tor` binary was found. I2P: `i2p.enabled` is true AND a provider was found.
-- **A missing binary is `disabled`, never `unavailable`.** Not having Tor is a normal state (PART 31.1: "missing Tor is NOT an error"), so it never produces an `error` or `degraded` anywhere.
-- **Invariants:** `enabled: false` always comes with `running: false`, `status: "disabled"`, an empty `hostname` and NO `checks.tor` / `checks.i2p` key. `running: true` implies `status: "healthy"`. `hostname` is empty while the matching `tor.expose` / `i2p.expose` is `false` (default), even when the network is healthy: the exposure switch of PART 11 gates it. All fields are always present, with the same shape on every project.
-- **Overall status:** `unavailable` makes the check `degraded`, which makes the overall `status` `degraded` (HTTP 200). It never makes the overall status `unhealthy`, and it is never ignored (an `unavailable` network with an overall `healthy` is a bug).
-- **I2P mapping:** the lifecycle `state` maps to `status` as `disabled` and `no_provider` to `disabled`, `starting` and `building` to `starting`, `running` to `healthy`, `error` to `unavailable`.
-- **Text format:** `features.tor: unavailable` and `features.i2p: disabled` (the status word, then the hostname when there is one).
-- **Tests:** one table-driven test per network covers all four states and asserts the invariants above, and a failing provider test asserts that no path or error text reaches the response body.
-
-**Who uses health endpoints:**
-- Browsers, curl, and uptime checks use `/server/healthz`
-- CLI uses `/api/{api_version}/server/healthz` for status checks
-- Unversioned `/api/healthz` exists for machine-friendly versionless probing
 
 ## Versioning
 
@@ -21242,7 +20871,7 @@ fn render_no_js_html(data: &impl serde::Serialize) -> String {
 | **Optional routes** | The embedded build-time spec is the full SUPERSET of routes, and every route that depends on a flag or a setting (the root aliases, optional well-known files, optional features) carries `x-mounted-when` naming its condition (for example the setting that enables the feature); a PAGE-class root alias (`/healthz`) is in no OpenAPI document, so it declares its condition through the route inventory instead, exactly as "Template route inventory" defines: it takes the `x-mounted-when` of the versioned API route it aliases, or the condition its own inventory row names; INTERNAL routes (metrics, `/debug/*`, the local-CLI control routes) are never in the OpenAPI document, embedded or served. At startup the server derives the SERVED spec from the embedded one by removing every operation whose condition is false for this run and every operation marked `x-listed: false` (an operator-only or `service` API route: the embedded superset keeps it so the drift test compares every API route, and no public document or Swagger UI lists it), so the spec a client reads always matches the routes that are actually mounted. The drift test compares the superset with the route table |
 | **JSON only** | OpenAPI spec uses JSON format only (NO YAML) |
 | **Source of truth** | AI.md defines the TEMPLATE routes and the `### API routes` inventory in IDEA.md defines EVERY project-defined route, including any native or compatibility API of the project; together they are the API CONTRACT: routes, methods, auth and shapes. AI.md never enumerates project routes. The code and its annotations implement that contract, and the specs are GENERATED from the code, so they are artifacts, never edited by hand. Drift is detected by a test with three legs: the generated OpenAPI route and method list, the router's registered routes, and the union of the AI.md template routes and the IDEA.md `### API routes` inventory. A route present in one leg and missing from another fails the build, naming the route and the missing place; a project whose IDEA.md has no `### API routes` subsection fails with that message instead of passing vacuously. A deliberate change is made in AI.md or IDEA.md first, then the code, then the specs are regenerated **Pages and form actions** are inventoried the same way: the project's own server-rendered pages and actions (unversioned paths such as `/devices` or `/shares/{code}`, and the admin pages and actions of a project-defined feature under `/server/{admin_path}/`, such as billing plans or federation) are listed in the IDEA.md `### Page routes` subsection, a Markdown table whose header has the `Path` and `Method` columns (the two the drift test reads) plus `Page or action`, `Auth`, `Purpose`, `Form fields` and `Paired API route` columns (`N/A` on a page row), and that follows the parse rules of the template route inventory (an explicit method on every row; a page row is `GET`, each form action is its own `POST` row with its paired API route). The PAGE leg of the drift test compares the router's registered page and action routes with the union of the AI.md template page and action tables and that subsection, and a project that has pages but no `### Page routes` subsection fails with that message. **User and project credential pages** (an API feature that manages credentials) follow the `/users/tokens` pattern: a list showing metadata only (`id`, `name`, `prefix`, `scopes`, `created_at`, `last_used_at`, `expires_at`), a create form that shows the secret ONCE, and a revoke form per row; the secret is never shown again and never listed. Every template and project inventory row carries an explicit method, and a route that a feature section describes is inventoried by that section's own table, which the drift test reads like any other. |
-| **Template route inventory** | The template leg of the drift test is read from the project's own `AI.md` at test time, deterministically: a template route is a row of a Markdown table whose header row has a path column (`Endpoint`, `Path`, `Route` or `API Route`) and a method column (`Method` or `Methods`), in any order and with any other columns (rows are read by those headers, never by column position): the path cell is exactly one backticked path starting with `/` (or with the leading `{base}` token of the Scoped Agents API table, which is expanded first) and the method cell lists one or more of the registrable HTTP methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`: the `Route` method set; `HEAD` is implied by every `GET` and `OPTIONS` is answered by the CORS middleware, so neither is ever a row of a template table, and a template row naming one is malformed; an IDEA.md `### API routes` row for a standards PROTOCOL route (WebDAV, CalDAV and the like) may also name `HEAD`, `OPTIONS` and the protocol's own methods (`PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`, `REPORT`, `SEARCH`, or any other token of capital ASCII letters the protocol defines), and the router leg then counts every such method the router registers EXPLICITLY on that path, while an implicit `HEAD` of a `GET` row and the CORS `OPTIONS` answer stay unlisted and uncounted) separated by `/` or `,` and nothing else (each method of the path is its own route; a restriction such as "GET for queries only" belongs in the description cell, never in the method cell), and the method is always explicit. A row of such a table (in AI.md or in an IDEA.md inventory) whose path cell is not exactly one backticked path, or whose method cell is empty or holds anything but that method list, is MALFORMED: the drift test fails on it, naming the file, the line and the cell, and never skips it silently. A table with a path column but no method column, such as the Unversioned API Exceptions table or a monitoring-endpoint summary, is descriptive and declares no route, even when a cell names several paths; every route such a table mentions has its own one-path, methoded row in a route table (the aliases, `/mcp`, every metrics path and the preferences and sync routes with their API mirrors do), and that row is what the drift test reads. The same holds for prose, response-shape tables, web-to-API pairing tables and other descriptive lists: they are descriptive, and the page-registry leg reads the methoded `GET` rows of PAGE-class routes and the frontend page-list rows (below). A methodless row outside the frontend page lists (an access table, an overview) never implies `GET` or any other method: the methods are those of the route's methoded row. The admin Metrics dashboard `GET /server/{admin_path}/metrics` is a PAGE of the admin panel, and its settings routes (`POST /server/{admin_path}/metrics`, `GET` and `PATCH /api/{api_version}/server/{admin_path}/metrics`) are ordinary admin routes, not INTERNAL metrics routes: INTERNAL covers only the scrape routes (`/server/metrics[/{service}]`, `/metrics[/{service}]` and their API forms). A row whose method cell is `ALL` and whose path ends in `/*` declares a PREFIX, not routes (the admin panel and admin API rows): the drift test does not expand it, the concrete routes under the prefix are the rows of the tables that define them (each with explicit methods), and the test requires at least one registered route under the prefix and every registered route under it to be such a row; `ALL` is valid only on a prefix row. Route classes: a row whose path starts with `/api/`, or is a root alias of an API route (`/mcp`), is an API route and is compared with all three legs (an INTERNAL path, below, is compared with the router and the inventory only, never with the OpenAPI leg); a non-`/api` path that the project lists under `### API routes` (a native or compatibility endpoint such as a short-link redirect `GET /{slug}`) is an API-class route by that listing, compared with the router and the inventory, and with the OpenAPI leg only when it has an OpenAPI operation, while a project path listed under `### Page routes` is PAGE-class and a project path listed in neither fails the drift test; every other row (`/`, `/server/healthz` and its root alias `/healthz` (the alias of the frontend handler, never of the API one), the Swagger and GraphiQL pages, the admin pages, the preferences forms) is a PAGE-class route, compared with the router's registered routes and, when it renders a page, with the page registry (an action route that only changes state, such as `GET /server/preferences/sync/import`, is a route but not a page and is never in the page registry), and expected in NONE of the OpenAPI document. INTERNAL is a class of path, not a marker on each row: every path of the INTERNAL services (metrics with its `/metrics`, `/api/metrics` and versioned aliases, the `/debug/*` routes and the local-CLI control routes; the admin Tor and I2P routes (`…/network/tor`, `…/network/i2p`) are NOT internal, they are ordinary `api` routes with operator authentication; the INTERNAL rows of the PART 1 endpoint-pattern table) counts as a template route when it has a row, and the drift test expects it in the route table and in NONE of the OpenAPI document, llms.txt, GraphQL and MCP; an alias is its own row (a path cell never holds two paths); optional-segment brackets such as `/metrics[/{service}]` expand to two routes, the path without and the path with the bracketed segment. A row in a fenced code block or in a table introduced as an illustrative example (for example the generic REST row `/api/{api_version}/{resource}`) is not a template route. `{api_version}` is the API version in use, `{admin_path}` the configured admin path, a representation suffix (`.txt`) of an inventoried route is the same handler and is not inventoried by itself, with ONE exception: `/api/{api_version}/server/healthz.txt` has its own methoded `GET` row (probes, the Makefile and the E2E suite call that exact path), so it is an API route like any other row, a leading `{base}` (the Scoped Agents API table only) is replaced by the Base Route of each enabled scope (admin always, user with the optional Multi-User feature, org with the optional Organizations feature), any other `{name}` segment matches a path parameter. A row under a section marked OPTIONAL counts only when the project enables that feature (its `x-mounted-when` condition); root aliases are classified by the handler they invoke: `/healthz` is PAGE-class, while `/metrics` is INTERNAL; both are excluded from OpenAPI, and their mount condition is the `x-mounted-when` of the versioned API route they alias; a row whose description names its own condition (an alias that exists `when healthz.root.enabled is true`) is optional in the same way and carries that condition as its `x-mounted-when`. A row whose condition is IDEA.md (`only when IDEA.md defines organization billing`) is decided by the project's IDEA.md `### API routes` inventory: the route counts and must be mounted when that inventory lists it, and must not be mounted when it does not. The frontend page lists (`Path`/`Route` tables without a method column that list the web pages) and the static-file lists are the one methodless exception, read exactly this way: a row whose description restricts its methods (logout's "POST only") or says it is not a page (the SAML ACS and SLO protocol endpoints) has exactly the methods it names and is not a page; every other row is a page implying `GET` and `HEAD`, any other method its description mentions (a form's `POST`) needs its own explicit-method row, and the drift check requires its path in RouteRegistry and its rendered-page metadata in PageRegistry; the well-known support matrix follows the fixed method rule above. A methodless table is read only when it is a route table: a table of filesystem locations (a directory layout, the per-platform path tables, install and mount points; recognizable by a `Platform`, `OS`, `Placeholder`, `Gitignored`, `Present` or `Allowed` column, or by cells that begin with a directory placeholder such as `{config_dir}` or `{data_dir}`, with `~/` or `%`, or with an operating-system root such as `/etc`, `/var`, `/usr`, `/opt`, `/Library`, `/home`, `/srv`, `/run`, `/tmp` or `/data`) is not an inventory and is never compared with the RouteRegistry. A state-changing route never sits in a methodless table: it is an explicit-method row. Any additional method, including `POST`, is declared in an explicit-method inventory row. A table that writes the method inside the route cell (`GET /path`) instead of a method column illustrates the page/API pairing and is not an inventory: its routes are inventoried by the section tables that define them. The one exception is the `Web action` table of the HTML action registry (the "Admin web actions" table and the feature contracts' web-action tables), whose first cell is `POST /path` by design: it is read by its `Web action` header, each row is an explicit-method PAGE-class action route (a `POST`, never in the page registry and never in OpenAPI), and its paired-API cell is compared with the API inventory. A route table in any other form is not a route inventory: a new template route is added to AI.md in this form, and nothing is copied into a project |
+| **Template route inventory** | The template leg of the drift test is read from the project's own `AI.md` at test time, deterministically: a template route is a row of a Markdown table whose header row has a path column (`Endpoint`, `Path`, `Route` or `API Route`) and a method column (`Method` or `Methods`), in any order and with any other columns (rows are read by those headers, never by column position): the path cell is exactly one backticked path starting with `/` (or with the leading `{base}` token of the Scoped Agents API table, which is expanded first) and the method cell lists one or more of the registrable HTTP methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`: the `Route` method set; `HEAD` is implied by every `GET` and `OPTIONS` is answered by the CORS middleware, so neither is ever a row of a template table, and a template row naming one is malformed; an IDEA.md `### API routes` row for a standards PROTOCOL route (WebDAV, CalDAV and the like) may also name `HEAD`, `OPTIONS` and the protocol's own methods (`PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`, `REPORT`, `SEARCH`, or any other token of capital ASCII letters the protocol defines), and the router leg then counts every such method the router registers EXPLICITLY on that path, while an implicit `HEAD` of a `GET` row and the CORS `OPTIONS` answer stay unlisted and uncounted) separated by `/` or `,` and nothing else (each method of the path is its own route; a restriction such as "GET for queries only" belongs in the description cell, never in the method cell), and the method is always explicit. A row of such a table (in AI.md or in an IDEA.md inventory) whose path cell is not exactly one backticked path, or whose method cell is empty or holds anything but that method list, is MALFORMED: the drift test fails on it, naming the file, the line and the cell, and never skips it silently. A table with a path column but no method column, such as the Unversioned API Exceptions table or a monitoring-endpoint summary, is descriptive and declares no route, even when a cell names several paths; every route such a table mentions has its own one-path, methoded row in a route table (the aliases, `/mcp`, every metrics path and the preferences and sync routes with their API mirrors do), and that row is what the drift test reads. The same holds for prose, response-shape tables, web-to-API pairing tables and other descriptive lists: they are descriptive, and the page-registry leg reads the methoded `GET` rows of PAGE-class routes and the frontend page-list rows (below). A methodless row outside the frontend page lists (an access table, an overview) never implies `GET` or any other method: the methods are those of the route's methoded row. The admin Metrics dashboard `GET /server/{admin_path}/metrics` is a PAGE of the admin panel, and its settings routes (`POST /server/{admin_path}/metrics`, `GET` and `PATCH /api/{api_version}/server/{admin_path}/metrics`) are ordinary admin routes, not INTERNAL metrics routes: INTERNAL covers only the scrape routes (`/server/metrics[/{service}]`, `/metrics[/{service}]` and their API forms). A row whose method cell is `ALL` and whose path ends in `/*` declares a PREFIX, not routes (the admin panel and admin API rows): the drift test does not expand it, the concrete routes under the prefix are the rows of the tables that define them (each with explicit methods), and the test requires at least one registered route under the prefix and every registered route under it to be such a row; `ALL` is valid only on a prefix row. Route classes: a row whose path starts with `/api/`, or is a root alias of an API route (`/mcp`), is an API route and is compared with all three legs (an INTERNAL path, below, is compared with the router and the inventory only, never with the OpenAPI leg); a non-`/api` path that the project lists under `### API routes` (a native or compatibility endpoint such as a short-link redirect `GET /{slug}`) is an API-class route by that listing, compared with the router and the inventory, and with the OpenAPI leg only when it has an OpenAPI operation, while a project path listed under `### Page routes` is PAGE-class and a project path listed in neither fails the drift test; every other row (`/`, `/server/healthz` and its root alias `/healthz` (the alias of the frontend handler, never of the API one), the Swagger and GraphiQL pages, the admin pages, the preferences forms) is a PAGE-class route, compared with the router's registered routes and, when it renders a page, with the page registry (an action route that only changes state, such as `GET /server/preferences/sync/import`, is a route but not a page and is never in the page registry), and expected in NONE of the OpenAPI document. INTERNAL is a class of path, not a marker on each row: every path of the INTERNAL services (metrics with its `/metrics`, `/api/metrics` and versioned aliases, the `/debug/*` routes and the local-CLI control routes;txt, GraphQL and MCP; an alias is its own row (a path cell never holds two paths); optional-segment brackets such as `/metrics[/{service}]` expand to two routes, the path without and the path with the bracketed segment. A row in a fenced code block or in a table introduced as an illustrative example (for example the generic REST row `/api/{api_version}/{resource}`) is not a template route. `{api_version}` is the API version in use, `{admin_path}` the configured admin path, a representation suffix (`.txt`) of an inventoried route is the same handler and is not inventoried by itself, with ONE exception: `/api/{api_version}/server/healthz.txt` has its own methoded `GET` row (probes, the Makefile and the E2E suite call that exact path), so it is an API route like any other row, a leading `{base}` (the Scoped Agents API table only) is replaced by the Base Route of each enabled scope (admin always, user with the optional Multi-User feature, org with the optional Organizations feature), any other `{name}` segment matches a path parameter. A row under a section marked OPTIONAL counts only when the project enables that feature (its `x-mounted-when` condition); root aliases are classified by the handler they invoke: `/healthz` is PAGE-class, while `/metrics` is INTERNAL; both are excluded from OpenAPI, and their mount condition is the `x-mounted-when` of the versioned API route they alias; a row whose description names its own condition (an alias that exists `when healthz.root.enabled is true`) is optional in the same way and carries that condition as its `x-mounted-when`. A row whose condition is IDEA.md (`only when IDEA.md defines organization billing`) is decided by the project's IDEA.md `### API routes` inventory: the route counts and must be mounted when that inventory lists it, and must not be mounted when it does not. The frontend page lists (`Path`/`Route` tables without a method column that list the web pages) and the static-file lists are the one methodless exception, read exactly this way: a row whose description restricts its methods (logout's "POST only") or says it is not a page (the SAML ACS and SLO protocol endpoints) has exactly the methods it names and is not a page; every other row is a page implying `GET` and `HEAD`, any other method its description mentions (a form's `POST`) needs its own explicit-method row, and the drift check requires its path in RouteRegistry and its rendered-page metadata in PageRegistry; the well-known support matrix follows the fixed method rule above. A methodless table is read only when it is a route table: a table of filesystem locations (a directory layout, the per-platform path tables, install and mount points; recognizable by a `Platform`, `OS`, `Placeholder`, `Gitignored`, `Present` or `Allowed` column, or by cells that begin with a directory placeholder such as `{config_dir}` or `{data_dir}`, with `~/` or `%`, or with an operating-system root such as `/etc`, `/var`, `/usr`, `/opt`, `/Library`, `/home`, `/srv`, `/run`, `/tmp` or `/data`) is not an inventory and is never compared with the RouteRegistry. A state-changing route never sits in a methodless table: it is an explicit-method row. Any additional method, including `POST`, is declared in an explicit-method inventory row. A table that writes the method inside the route cell (`GET /path`) instead of a method column illustrates the page/API pairing and is not an inventory: its routes are inventoried by the section tables that define them. The one exception is the `Web action` table of the HTML action registry (the "Admin web actions" table and the feature contracts' web-action tables), whose first cell is `POST /path` by design: it is read by its `Web action` header, each row is an explicit-method PAGE-class action route (a `POST`, never in the page registry and never in OpenAPI), and its paired-API cell is compared with the API inventory. A route table in any other form is not a route inventory: a new template route is added to AI.md in this form, and nothing is copied into a project |
 | **Match site theme** | Both UIs styled to match site theme (light/dark/auto) |
 | **Standardized locations** | ALWAYS `src/swagger/` and `src/graphql/` (NEVER in root `.`) |
 
@@ -21308,7 +20937,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 - Theme switching is synchronized across all components: the header toggle is a form POST that reloads the page without JavaScript, and `app.js` upgrades it to switch in place with no reload (one contract, "Theme Toggle")
 - BOTH light AND dark themes MUST be easy to read with no color conflicts
 - File locations: `src/swagger/theme.rs` and `src/graphql/theme.rs`
-- Every color below is the value of a `ThemePalette` role ("Unified Color Palette") or of a page-only role of `common.css` (hover, active, code and tint backgrounds, `on-error`; PART 16 → "CSS Variable Reference"; a card or secondary surface is the palette role `Surface` or `SurfaceAlt`), and the Rust palette is the source of truth for the palette roles: `common.css` carries the same literal values (a unit test asserts that every palette role equals its `common.css` token in both themes), the page-only roles live only in `common.css`, and the generated theme files (`swagger-theme.css`, `graphql-theme.css`) read `THEME_PALETTE_DARK` and `THEME_PALETTE_LIGHT` instead of defining their own hex values
+- Every color below is the value of a `ThemePalette` role ("Unified Color Palette") or of a page-only role of `common.css` (hover, active, code and tint backgrounds, `on-error`; PART 15 → "CSS Variable Reference"; a card or secondary surface is the palette role `Surface` or `SurfaceAlt`), and the Rust palette is the source of truth for the palette roles: `common.css` carries the same literal values (a unit test asserts that every palette role equals its `common.css` token in both themes), the page-only roles live only in `common.css`, and the generated theme files (`swagger-theme.css`, `graphql-theme.css`) read `THEME_PALETTE_DARK` and `THEME_PALETTE_LIGHT` instead of defining their own hex values
 - Any value in the examples below that is not exactly a palette role (for example `#959bad`, `#f1fa8c`, or a light-theme value that differs from `THEME_PALETTE_LIGHT`) is illustrative only: the real theme file takes the nearest role (`Border`, `Muted`, `Primary`, `Warning`) and never ships such a literal
 
 ---
@@ -21739,7 +21368,7 @@ For an IP-lookup service that means: a browser at `/` gets the HTML page, `curl 
 | **Credentials** | A target's credential (an API key, a developer key, a Bearer value or a password-like parameter, sent in a header, a query parameter or a form field) maps to THIS specification's token system: it carries one of our tokens, which is looked up, hashed, scoped, expired, rate-limited and audited like any canonical token. The layer has no credential store, token format or login of its own, and the credential is never logged or echoed |
 | **Pages** | A target's HTML page (a status page, a paste view) is delivered by the project's own page for that feature; where IDEA.md declares the target's page URL it is an alias of that page, and the target's markup is never reproduced |
 | **Exempt, because they are wire format** | The `{ "ok": ..., "data": ... }` envelope and the canonical error body (the target's native success and error shapes are returned), the versioned canonical path (the target's fixed path is used), CSRF (target clients are programs, not browsers posting forms), and the method semantics the target documents: a state-changing `GET` (a delete link, for example) is implemented as the target defines it, with the authorization, limits and audit event of the canonical delete |
-| **Everything else** | Applies unchanged: rate-limit classes, body-size limits, abuse detection, request logging, audit events, Tor parity and the privacy rules |
+| **Everything else** | Applies unchanged: rate-limit classes, body-size limits, abuse detection, request logging, audit events, and the privacy rules |
 
 The target's path is matched exactly as the target writes it, trailing slash included, and is never redirected by the trailing-slash normalization that applies to the project's own routes (a `POST` that is redirected loses its method and body). One exception: a target path that is only the trailing-slash form of a canonical route (a target's `GET /api/v1/` against the discovery root `/api/{api_version}`) is a collision, not a mount: the canonical `301` answers it and that target route is unsupported ("Collisions"), because a route this specification fixes is never changed. The selectors the project honors are the ones the target documents and IDEA.md lists; nothing is guessed from undocumented hints.
 
@@ -21970,7 +21599,7 @@ Need additional compatible endpoints?"
 | `/metrics[/{service}]` | GET | Bearer token (per service) | Root alias to `/server/metrics[/{service}]` when `metrics.root.enabled` is `true` (default true); same handler, never a redirect |
 | `/api/metrics[/{service}]` | GET | Bearer token (per service) | Metrics — direct alias for current `{api_version}` |
 | `/api/{api_version}` | GET | None | API root (no trailing slash; `/api/{api_version}/` redirects `301` to it): returns the identical `{"ok":true,"data":{...}}` envelope and `data` schema as `/api/autodiscover`, including `urls` as an array of public-origin strings |
-| `/api/autodiscover` | GET | None | Discovery document for API clients (non-versioned): `name`, `version`, `api`, `urls`, `onion` and `i2p` (only when exposed); on a Tor request `urls` is empty and `onion` is set only when `tor.expose` is `true`; `i2p` follows `i2p.expose` the same way; with exposure off the response carries no overlay address, on any request |
+| `/api/autodiscover` | GET | None | Discovery document for API clients (non-versioned): `name`, `version`, `api`, `urls` |
 | `/api/swagger` | GET | None | OpenAPI JSON spec — direct alias for current `{api_version}` |
 | `/api/graphql` | POST, GET | None | GraphQL queries — direct alias for current `{api_version}` (POST, and GET with `query` for queries only, exactly like the versioned route) |
 | `/api/mcp` | POST | Bearer (required) | MCP endpoint — direct alias for current `{api_version}`; same auth as the API |
@@ -22306,11 +21935,6 @@ DOMAIN=myapp.com,www.myapp.com,api.myapp.com
 DOMAIN=google.co.uk,www.google.co.uk
 ```
 
-**Do NOT set DOMAIN to overlay network addresses:**
-- `.onion`, `.i2p`, `.exit` - these are app-generated and managed
-- App handles overlay network registration/generation automatically
-- Overlay addresses shown separately in console (see below)
-
 **Rust Implementation:**
 ```rust
 // get_host_from_request - use this for request-time host resolution (preferred)
@@ -22378,9 +22002,6 @@ pub fn get_fqdn(project_name: &str, dev_mode: bool) -> String {
     if let Ok(domain) = std::env::var("DOMAIN") {
         for candidate in domain.split(',').filter_map(normalize_domain_entry) {
             let lower = candidate.to_lowercase();
-            if lower.ends_with(".onion") || lower.ends_with(".i2p") || lower.ends_with(".exit") {
-                continue; // Overlay hosts are app-managed, never DOMAIN values.
-            }
             if lower == "localhost" {
                 continue; // Never a value of {fqdn}; the next entry or source supplies it.
             }
@@ -22615,8 +22236,6 @@ pub fn is_dev_tld(host: &str, project_name: &str) -> bool {
 | Production mode | 🔒 | Mode indicator |
 | Development mode | 🔧 | Mode indicator |
 | Debugging | 🐛 | Debug flag active |
-| Tor/Onion | 🧅 | Overlay network |
-| I2P | 🔗 | Overlay network |
 | SSL/HTTPS | 🔐 | Secure connection |
 | HTTP | 🌐 | Non-secure connection |
 | IPv6 | 🌍 | Network address |
@@ -22758,14 +22377,12 @@ pub fn print(b: &Banner) {
 | 2 | `mode: {app_mode}` | Always; `{app_mode}` is `GetAppModeString()`: `production`, `development` or `debug`, with ` [debugging]` appended when debugging is on, never a separate line |
 | 3 | `running as: {user} {group}` | Always; the effective user and group the process that prints the banner runs as once startup's privilege handling is done: after the drop, or, when nothing drops (a non-root start, a Windows service account, the permanent-root exception), the identity it started with (the numeric ID when a name does not resolve; on Windows the account name and no group) |
 | 4 | `listening on: {global_ip}:{port}` | The server's global (public) address ("Public IP" refresh) when the listen scope admits it, otherwise its primary private address, and the bound port of its HTTP listener (the HTTPS listener in HTTPS-only mode), ONE line (an IPv6 literal in brackets); another protocol listener has its own row below, never a second `listening on` line; omitted when no global address is known |
-| 5 | `http://{onion_address}` | Only while the hidden service runs and its address is known |
-| 6 | `http://{i2p_address}` | Only while I2P runs and its address is known |
 | 7 | `smtp: {smtp_address}:{smtp_port}` | Only while the project's SMTP listener runs |
 | 8 | `{proto}://{fqdn}[:{port}]` | One line per clearnet URL, built like every other URL (the URL builder): the resolved `{fqdn}` (an IPv6 literal in brackets) with `:{port}` appended exactly when the active listener port is not the scheme's default (80 for `http`, 443 for `https`), never the raw bind address and never shortened to `:port` alone (the host is never dropped); with no resolved `{fqdn}` the line is omitted (the one startup WARN of the resolution order already says why) |
 | 9 | `token: {admin_token} (shown once)` | Only when THIS start generated `server.token` ("First-start disclosure"); in the small layout the value alone, without the `token: ` label and the note; inside the box, which is sized to its widest line, so the token is never wrapped or truncated; in the layouts without a box the renderer still never inserts a line break inside the token value (a terminal narrower than the line applies its own soft wrap, which does not change the copied text) |
 | 10 | `started on {startup_datetime}` | Always, in the one user-facing timestamp format (`%B %d, %Y at %H:%M:%S %Z`, `December 04, 2026 at 18:19:15 EST`), never another layout |
 
-The banner prints after every initialization step (directories, files, permissions, the privilege drop, listeners, overlays), as one write; on the console only the step 21 lines and work that finishes later follow it ("Banner order"). It is one box with no inner dividers; with color enabled each line carries its emoji and the box is colored, and under a non-empty `NO_COLOR` (or any Plain condition below) it is raw text, the same lines without emoji, color or box.
+The banner prints after every initialization step (directories, files, permissions, the privilege drop, listeners), as one write; on the console only the step 21 lines and work that finishes later follow it ("Banner order"). It is one box with no inner dividers; with color enabled each line carries its emoji and the box is colored, and under a non-empty `NO_COLOR` (or any Plain condition below) it is raw text, the same lines without emoji, color or box.
 
 Labels come from the i18n keys `cli.running_in_mode_label`, `cli.banner_running_as_label`, `cli.banner_listening_label`, `cli.banner_smtp_label`, `cli.banner_admin_token_label`, `cli.banner_shown_once`, `cli.banner_started_label`; the strings above are the `en` values, lowercase, each followed by `: ` where the table shows a colon.
 
@@ -22781,7 +22398,7 @@ Labels come from the i18n keys `cli.running_in_mode_label`, `cli.banner_running_
 
 The box is drawn only when it fits, so a border never wraps; a long URL in the other layouts wraps instead of being cut. **Resize (SIGWINCH):** the width is read at the moment the banner prints, the value the resize watcher keeps current ("Resize Handling": `SIGWINCH` on Unix, polling on Windows), so a resize before the banner takes effect; the banner is printed once and is never redrawn after a later resize.
 
-**Every binary that prints a banner uses this contract.** Only a headless or web-server start prints a startup banner (CLI, TUI and GUI print none, "Banner Package"), and it uses the four widths, the Plain rule, the box, the single write and the resize handling defined here. No binary prints ASCII art or a logo anywhere: not in a banner, a TUI header, `--version` or `--help`. Icons: 🚀 and 📦 on line 1, 🔒 (production) or 🔧 (development) on line 2, 🧅 Tor, 🔗 I2P, 📧 SMTP, 📡 Listening on, 👤 Running as, 🌐 each clearnet URL, 🔑 the admin token, ✅ Server started on. `--color` changes ANSI color only, never the layout.
+**Every binary that prints a banner uses this contract.** Only a headless or web-server start prints a startup banner (CLI, TUI and GUI print none, "Banner Package"), and it uses the four widths, the Plain rule, the box, the single write and the resize handling defined here. No binary prints ASCII art or a logo anywhere: not in a banner, a TUI header, `--version` or `--help`. Icons: 🚀 and 📦 on line 1, 🔒 (production) or 🔧 (development) on line 2, 📧 SMTP, 📡 Listening on, 👤 Running as, 🌐 each clearnet URL, 🔑 the admin token, ✅ Server started on. `--color` changes ANSI color only, never the layout.
 
 ```rust
 // src/server/banner.rs
@@ -22800,9 +22417,6 @@ pub struct ServerBannerInfo {
     pub startup_datetime: String,
     // resolved clearnet URLs, one URL line each
     pub urls: Vec<String>,
-    // full overlay URLs (http://….onion, http://….b32.i2p) and host:port; empty when not running
-    pub onion_url: String,
-    pub i2p_url: String,
     pub smtp_address: String,
     // the server.token generated by THIS start, empty otherwise (the one-time first-start disclosure)
     pub admin_token: String,
@@ -22824,12 +22438,6 @@ fn server_banner(info: &ServerBannerInfo) -> Banner {
     if !info.global_ip.is_empty() {
         let host = if info.global_ip.contains(':') { format!("[{}]", info.global_ip) } else { info.global_ip.clone() };
         lines.push(Line::new("📡", format!("{}: {}:{}", i18n::t("cli.banner_listening_label"), host, info.port)));
-    }
-    if !info.onion_url.is_empty() {
-        lines.push(Line::new("🧅", info.onion_url.clone()));
-    }
-    if !info.i2p_url.is_empty() {
-        lines.push(Line::new("🔗", info.i2p_url.clone()));
     }
     if !info.smtp_address.is_empty() {
         lines.push(Line::new("📧", format!("{}: {}", i18n::t("cli.banner_smtp_label"), info.smtp_address)));
@@ -23011,54 +22619,27 @@ format_url(host, 8080, false);
 format_url(host, 8443, true);
 ```
 
-**Overlay Network Protocol Rules (Tor, I2P, etc.):**
 
-| Network | Protocol | Certificate |
-|---------|----------|-------------|
-| Clearnet | HTTP/HTTPS (HTTPS-only on port 443) | rustls-acme or local |
-| Tor (.onion) | Always HTTP | None (TLS terminates in the Tor layer) |
-| I2P (.i2p) | Always HTTP | None (TLS terminates in the I2P layer) |
-
-**Rules:**
-- Overlay networks are ALWAYS `http://` regardless of clearnet configuration (see PART 12)
-- Clearnet HTTPS-only mode (port 443) does NOT propagate to overlays
-- Let's Encrypt doesn't support .onion/.i2p; the overlay layer already provides end-to-end encryption
-
-**Banner Examples:**
-
-| Clearnet Config | Tor URL | I2P URL |
-|-----------------|---------|---------|
-| `--port 8080` | `http://{onion_address}` | `http://{i2p_address}` |
-| `--port 443` | `http://{onion_address}` | `http://{i2p_address}` |
-| `--port 80,443` | `http://{onion_address}` | `http://{i2p_address}` |
-| `--port 8080,8443` | `http://{onion_address}` | `http://{i2p_address}` |
-
-**Why HTTP for overlays?**
-- Tor/I2P provide end-to-end encryption at the network layer
-- HTTPS adds overhead without additional security benefit
-
-**Footer timestamp format:** `%B %d, %Y at %H:%M:%S %Z` → `December 04, 2025 at 13:05:13 EST` is the ENGLISH form of the one user-facing timestamp contract, not a fixed layout: every user-facing timestamp (pages, footer, emails, TUI and CLI output) is rendered by the i18n date-time formatter with the locale's long date-time layout (`en`: `%B %d, %Y at %H:%M:%S %Z`; another language uses its own layout, month names and digits, "Time zone for formatting" and the locale-format table in PART 31), in the zone resolved per request (Tor `UTC`, else the server timezone: this template has no user accounts, so there is no user timezone); the CLI and TUI use the CLI's language and the zone of the machine they run on (`TZ` when set, else the operating-system zone). Every `%B %d, %Y at %H:%M:%S %Z` written elsewhere in this document means this `en` rendering. Use `%Y-%m-%dT%H:%M:%S%:z` (RFC 3339) only where machine-readability matters (API responses, logs, health endpoints)
+**Footer timestamp format:** `%B %d, %Y at %H:%M:%S %Z` → `December 04, 2025 at 13:05:13 EST` is the ENGLISH form of the one user-facing timestamp contract, not a fixed layout: every user-facing timestamp (pages, footer, emails, TUI and CLI output) is rendered by the i18n date-time formatter with the locale's long date-time layout (`en`: `%B %d, %Y at %H:%M:%S %Z`; another language uses its own layout, month names and digits, "Time zone for formatting" and the locale-format table in PART 31), in the zone resolved per request (the server timezone: this template has no user accounts, so there is no user timezone); the CLI and TUI use the CLI's language and the zone of the machine they run on (`TZ` when set, else the operating-system zone). Every `%B %d, %Y at %H:%M:%S %Z` written elsewhere in this document means this `en` rendering. Use `%Y-%m-%dT%H:%M:%S%:z` (RFC 3339) only where machine-readability matters (API responses, logs, health endpoints)
 
 **"Last update" MUST use build date, NEVER hardcoded.** Use `{build_datetime}` template variable which comes from `build_date()`, derived from `BUILD_EPOCH` (see "Embedded Build Info"). This ensures the footer always shows when the binary was built, not a static date in the source code.
 
 **⚠️ DYNAMIC WIDTH: Banner width adapts to terminal size at runtime. Examples below show ≥80 col format. See "Responsive Startup Banner" section for all size variants (<40, 40-59, 60-79, ≥80 cols).**
 
-**Example (every line: Tor, I2P, a clearnet URL and a first-start token):**
+**Example (every line: a clearnet URL and a first-start token):**
 ```
 ╭─────────────────────────────────────────────────────────╮
 │  🚀 {app_name}: {project_version}                        │
 │  🔒 mode: {app_mode}                                     │
 │  👤 running as: {user} {group}                           │
 │  📡 listening on: {global_ip}:{port}                     │
-│  🧅 http://{onion_address}                               │
-│  🔗 http://{i2p_address}                                 │
 │  🌐 {proto}://{fqdn}                                     │
 │  🔑 token: {admin_token} (shown once)                    │
 │  ✅ started on {startup_datetime}                        │
 ╰─────────────────────────────────────────────────────────╯
 ```
 
-**Example (production on a non-default port, no overlays, no new token):**
+**Example (production on a non-default port, no new token):**
 ```
 ╭─────────────────────────────────────────────────────────╮
 │  🚀 {app_name}: {project_version}                        │
@@ -23115,7 +22696,6 @@ Setup URL: {url}/server/{admin_path}/setup
 🔧 mode: development [debugging]
 👤 running as: {user} {group}
 📡 listening on: {global_ip}:{port}
-🧅 http://{onion_address}
 🌐 {proto}://{fqdn}:{port}
 ✅ started on {startup_datetime}
 ```
@@ -23133,7 +22713,6 @@ Setup URL: {url}/server/{admin_path}/setup
 mode: production
 running as: {user} {group}
 listening on: {global_ip}:{port}
-http://{onion_address}
 {proto}://{fqdn}
 token: {admin_token} (shown once)
 started on {startup_datetime}
@@ -23292,7 +22871,7 @@ Startup (for configured FQDN)
 | A form | "Form Layout & Action Rows", "Form Validation", "Buttons" (Submit Button Behavior) |
 | Feedback, confirmation, loading and empty screens | "Toast vs Modal: When to Use Which", "Modals", "Empty States", "Component State Matrix (REQUIRED)" |
 | Search, filters, results, paging, tags, stats, progress | "Shared Patterns: Search, Results, Pagination, Stats, Tags, Progress" |
-| Showing data | "Data Display Patterns" (key-value lists, tables, cards), "Status & Badge Elements", "Code Elements", "Long Strings (IPv6, Tor, Tokens, Hashes)" |
+| Showing data | "Data Display Patterns" (key-value lists, tables, cards), "Status & Badge Elements", "Code Elements", "Long Strings (IPv6, Tokens, Hashes)" |
 | Colors, icons, motion | "Themes (NON-NEGOTIABLE - PROJECT-WIDE)", "Themes, direction, motion and contrast", "Icons and SVG (every SVG has a size)" |
 | Wording, numbers, dates, sizes | "Human-Readable Values (Frontend)" and PART 26 (I18N & A11Y) |
 | Behavior without JavaScript | "HTML5 & CSS Over JavaScript", "No JavaScript-Disabled Broken State" |
@@ -23764,15 +23343,13 @@ fi
 | **Touch Targets** | Minimum 44x44px | Standard sizing | Standard sizing |
 | **Font Size** | Base 16px minimum | Base 16px | Base 16px |
 
-### Long Strings (IPv6, Tor, Tokens, Hashes)
+### Long Strings (IPv6, Tokens, Hashes)
 
 **Long unbreakable strings WILL break mobile layouts if not handled properly.**
 
 | String Type | Example Length | Example |
 |-------------|----------------|---------|
 | IPv6 address | 39 chars | `2001:0db8:85a3:0000:0000:8a2e:0370:7334` |
-| Tor v3 .onion | 62 chars | `duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion` |
-| I2P .b32.i2p | 60 chars | `ukeu3k5oycgaauneqgtnvselmt4yemvoilkln7jpvamvfx7dnkdq.b32.i2p` |
 | API token | 36 chars | `own_EXAMPLE1234567890abcdefghij...` |
 | SHA-256 hash | 64 chars | `e3b0c44298fc1c149afbf4c8996fb924...` |
 | UUID | 36 chars | `550e8400-e29b-41d4-a716-446655440000` |
@@ -23805,8 +23382,6 @@ fi
 **Adjacent copy button → single-line scroll-box, never wrap** (the copy button is the intended way to get the value, so hiding overflow behind a scroll costs nothing and keeps the pill from inflating to multiple lines):
 
 ```css
-.onion-address,
-.i2p-address,
 .copy-value {
   display: inline-block;
   max-width: 100%;
@@ -23832,7 +23407,6 @@ Apply `.copy-value` to any other long-string element (setup token, API token, se
 | Context | CSS Class | Behavior |
 |---------|-----------|----------|
 | Inline display, no copy button (tables, lists) | `.long-string` | Word-break to wrap |
-| Onion / I2P address (always has a copy button) | `.onion-address` / `.i2p-address` | Single-line scroll, never wrap |
 | Any other value with an adjacent copy button | `.copy-value` | Single-line scroll, never wrap |
 | Code blocks | `.code-block` | Horizontal scroll |
 | Copy-friendly fields with no copy button | `.monospace-data` | Word-break + select all |
@@ -23872,20 +23446,6 @@ body {
 }
 
 /* An address row is ONE line: the icon link on the left, the address, then the copy button; a long address wraps inside itself, never the icon above it */
-.site-footer .footer-onion,
-.site-footer .footer-i2p {
-  display: flex;
-  flex-wrap: nowrap;
-  justify-content: center;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.site-footer .footer-onion code,
-.site-footer .footer-i2p code {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 
 @media (min-width: 768px) {
   .site-footer {
@@ -23911,13 +23471,13 @@ body {
 | **Readable measure** | Prose max `72ch`; form columns by intent ("Forms are sized by intent": `--container-xs` for a credential form), centered |
 | **Side columns keep their token width** | An aside or options column is the fixed `--container-aside` (`--container-aside-xl` from `xl`) width and the main column takes the rest (`minmax(0, 1fr)`); a page never splits its content into equal halves, percentages or `1fr 1fr`, and a data table never gets less width than its labels need. The layout test at 1024, 1200 and 1440 px asserts that the aside's computed width equals its token |
 | **Labels never break inside a word** | A label cell (`th`, `dt`, a form `label`, a tile caption) has `overflow-wrap: normal` and `word-break: normal`, wraps only at spaces and is at least `min(8rem, 100%)` wide, never wider than its container, so at 320 px and 200% text size a caption narrows to its card and wraps at spaces instead of overflowing (the key column of a key-value table is `width: max-content` up to `14rem`); a VALUE cell (an IP address, hash, token, URL) is the one that breaks (`.long-string`). A label split as "Decima" / "l" or "Longitu" / "de" is a defect, and the test asserts no label word is split |
-| **A command block wraps at spaces** | A shell command in a `.code-block` (a `curl` line) uses `.code-content--wrap` (`white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: visible`) so it wraps at spaces instead of clipping behind a scroll bar, and its Copy button stays at the end of the first line; a single unbroken token (a hash, an onion address) keeps the horizontal scroll of `.code-content` |
+| **A command block wraps at spaces** | A shell command in a `.code-block` (a `curl` line) uses `.code-content--wrap` (`white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: visible`) so it wraps at spaces instead of clipping behind a scroll bar, and its Copy button stays at the end of the first line; a single unbroken token (a hash) keeps the horizontal scroll of `.code-content` |
 | **Typography** | Base 16 px, line-height 1.5, a heading scale via CSS variables, `0.875rem` monospace for tokens and code, `font-size >= 16px` on inputs (iOS zoom) |
 | **Contrast and focus** | Text 4.5:1 and UI parts 3:1 in BOTH themes (text in the error color uses `--color-error-text`, and text on an error fill uses `--color-on-error`, which is dark on the dark theme's `#ffb3b3`; both are measured by the conformance test); visible `:focus-visible` ring; `prefers-reduced-motion` honored |
 | **Opaque surfaces** | Modals, drawers, dropdowns and popovers have solid backgrounds; page content never shows through |
 | **No overlap, no touching** | No two text-bearing or interactive elements overlap; boxes may intersect only for an intended overlay (modal, drawer, toast, popover, a badge on a tile). Sibling cards and sections are separated by `--space-6`, form groups by `--space-4`, and a button row is followed by `--space-6`: two adjacent blocks with a gap of 0 are a defect |
 | **Controls render as designed** | A custom control (toggle, tile picker, segmented control, custom select) renders every part at its declared size and inside its container; no absolutely positioned part (a thumb, a check mark, a badge) overlaps the control's own label. Every `[role="switch"]`, `[role="radio"]` and `[role="tab"]` has a visible, non-collapsed visual and a hit area of at least 44 x 44 px |
-| **No raw keys or placeholders** | Visible text never matches a translation-key shape (`^([a-z_][a-z0-9_]*\.)+[a-z_][a-z0-9_]*$`; a valid `.onion` or `.b32.i2p` hostname, a host name, a file name or a URL is data, not a key, and is exempt when it is rendered in a `<code>` element or carries the `literal` marker) and never contains `undefined`, `null`, `NaN`, `[object Object]`, `{{`, `}}` or `TODO` |
+| **No raw keys or placeholders** | Visible text never matches a translation-key shape (`^([a-z_][a-z0-9_]*\.)+[a-z_][a-z0-9_]*$`; a a host name, a file name or a URL is data, not a key, and is exempt when it is rendered in a `<code>` element or carries the `literal` marker) and never contains `undefined`, `null`, `NaN`, `[object Object]`, `{{`, `}}` or `TODO` |
 | **Clickable looks clickable** | A link in running text is underlined or otherwise distinguishable beyond color; a link list entry (hub, nav, table action) shows an underline or a chevron; every interactive element has hover and `:focus-visible` states; a disabled control looks disabled and says why (help text or `title`) |
 | **One alignment per column** | Headings, labels, descriptions and controls of a column share one start edge and are start-aligned (`text-align: start`); centered text is for hero blocks, empty states and the footer only. A centered paragraph inside a left-aligned card is a defect |
 | **Icons are sized** | Every `<svg>` is sized by the base rule or a size class ("Icons and SVG"); none renders larger than `--icon-hero` unless it is an `.illustration`; the main content (the form or result the page exists for) starts within the first viewport |
@@ -23929,7 +23489,7 @@ body {
 |------|--------|
 | **Viewports (CSS px)** | 320x640, 375x812, 390x844, both sides of every named breakpoint (639 and 640, 767 and 768, 1023 and 1024, 1279 and 1280), 768x1024 (tablet portrait), 820x1180, 1024x768 (tablet landscape), 1280x800, 1440x900, 1920x1080 |
 | **Themes / direction** | dark, light, auto; LTR and RTL (Arabic) |
-| **Stress content** | 200% text zoom, the longest realistic values (62-char `.onion`, 64-char token, 64-char name, long translations), 0 / 1 / 25 list items |
+| **Stress content** | 200% text zoom, the longest realistic values (64-char token, 64-char name, long translations), 0 / 1 / 25 list items |
 | **States** | empty, loading, error, success flash, disabled, JavaScript off |
 | **Pass criteria** | No horizontal scroll; nothing clipped or overlapping; every target >= 44x44 px (below `md`; an `sm` control at `md` and up is at least 24x24 px); no empty or unlabeled control; no heading repeated; screenshot looks intentional at every viewport |
 
@@ -23989,8 +23549,6 @@ code {
 
 ```html
 <div class="code-block">
-  <code class="code-content">abc123xyz789.onion</code>
-  <button type="button" class="copy-btn" data-js-copy data-copy="abc123xyz789.onion" data-copied-label="Copied!" aria-label="Copy to clipboard">
     <span class="copy-icon">📋</span>
     <span class="copy-text" aria-live="polite">Copy</span>
   </button>
@@ -24114,7 +23672,6 @@ document.addEventListener('click', function(e) {
 
 | Content Type | Copy Button? | Reason |
 |--------------|--------------|--------|
-| Tor .onion addresses | **Yes** | Long, complex, users need to copy |
 | API tokens | **Yes** | Users need to paste elsewhere |
 | Node URLs | **Yes** | Users may need to copy for config |
 | Git clone URLs | **Yes** | Users copy to terminal |
@@ -24258,13 +23815,6 @@ document.addEventListener('click', function(e) {
   <dt>⏱️ Uptime</dt>
   <dd>2 days 5 hours</dd>
 
-  <dt>🧅 Tor Address</dt>
-  <dd>
-    <div class="code-block">
-      <code class="code-content">abc123xyz789.onion</code>
-      <button class="copy-btn" data-js-copy data-copy="abc123xyz789.onion">📋</button>
-    </div>
-  </dd>
 </dl>
 ```
 
@@ -24401,23 +23951,6 @@ document.addEventListener('click', function(e) {
 <ul class="feature-list">
   <li class="feature-enabled">📡 Metrics</li>
   <li class="feature-enabled">🔔 Webhooks</li>
-  <li class="feature-enabled">
-    🧅 Tor:
-    <span class="status status-ok">✅ healthy</span>
-    <div class="code-block">
-      <code class="code-content">abc123xyz789.onion</code>
-      <button class="copy-btn" data-js-copy data-copy="abc123xyz789.onion">📋</button>
-    </div>
-  </li>
-  <!-- I2P row mirrors Tor exactly — only rendered when features.i2p.enabled -->
-  <li class="feature-enabled">
-    🔗 I2P:
-    <span class="status status-ok">✅ healthy</span>
-    <div class="code-block">
-      <code class="code-content">abc123xyz789.b32.i2p</code>
-      <button class="copy-btn" data-js-copy data-copy="abc123xyz789.b32.i2p">📋</button>
-    </div>
-  </li>
   <li class="feature-enabled">📊 GeoIP (always active)</li>
 </ul>
 ```
@@ -24450,7 +23983,6 @@ document.addEventListener('click', function(e) {
     gap: 0.5rem 1.5rem;
   }
 
-  /* A row with sub-content (like the Tor address) takes the full width; it is matched by :has() on the cataloged row classes, never by an extra class */
   .feature-enabled:has(.code-block),
   .feature-disabled:has(.code-block) {
     flex-basis: 100%;
@@ -24837,7 +24369,7 @@ The viewport matrix of "Layout Integrity & Polish Contract (REQUIRED)" gains the
 
 | Rule | Detail |
 |------|--------|
-| **No key-shaped text, ever** | Visible text never matches `^([a-z_][a-z0-9_]*\.)+[a-z_][a-z0-9_]*$`, never starts with a section prefix followed by `.` and a name, and never holds `undefined`, `null`, `NaN`, `{{` or `[object`. This covers page titles, panel titles, labels, buttons, `title` and `aria-label` values. **The one exception** is a literal value of "What stays untranslated" (a host name such as `example.onion`, a file name such as `security.txt`, a protocol name, a config key, a URL): it is shown inside `<code>` or an element with `translate="no"`, and the check skips those elements; the same text outside them fails |
+| **No key-shaped text, ever** | Visible text never matches `^([a-z_][a-z0-9_]*\.)+[a-z_][a-z0-9_]*$`, never starts with a section prefix followed by `.` and a name, and never holds `undefined`, `null`, `NaN`, `{{` or `[object`. This covers page titles, panel titles, labels, buttons, `title` and `aria-label` values. **The one exception** is a literal value of "What stays untranslated" (a host name such as `example.com`, a file name such as `security.txt`, a protocol name, a config key, a URL): it is shown inside `<code>` or an element with `translate="no"`, and the check skips those elements; the same text outside them fails |
 | **A missing translation is a failure, not a fallback to the key** | A lookup that finds no string in the active locale uses the default locale's text; one that finds none there fails the test run and logs ONE error per key. `make test` also checks that every translation key used by a template or a handler exists in the default locale file |
 | **Icon-only controls are named** | Every control without visible text has an `aria-label` and a `title`; a control whose name is empty fails |
 | **One name per control** | Two controls on a page never share the same accessible name unless they act on different items and name the item |
@@ -24995,7 +24527,7 @@ No other stylesheet is written by hand: a project never adds a file per page. Th
 | Modal, popover | `.modal`, `.modal-header`, `.modal-body`, `.modal-actions` on a `<dialog>` (a MODAL) or on a `[popover]` element (a NON-modal popover only) | none | none | `[open]`, `:popover-open` |
 | Table | `.table-wrapper`, `.data-table` | none | `sm` | `[aria-sort]` |
 | Navigation | `.nav-links`, `.nav-link`, and the drawer: `.nav-panel`, `.nav-toggle`, `.nav-overlay`, `.nav-checkbox`, `.nav-close` | none | none | `[aria-current]`, `[aria-expanded]` |
-| Header, footer | `.site-header`, `.site-brand`, `.site-header-actions`, `.site-header-link`, `.site-footer`, `.footer-onion`, `.footer-i2p` | none | none | none |
+| Header, footer | `.site-header`, `.site-brand`, `.site-header-actions`, `.site-header-link`, `.site-footer` | none | none | none |
 | Hub list | `.hub-list`, `.hub-item`, `.hub-link`, `.hub-icon` (optional), `.hub-title`, `.hub-desc` (a card that links nowhere, such as a feature card, is the same `.hub-link` on a `<div>`) | none | none | `:focus-visible` |
 | Search form | `.search-form`, `.search-form-row` ("Shared Patterns") | `--lead` (centered in a page lead) | none (its controls keep their own sizes) | the submit states of "Submit Button Behavior" |
 | Filter bar | `.filter-bar`, `.filter-bar-field`, `.filter-bar-toggle` (the closed `<details>` below `md`) | none | none | none |
@@ -25149,7 +24681,7 @@ No other stylesheet is written by hand: a project never adds a file per page. Th
 | Menus | `.menu` (the `<details>` overflow menu of per-item actions), `.dropdown`, `.dropdown-content` | Per-item actions and CSS-First Patterns |
 | Status | `.status`, `.status-ok`, `.status-info`, `.status-warning`, `.status-error`, `.status-neutral`, `.status-banner`, `.status-text`, `.spinner`, `.auto-refresh`, `.status-icon` (the icon span inside a `.status` or a status banner) | Status and health sections |
 | Command block | `.code-content--wrap` (the modifier of `.code-content` for a shell command: `white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: visible`) | "Layout Integrity & Polish Contract" |
-| Code and copy | `.code-block`, `.code-content`, `.code-block-multi`, `.code-header`, `.code-lang`, `.copy-btn` (state `.is-copied`), `.copy-icon`, `.copy-text`, `.copy-value`, `.long-string`, `.onion-address`, `.i2p-address`, `.monospace-data`, `.ip-address`, `.uuid`, `.api-token`, `.hash` | Code Elements, Long Strings and URL Lists sections |
+| Code and copy | `.code-block`, `.code-content`, `.code-block-multi`, `.code-header`, `.code-lang`, `.copy-btn` (state `.is-copied`), `.copy-icon`, `.copy-text`, `.copy-value`, `.long-string`, `.monospace-data`, `.ip-address`, `.uuid`, `.api-token`, `.hash` | Code Elements, Long Strings and URL Lists sections |
 | Stats and lists | `.feature-list`, `.feature-enabled`, `.feature-disabled` | Feature Lists section (the health page) |
 | Admin shell | `.topbar`, `.sidebar`, `.admin-footer`, `.dropdown-item`, `.notification-bell`, `.profile-menu`, `.avatar`, `.admin-footer-content`, `.admin-footer-separator`, `.profile-button`, `.profile-dropdown`, `.dropdown-divider`, `.status-indicator` | Admin panel section |
 | Theme toggle | `.theme-toggle-form`, `.theme-button` | Header and Preferences sections |
@@ -27838,7 +27370,7 @@ Screenshots are optional. Include screenshot files only when `manifest.json` ref
 
 ## Unified Response Format
 
-**Every JSON response for an API route (`/api/**`), and every JSON response to an `Accept: application/json` request on a frontend route, uses this exact format. Simple to parse everywhere.** The only exceptions: health endpoints return the bare health object (PART 13); compatibility-layer routes return the target service's native body and error shape (PART 13 -> "External API Compatibility"); a route declared `Binary` returns its own bytes and `Content-Type`; the MCP endpoints (PART 14 -> "MCP") answer with JSON-RPC 2.0 objects, keeping the canonical error body only for a request that cannot be parsed as JSON-RPC; the GraphQL endpoint (`/api/{api_version}/server/graphql` and its alias) answers with the standard GraphQL response map, never the envelope: success is `{"data": {...}}`; an execution error is `{"data": null or partial, "errors": [{"message": ..., "extensions": {"code": ...}}]}` with HTTP `200`; a request that fails before execution (`401`, `429`, malformed JSON body) keeps the canonical error body and its HTTP status; and HTML pages, plain text, CLI output and webhook bodies follow their own sections and are never enveloped.
+**Every JSON response for an API route (`/api/**`), and every JSON response to an `Accept: application/json` request on a frontend route, uses this exact format. Simple to parse everywhere.** The only exceptions: health endpoints return the bare health object (PART 13); compatibility-layer routes return the target service's native body and error shape (PART 13 -> "External API Compatibility"); a route declared `Binary` returns its own bytes and `Content-Type`; the MCP endpoints (PART 11 -> "MCP") answer with JSON-RPC 2.0 objects, keeping the canonical error body only for a request that cannot be parsed as JSON-RPC; the GraphQL endpoint (`/api/{api_version}/server/graphql` and its alias) answers with the standard GraphQL response map, never the envelope: success is `{"data": {...}}`; an execution error is `{"data": null or partial, "errors": [{"message": ..., "extensions": {"code": ...}}]}` with HTTP `200`; a request that fails before execution (`401`, `429`, malformed JSON body) keeps the canonical error body and its HTTP status; and HTML pages, plain text, CLI output and webhook bodies follow their own sections and are never enveloped.
 
 ### Success Response
 
@@ -28071,7 +27603,6 @@ pub struct Route {
     pub auth: Auth,
     // Listed in llms.txt and Swagger (public and authenticated routes; never operator-only or service ones; the build-time OpenAPI superset still holds such an API route, marked `x-listed: false`, so the drift test sees it, while the served OpenAPI document and Swagger UI drop it). Listed does NOT limit MCP: the MCP tool list is generated for every route the caller's token may call, never the service routes, the setup routes, the `Signed` routes and the routes with `internal` set
     pub listed: bool,
-    // Internal (visibility only): in neither llms.txt, Swagger, GraphQL nor MCP, whatever listed and auth say. Set for the debug routes, the metrics routes and the local-CLI control routes (a local-CLI control route is internal; the admin Tor and I2P routes are not); it says nothing about whether the route is mounted
     pub internal: bool,
     // None means always mounted; otherwise this stable config predicate also becomes OpenAPI x-mounted-when.
     pub mounted_when: Option<&'static str>,
@@ -28360,7 +27891,6 @@ src/server/templates/
 │   │   ├── nav_drawer.html  # The mobile nav drawer (the same links), rendered after the footer
 │   │   ├── actions_guest.html  # Header actions while signed out: preferences link, theme toggle
 │   │   ├── actions_user.html   # Header actions while signed in: notification bell, profile menu, theme toggle (only with sign-in for non-admins)
-│   │   └── footer.html      # Footer links, onion and I2P address, version, last update
 │   ├── account/            # Only when the project has Regular User accounts
 │   │   └── subnav.html      # Account section navigation (Profile, Settings, Tokens, Organizations)
 │   └── admin/              # Only when the project has an admin panel
@@ -28742,7 +28272,7 @@ src/server/static/
 
 ### JavaScript Rules
 
-A Copy control may, only after a direct user gesture, read the value already rendered as visible DOM text and pass it directly to the clipboard API. One rule for every Copy control ("Copyable value"): a non-credential value (a URL, an onion address, a command) may also carry the same text in `data-copy`, which the control reads first; a credential (token, key, password, secret) never does, and its Copy control reads only the visible text of its paired `.copy-value`. This does not permit storing, logging, transmitting, or placing a credential in attributes, URLs, Web Storage, IndexedDB, or network requests; manual selection and copy remains available without JavaScript.
+A Copy control may, only after a direct user gesture, read the value already rendered as visible DOM text and pass it directly to the clipboard API. One rule for every Copy control ("Copyable value"): a non-credential value (a URL, a command) may also carry the same text in `data-copy`, which the control reads first; a credential (token, key, password, secret) never does, and its Copy control reads only the visible text of its paired `.copy-value`. This does not permit storing, logging, transmitting, or placing a credential in attributes, URLs, Web Storage, IndexedDB, or network requests; manual selection and copy remains available without JavaScript.
 
 | Rule | Description |
 |------|-------------|
@@ -29273,7 +28803,6 @@ Projects can create additional partials for functionality unique to that applica
 | `airport-card.html` | airports | Airport info display card |
 | `joke-card.html` | jokes | Joke display with copy button |
 | `map.html` | airports | Embedded map component |
-| `passphrase-generator.html` | wordList | Generator form and output |
 | `geoip-result.html` | airports | GeoIP lookup result display |
 | `code-block.html` | gitignore | Syntax-highlighted code display |
 | `pagination.html` | any | Reusable pagination controls |
@@ -29775,7 +29304,7 @@ web:
 | **Defaults** | No branding key set means the built-in defaults (the title is `{project_name}`); the first run seeds only `APPLICATION_NAME` and `APPLICATION_TAGLINE` when they are set (init-only) |
 | **Writes** | The admin panel, the setup flow and `--admin config set branding.*` write each key to the file that supplies it (`server.yml` when only the default applies), changing only that key and keeping the file's comments (PART 5 → "Configuration Files"). An operator may also edit by hand; the file watcher applies the change |
 | **Images** | `logo`, `favicon` and `seo.og_image` take an `https://` URL, a `data:` URI or a file name in `{data_dir}/assets/` ("Image Files"); empty means the embedded default |
-| **SEO tags** | `{canonical_url}` is `seo.canonical` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is ignored and the next lower layer applies (PART 5 → "Invalid → default") |
+| **SEO tags** | `{canonical_url}` is `seo.canonical` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is ignored and the next lower layer applies (PART 12 → "Invalid → default") |
 | **Accent** | `web.ui.accent` is a 6-digit hex color (`#RRGGBB`), the base of `--color-primary` (links, buttons, focus ring) and of its `--color-primary-bg` tint. No single color reaches 4.5:1 against both a dark and a light background, so the server derives one color per theme: the base itself when it already reaches 4.5:1 against that theme's `--color-bg` (`#282a36` dark, `#ffffff` light), otherwise the same hue and saturation with the lightness moved (up on dark, down on light) in 1% steps until it does. `--color-primary-bg` is that color at 15% alpha (dark) or 12% (light). A value that is not valid hex is ignored, the built-in color is used, and one warning names the key. The server emits the result in `/static/css/runtime.css`, the one generated runtime stylesheet (layer `tokens`, linked right after `common.css`; never an inline style, CSP), setting the variables for the dark default (`:root`), for `html.theme-light` and, inside `@media (prefers-color-scheme: light)`, for `html.theme-auto`. The file is ALWAYS generated and linked, because it also carries the toast durations (`--toast-duration`, `--toast-duration-warning`); with no valid `web.ui.accent` it simply has no accent rules and the built-in color applies |
 | **Sync** | Only SERVER syncs branding (Cluster Mode, as shared keys); this template has no sync, so the files on this instance are the only copy |
 
@@ -29817,7 +29346,7 @@ branding:
 | **Links** | A body MUST NOT link `/server/contact` (PART 15 → "Who can reach the form"). Scripts, styles, forms and frames are stripped by the sanitizer |
 | **Limits** | At most 256 KiB per body. A larger body, an unknown `format` or any other unusable value is ignored, one warning names the key, and the built-in content is used (the "Invalid → default" rule, PART 5) |
 | **Rendering** | One helper returns the final, sanitized, language-resolved HTML: `operator_html(lang: &str, name: &str) -> String` (already sanitized, so the Askama template prints it with `|safe`), where `name` is `header`, `about`, `privacy`, `terms` or `footer`. It returns an empty string when there is no usable entry, and then the built-in content applies. Every template calls it. The only other readers are the JSON responses that carry the content itself (`/api/{api_version}/server/about` and `/api/{api_version}/server/terms`): each calls the source helper `operator_source(lang: &str, name: &str) -> Option<(String, &'static str)>`, which returns the language-resolved body after placeholder substitution as written (not sanitized or rendered: the client renders it), with its configured `format` (`md`, `html` or `txt`; the JSON field names them `markdown`, `html` and `text`), and `None` when there is no usable entry, then the built-in text applies. The JSON `privacy` response (`/api/{api_version}/server/privacy`) carries only the sanitized extension, as its `extension` field from `operator_html(lang, "privacy")` (empty when there is none), and never the source. No other handler reads the configuration itself |
-| **Overlay hosts** | Bodies are served as written, except that an external clearnet link in a body renders as plain text on a `.onion` or `.i2p` host (relative links and links to the same overlay address stay links; PART 12 → "Third-party and user-authored links"). The other Tor and I2P privacy rules apply to built-in content only, so an operator must not put clearnet identity (names, addresses, images, scripts) into a body that is also shown on `.onion` or `.i2p` |
+| **Overlay hosts** | Bodies are served as written, except that an external clearnet link in a body renders as plain text. |
 
 **Admin panel (SERVER and HYBRID, when the project implements it):** the Pages editors (About, Privacy, Terms) and the footer editor write these keys to the file that supplies them (PART 5 → "Configuration Files"); there is no separate content file, "Reset to default" removes the entry (the footer editor has its own `footer` page and API, never the pages routes: no `pages/{page}` route accepts `footer`), and a new entry is written as `md` (`html` for header and footer).
 
@@ -30077,7 +29606,7 @@ seo:
 | `/sitemap.xml` | GET | The sitemap, or the sitemap index above 50,000 URLs |
 | `/sitemap-{n}.xml` | GET | File `{n}` of a split sitemap |
 
-**Absolute URLs (sitemap, feeds, `robots.txt`):** every URL these files emit is ABSOLUTE and built per request with `BuildURL(r, path)`, that is `{proto}://{fqdn}[:{port}]/path`, resolved from the request context (PART 8 → "Resolution Order"). In these files `{app_url}` means exactly that value. Never relative paths, never a value cached at startup: `<loc>`, feed `<link>`, `<id>`, `rel="self"`, `<guid>` permalinks and the `Sitemap:` line must match the host and scheme the client used, as accepted by PART 8 → "Resolution Order" (a `.onion` request gets `.onion` URLs; an unlisted `Host` is replaced by the primary `DOMAIN` entry).
+**Absolute URLs (sitemap, feeds, `robots.txt`):** every URL these files emit is ABSOLUTE and built per request with `BuildURL(r, path)`, that is `{proto}://{fqdn}[:{port}]/path`, resolved from the request context (PART 8 → "Resolution Order"). In these files `{app_url}` means exactly that value. Never relative paths, never a value cached at startup: `<loc>`, feed `<link>`, `<id>`, `rel="self"`, `<guid>` permalinks and the `Sitemap:` line must match the host and scheme the client used, as accepted by PART 8 → "Resolution Order" (an unlisted `Host` is replaced by the primary `DOMAIN` entry).
 
 ### Feeds (/feed.xml and /rss.xml)
 
@@ -30786,30 +30315,12 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 | `{project_org}` | Organization name |
 | `{project_version}` | Application version |
 | `{build_datetime}` | Build date/time (`%B %d, %Y at %H:%M:%S %Z`) |
-| `{onion_address}` | Public Tor `.onion` address (present only when Tor is enabled and running, an address is published, and `tor.expose` is `true`; empty otherwise) |
-| `{i2p_address}` | I2P `.b32.i2p` address (only when I2P is enabled, running, and an address is published; empty otherwise) |
 
 ### Default Application Footer (Always Shown)
 
 ```html
 <footer class="site-footer">
-  <!-- Public onion address: tor_expose mirrors tor.expose and must be true -->
-  {% if tor_enabled && tor_running && tor_expose && !onion_address.is_empty() %}
-  <p class="footer-onion">
-    <a href="/server/help#tor-access" aria-label="Tor Support">🧅</a>
-    <code class="onion-address">{onion_address}</code>
-    <button type="button" class="copy-btn" data-js-copy data-copy="{onion_address}" aria-live="polite" aria-label="Copy onion address">📋</button>
-  </p>
-  {% endif %}
 
-  <!-- I2P address (only shown if I2P is enabled, running, a .b32.i2p address is published and `i2p.expose` is true: `i2p_expose` mirrors `i2p.expose`) -->
-  {% if i2p_enabled && i2p_running && i2p_expose && !i2p_address.is_empty() %}
-  <p class="footer-i2p">
-    <a href="/server/help#i2p-access" aria-label="I2P Support">🔗</a>
-    <code class="i2p-address">{i2p_address}</code>
-    <button type="button" class="copy-btn" data-js-copy data-copy="{i2p_address}" aria-live="polite" aria-label="Copy I2P address">📋</button>
-  </p>
-  {% endif %}
 
   <!-- Standard page links -->
   <p>
@@ -30844,7 +30355,7 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 </footer>
 ```
 
-**No `<br />` spacers between rows** — rows are consecutive `<p>` elements; vertical rhythm comes from CSS (`footer p { margin: 0.25rem 0; }`), kept tight. Row order is fixed: onion address (Tor only) → I2P address (I2P only) → page links → branding → last update. A disabled feature drops its row entirely without leaving a gap. **An address row is one line in the reading direction:** the icon link (🧅 or 🔗) is the FIRST item, to the left of the address in a left-to-right language (to the right in a right-to-left one), the address follows and the copy button is last; the icon is never stacked above the address at any width, and a long address wraps inside its own `<code>` element (the CSS above).
+**No `<br />` spacers between rows** — rows are consecutive `<p>` elements; vertical rhythm comes from CSS (`footer p { margin: 0.25rem 0; }`), kept tight. Row order is fixed: page links → branding → last update. A disabled feature drops its row entirely without leaving a gap. **An address row is one line in the reading direction:** the icon link (🧅 or 🔗) is the FIRST item, to the left of the address in a left-to-right language (to the right in a right-to-left one), the address follows and the copy button is last; the icon is never stacked above the address at any width, and a long address wraps inside its own `<code>` element (the CSS above).
 
 ### Default Admin Footer (Admin Panel)
 
@@ -31635,11 +31146,6 @@ Language is detected automatically and changed in Preferences. It is never a hea
 
 **GeoIP attribution content above is canonical — see PART 18: GEOIP → "License & Attribution" for the source of these notices; do not let this copy drift if that section is ever updated.**
 
-**Note:** Tor address is NOT shown here. Tor access is available via:
-- **Footer**: "Tor Support" link → `/server/help#tor-access` (shown when Tor is enabled)
-- **Footer**: "I2P Support" link → `/server/help#i2p-access` (shown under the footer's I2P row condition: enabled, running, an address and `i2p.expose` true)
-- **`/server/help`**: Tor Access section with .onion address, copy button, and setup instructions
-- **`/server/healthz`**: Tor status and .onion address (technical/status view)
 
 ### /server/privacy
 
@@ -31868,7 +31374,6 @@ Language is detected automatically and changed in Preferences. It is never a hea
   {% endif %}
 
   <!-- Operator extension (branding.content.privacy): sanitized, appended before Contact -->
-  {% if !extension.is_empty() %}<section id="operator-extension">{{ extension|safe }}</section>{% endif %}
 
   <!-- Contact -->
   <section id="contact">
@@ -32049,20 +31554,19 @@ When the project implements the admin panel (PART 28) these are editable at `/se
 | **Forbidden** | A link to `/server/contact` anywhere else: header, navigation, footer, home, about, help, privacy, DPO, terms, error and maintenance pages, `sitemap.xml`, feeds, `llms.txt` and every email or notification template. A page that must point people to a reporting channel (the privacy page, the DPO page) links to `/server/security`, never to the form |
 | **Indexing** | The form pages are served with `X-Robots-Tag: noindex, nofollow` and `<meta name="robots" content="noindex,nofollow">`, and `sitemap.xml` never lists the route. `robots.txt` gets no `Disallow` line for it, because that line would advertise the path |
 | **Switch** | `page.contact.enabled: false` turns the form off: `GET` and `POST` return `404`, and the form `Contact:` line leaves `security.txt` (the GitHub and `mailto:` lines stay) |
-| **Link rule** | In `abuse`, `dmca` and `privacy` submissions a link is accepted ONLY when its host is `{fqdn}` (the request's resolved fqdn, PART 8 → "Resolution Order"), a host in the `DOMAIN` list, or the Tor or I2P host that served the request. Any other host rejects the submission as `content`. A link in Name or Subject is always rejected. `security` submissions are not restricted, because a vulnerability report cites CVEs, proofs of concept and third-party pages |
+| **Link rule** | In `abuse`, `dmca` and `privacy` submissions a link is accepted ONLY when its host is `{fqdn}` (the request's resolved fqdn, PART 8 → "Resolution Order"), a host in the `DOMAIN` list,. Any other host rejects the submission as `content`. A link in Name or Subject is always rejected. `security` submissions are not restricted, because a vulnerability report cites CVEs, proofs of concept and third-party pages |
 
 #### Captcha providers (`page.contact.captcha`)
 
 | Value | Behavior |
 |-------|----------|
-| `simple` (default) | Built-in, self-hosted challenge: no third party, no keys, works over Tor and with JavaScript disabled. The server generates a question and stores only the hashed answer; each challenge is single-use, expires after 10 minutes and is rate-limited |
+| `simple` (default) | Built-in, self-hosted challenge: no third party, no keys, works with JavaScript disabled. The server generates a question and stores only the hashed answer; each challenge is single-use, expires after 10 minutes and is rate-limited |
 | `recaptcha` | Google reCAPTCHA v2 checkbox. Needs `page.contact.captcha_site_key` (public, rendered in the page) and `page.contact.captcha_secret_key` (server-side only, kept in `secrets.yml` like every secret, never returned in a response or written to a log). The server verifies by POSTing `secret`, `response` and `remoteip` to `https://www.google.com/recaptcha/api/siteverify` and accepts only `"success": true`; the widget needs JavaScript, so the no-JavaScript fallback below applies |
 | `hcaptcha` | hCaptcha. Same two keys; verified by POSTing `secret` and `response` to `https://api.hcaptcha.com/siteverify` and accepting only `"success": true`; the widget needs JavaScript, so the no-JavaScript fallback below applies |
 
 - **Validation:** `recaptcha` or `hcaptcha` with an empty site key or secret key is an invalid value under "Invalid → default" (PART 12): the server logs ONE warning that names the missing key, uses `simple`, and starts normally; the keys are ignored for `simple`
 - **Fail closed:** if the provider cannot be reached, the submission is rejected with a retryable error — never accepted unverified
 - **CSP:** only the selected provider's hosts are added to `script-src`, `frame-src` and `connect-src` (for example `https://www.google.com/recaptcha/` and `https://www.gstatic.com/recaptcha/`, or `https://hcaptcha.com` and `https://*.hcaptcha.com`)
-- **Tor and I2P:** requests served through the onion or I2P address always use `simple`, whatever `captcha` is set to — clearnet providers are never called from there (PART 16 → Tor). The same challenge protects the security-report form
 
 #### No-JavaScript fallback and the simple challenge
 
@@ -32077,7 +31581,7 @@ When the project implements the admin panel (PART 28) these are editable at `/se
 
 | Rule | Detail |
 |------|--------|
-| Question | Plain text only, never an image or audio, so screen readers, text browsers and Tor Browser at its strictest level all work. A short arithmetic question (two integers from 1 to 20 joined by `+` or `-`, never a negative result) phrased through the translation keys of the visitor's language; the answer is always an integer written in digits |
+| Question | Plain text only, never an image or audio, so screen readers, text browsers and browsers at their strictest level all work. A short arithmetic question (two integers from 1 to 20 joined by `+` or `-`, never a negative result) phrased through the translation keys of the visitor's language; the answer is always an integer written in digits |
 | Answer check | The submitted answer is trimmed, then compared in constant time against the stored hash. The answer itself is never stored or logged |
 | Storage | Table `captcha_challenges` in the application database (idempotent startup schema), shown below |
 | Lifetime | Single-use and valid for 10 minutes. A challenge is deleted when it is used or when it expires (the `token_cleanup` task removes the leftovers) |
@@ -32097,13 +31601,13 @@ CREATE INDEX IF NOT EXISTS idx_captcha_challenges_expires ON captcha_challenges(
 
 All thresholds named below (`per_ip`, `per_email`, `global`, `window`, `reject_markup`, `strikes`, `ban_hours`, `duplicate_window_hours`, the fill-time and review-time minimums and maximums, the honeypot, the link limit and the blocked word and domain rules) are FIXED values with the defaults stated here, not settings; the contact page settings are `page.contact.enabled`, the captcha keys and `success_message`.
 
-**Antispam is layered, runs on the server, needs no JavaScript and no third party by default (the optional `recaptcha` and `hcaptcha` providers are the one explicit, opt-in exception: they need a third party and JavaScript, and are never offered on a Tor or I2P request), and runs BEFORE anything is delivered. The layers run cheapest first, and the first one that rejects ends the request.**
+**Antispam is layered, runs on the server, needs no JavaScript and no third party by default (the optional `recaptcha` and `hcaptcha` providers are the one explicit, opt-in exception: they need a third party and JavaScript), and runs BEFORE anything is delivered. The layers run cheapest first, and the first one that rejects ends the request.**
 
 | # | Layer | Rule | On failure |
 |---|-------|------|------------|
 | 1 | Shape | Body at most 256 KiB (security mode alone allows about 40,000 characters, and the confirm step repeats every field), every required field present (an optional field, an unchecked checkbox or `step` may be absent: absent text counts as empty, an absent checkbox as false, an absent `step` as `submit`), no unknown fields, valid UTF-8, no control characters (CR, LF, NUL included) in `name`, `email` and `subject`, no bidirectional-override or zero-width characters in any field, and `email` is ONE address (no comma, semicolon or angle-bracket list). **Origin check** (HTML form posts only, not the JSON API): a present `Origin` (or, when it is absent, `Referer`) must be this site's own origin, a present `Sec-Fetch-Site` must be `same-origin`, and a post that carries none of the three is rejected, because a script that posts without a browser sends none of them | `VALIDATION_FAILED` (`422`) on the field; an origin failure returns the generic message "Please submit the form from this site" |
 | 2 | Honeypot | The hidden field `website` is rendered off-screen (absolute position far outside the viewport, not `display:none`), with `tabindex="-1"`, `autocomplete="off"`, `aria-hidden="true"` and a label "Leave this field empty". This exact pattern is WCAG-conformant and is the one sanctioned honeypot: `tabindex="-1"` takes the input out of the keyboard sequence, so axe-core's `aria-hidden-focus` rule passes it: its checks `focusable-disabled` and `focusable-not-tabbable` examine only the TABBABLE descendants of the `aria-hidden` element, and an input with `tabindex="-1"` is not tabbable (axe-core `lib/checks/keyboard/`). The field never takes `disabled`, which would drop it from the submission. **Test contract:** an accessibility scan of the page (axe-core or equivalent, where the project runs one) scans the form WITH the honeypot and never excludes it, and the page conformance test asserts the exact pattern: the field is inside an `aria-hidden="true"` element, carries `tabindex="-1"` and `autocomplete="off"`, has no `disabled`, and no other focusable element sits inside that `aria-hidden` element. A person never fills it; many bots fill every field | SILENT DROP: nothing is ever delivered and the block is logged, and the visitor sees no difference from a genuine submission at either step: step 1 renders the normal review (the review token carries flag `d`), and step 2 returns the normal success response |
-| 3 | Fill time | `form_token` is `{issued_at}.{nonce}.{hex HMAC-SHA256}` over `contact-form\|{issued_at}\|{nonce}` (a random 128-bit nonce) keyed with `installation_secret`: issuing it writes nothing to the database, and it is issued on every render and every `GET`. A submission is accepted only when the token verifies, its age is between `min_fill_seconds` and `max_age_seconds`, and its nonce is unused. The first submission that presents a valid token records the nonce in a bounded in-memory set (50,000 entries, each dropped when its token expires), and every response to that submission carries a fresh token; a reused token is a replay. The set is per node and a restart clears it, so a replay can succeed at most once per node, which the rate limits bound. The token is not bound to an IP address (Tor and mobile clients change it) | Too fast, missing, invalid, expired or already used: `VALIDATION_FAILED` (`422`) on `form_token` with the message "Please wait a moment and submit again", and a fresh token in the response |
+| 3 | Fill time | `form_token` is `{issued_at}.{nonce}.{hex HMAC-SHA256}` over `contact-form\|{issued_at}\|{nonce}` (a random 128-bit nonce) keyed with `installation_secret`: issuing it writes nothing to the database, and it is issued on every render and every `GET`. A submission is accepted only when the token verifies, its age is between `min_fill_seconds` and `max_age_seconds`, and its nonce is unused. The first submission that presents a valid token records the nonce in a bounded in-memory set (50,000 entries, each dropped when its token expires), and every response to that submission carries a fresh token; a reused token is a replay. The set is per node and a restart clears it, so a replay can succeed at most once per node, which the rate limits bound. The token is not bound to an IP address (mobile clients change it) | Too fast, missing, invalid, expired or already used: `VALIDATION_FAILED` (`422`) on `form_token` with the message "Please wait a moment and submit again", and a fresh token in the response |
 | 4 | Captcha | The existing proof ("No-JavaScript fallback and the simple challenge") | `VALIDATION_FAILED` on `captcha` |
 | 5 | Rate limits | Accepted submissions are counted per client IP (`per_ip`), per sender email, lowercased (`per_email`) and in total (`global`) inside `window`. The counters live in memory and are not written to the database per request. These limits come in ADDITION to the general limits of PART 12. **Strikes:** a rejection or silent drop by layer 2, 4, 6 or 7, an origin failure or a replayed token is a strike against the client IP, counted ONCE per submission at the step that detects it (a flagged review that is then confirmed does not count again at step 2); `strikes` strikes inside `window` ban that IP from the form for `ban_hours` (kept in memory, so a bot that keeps probing stops costing work, and a restart clears it) | `429` with `Retry-After` when a limit is exceeded or the IP is banned; nothing is delivered. A strike changes no response: the layer that rejected the request answers as its own row says |
 | 6 | Content rules | Applies to `abuse`, `dmca` and `privacy`, not to `security`. The form is plain text, so with `reject_markup` (default on) ANY markup in a field is rejected: an HTML tag (`<x`, `</x`, `<!`), an HTML entity that decodes to `<` or `>`, or BBCode (`[url`, `[img`, `[b]`, `[/`). Links: none in `name` or `subject`; elsewhere a link (a `scheme://` URL, a `www.` host, or a bare `domain.tld` token; the domain part of an email address is not a link) is accepted only when its host passes the link rule in "Who can reach the form", and at most `max_links` of them. For `abuse` and `dmca` the Reported URL must name a real location: its path is matched against this app's own router (nothing is fetched) and is rejected when it is `/` or the bare host, the report form itself, an `/api/*` or `/server/{admin_path}` route, or matches no route; when the matched route serves a project resource, the project's own existence check must pass as well | `VALIDATION_FAILED` with the generic message "Your message could not be sent": the response NEVER says which rule matched |
@@ -32119,7 +31623,7 @@ All thresholds named below (`per_ip`, `per_email`, `global`, `window`, `reject_m
 
 **Review token:** `{issued_at}.{nonce}.{flags}.{hex HMAC-SHA256}` over `contact-review\|{issued_at}\|{nonce}\|{flags}\|{SHA-256 of the normalized fields}` keyed with `installation_secret`. It is stateless, so any node can verify it, and because it covers a hash of every field, nothing can be changed between the two steps. It is accepted only when its age is between `review_min_seconds` and `review_max_seconds`, its nonce is unused (single-use, same bounded in-memory set), and `confirmed` is true; anything else re-renders the review with a fresh token and the message "Please read the details and confirm". `flags` carries `d` when step 1 hit the honeypot: the review still renders exactly as normal, and step 2 returns the normal success response and delivers nothing.
 
-**The review** shows the email address in large text, the Type and the Subject, a required checkbox "This email address is correct, and this is a genuine report, not an advertisement, a solicitation or spam", a Confirm button and an Edit button. It is drawn as a modal-style panel in pure CSS (a fixed, centered card over the dimmed page, theme variables only, no JavaScript and no `<dialog>` API), so it works with JavaScript off and over Tor. It is a real server step, not a client-side dialog: a bot that never renders the page still has to make the second call, with a valid token, after `review_min_seconds`.
+**The review** shows the email address in large text, the Type and the Subject, a required checkbox "This email address is correct, and this is a genuine report, not an advertisement, a solicitation or spam", a Confirm button and an Edit button. It is drawn as a modal-style panel in pure CSS (a fixed, centered card over the dimmed page, theme variables only, no JavaScript and no `<dialog>` API), so it works with JavaScript off. It is a real server step, not a client-side dialog: a bot that never renders the page still has to make the second call, with a valid token, after `review_min_seconds`.
 
 **JSON API:** the first `POST` returns `{"ok": true, "data": {"review": {"type", "email", "subject"}, "review_token", "confirm_after_seconds"}}` and delivers nothing; the second repeats every field with `review_token` and `"confirmed": true`.
 
@@ -32129,7 +31633,6 @@ All thresholds named below (`per_ip`, `per_email`, `global`, `window`, `reject_m
 - The message is sent as plain text. Submitted values are never placed in a header, never interpreted as HTML, and the subject is prefixed `[{app_name} contact]`.
 - Contact form: exactly ONE email per accepted submission, and NEVER an automatic reply to the submitter (it would turn the form into a mail relay and cause backscatter). The security-report form is the single documented exception (see below).
 
-**Onion and I2P requests:** every visitor arrives from the local tunnel address, so the per-IP limit would throttle all of them as one client. There, `per_ip` and the strike ban are not applied; `per_email` and `global` are, and the simple captcha is always required (as above).
 
 **Visibility:** every rejection and silent drop logs ONE line `contact.spam_blocked` with `reason` (`shape`, `honeypot`, `fill_time`, `captcha`, `rate_ip`, `rate_email`, `rate_global`, `content`, `markup`, `duplicate`, `banned`, `origin`, `replay`, `review`) and the client IP, NEVER the submitted name, email, subject or message. The counter `contact_blocked_total{reason}` is exported (PART 21).
 
@@ -32148,8 +31651,6 @@ All thresholds named below (`per_ip`, `per_email`, `global`, `window`, `reject_m
 | Install the app | The dedicated `#install` card (why install, static steps per browser, one install button revealed only when the browser supports it); the only place install wording or an install control may appear, see "Install Action" |
 | More help | The `More help` card links every registered help page (`/server/help/mcp` and the project's own pages), see "Preferences and Help Hubs" |
 | API Documentation | Links to Swagger (`/server/docs/swagger`) and GraphQL (`/server/docs/graphql`); the MCP help page is linked once, by the "More help" card (the registry rule), never repeated here — UIs fetch from the versioned `/api/{api_version}/server/swagger` and `/api/{api_version}/server/graphql` routes |
-| Tor Access | Public Tor access instructions and address; shown only when Tor is enabled, running, an address is published, and `tor.expose` is `true` |
-| I2P Access | How to access via I2P (only shown if I2P enabled and running) |
 | FAQ | Frequently asked questions |
 | Troubleshooting | Common issues and solutions |
 
@@ -32240,62 +31741,6 @@ curl -H "Accept: application/xml" https://jokes.example.com/api/v1/joke</code></
     <li><a href="/server/docs/graphql">GraphiQL</a> - Interactive GraphQL explorer</li>
   </ul>
 </div>
-```
-
-**Tor Access section (public; only shown when Tor is enabled and running, an address is published, and `tor.expose` is `true`):**
-```html
-{% if tor_enabled && tor_running && tor_expose && !onion_address.is_empty() %}
-<section id="tor-access" class="tor-access">
-  <h3>Tor Access</h3>
-  <p>This application is available as a Tor hidden service for enhanced privacy.</p>
-
-  <h4>Onion Address</h4>
-  <div class="code-block">
-    <code class="code-content">{{ onion_address }}</code>
-    <button type="button" class="copy-btn" data-js-copy data-copy="{{ onion_address }}" aria-label="Copy to clipboard" data-copied-label="Copied!">
-      <span class="copy-icon">📋</span>
-      <span class="copy-text" aria-live="polite">Copy</span>
-    </button>
-  </div>
-
-  <h4>How to Connect</h4>
-  <ol>
-    <li>Download <a href="https://www.torproject.org/download/" target="_blank" rel="noopener">Tor Browser</a></li>
-    <li>Open Tor Browser and wait for it to connect</li>
-    <li>Copy the onion address above and paste it into the Tor Browser address bar</li>
-  </ol>
-
-  <p class="text-muted">Using Tor provides additional privacy by hiding your IP address and encrypting your connection through the Tor network.</p>
-</section>
-{% endif %}
-```
-
-**I2P Access section (only shown if I2P is enabled, running, a `.b32.i2p` address is published and `i2p.expose` is `true`, the same condition as the footer row):**
-```html
-{% if i2p_enabled && i2p_running && i2p_expose && !i2p_address.is_empty() %}
-<section id="i2p-access" class="i2p-access">
-  <h3>I2P Access</h3>
-  <p>This application is available as an I2P eepsite for enhanced privacy.</p>
-
-  <h4>I2P Address</h4>
-  <div class="code-block">
-    <code class="code-content">{{ i2p_address }}</code>
-    <button type="button" class="copy-btn" data-js-copy data-copy="{{ i2p_address }}" aria-label="Copy to clipboard" data-copied-label="Copied!">
-      <span class="copy-icon">📋</span>
-      <span class="copy-text" aria-live="polite">Copy</span>
-    </button>
-  </div>
-
-  <h4>How to Connect</h4>
-  <ol>
-    <li>Install <a href="https://geti2p.net/en/download" target="_blank" rel="noopener">I2P</a> or <a href="https://i2pd.website/" target="_blank" rel="noopener">i2pd</a> and wait for it to integrate with the network</li>
-    <li>Configure your browser to use the I2P HTTP proxy (default <code>127.0.0.1:4444</code>)</li>
-    <li>Copy the <code>.b32.i2p</code> address above and paste it into your browser address bar</li>
-  </ol>
-
-  <p class="text-muted">Using I2P provides additional privacy by routing your connection through the I2P network. Eepsites are served over <code>http://</code> — the I2P tunnel provides the transport encryption, so no TLS certificate is used.</p>
-</section>
-{% endif %}
 ```
 
 **⚠️ REMINDER: All content sections MUST be populated from IDEA.md - see sourcing rules above.**
@@ -32662,7 +32107,7 @@ notify:
 | `scheduler_error` | Scheduled task failed | ✗ |
 | `startup` | Application started (`events.startup`) | ✗ |
 | `shutdown` | Application stopped (`events.shutdown`) | ✗ |
-| `disk_low` | Disk space low (PART 17 → "Disk Space Low") | ✗ |
+| `disk_low` | Disk space low (PART 16 → "Disk Space Low") | ✗ |
 | `database_error` | Database connection problem (PART 16 → "Database Connection Problem") | ✗ |
 | `database_recovered` | The remote database is back and the local mirror's writes are synced (PART 8 → "Local SQLite Mirror") | ✗ |
 | `update_available` | New eligible release detected (`update_check` task) | ✗ |
@@ -32753,10 +32198,6 @@ Time: {timestamp}
 | `{app_name}` | Application name/title |
 | `{app_url}` | Application URL (full FQDN, e.g., `https://api.example.com`) |
 | `{fqdn}` | Server FQDN only (e.g., `api.example.com`) |
-| `{onion_url}` | Tor .onion full URL (e.g., `http://abc...xyz.onion`) |
-| `{onion_address}` | Tor .onion address only (e.g., `abc...xyz.onion`) |
-| `{i2p_url}` | I2P full URL (e.g., `http://abc...xyz.b32.i2p`) |
-| `{i2p_address}` | I2P address only (e.g., `abc...xyz.b32.i2p`) |
 | `{notification_reply_to}` | Reply-To address from `notify.email.reply_to` |
 | `{timestamp}` | Current date/time |
 | `{year}` | Current year |
@@ -33116,7 +32557,6 @@ Every row of this table is a BLOCKING error: the template is not loaded (the emb
 | Database connection issue | ERROR | ✓ | Critical warning |
 | Disk space low | WARN | ✓ | System warning |
 | GeoIP database outdated | WARN | ✗ | Update needed |
-| Tor address ready | INFO | ✗ | Onion address generated |
 
 ### Lifecycle Notifications (startup and shutdown)
 
@@ -33380,19 +32820,17 @@ Every project MUST include these scheduled tasks:
 | `disk_check` | Every 5 minutes | Disk space low check (PART 16 → "Disk Space Low") | Yes |
 | `healthcheck_self` | Every 5 minutes | Self-health verification | No |
 | `health_probe` | Every 30 seconds (`@every 30s`) | Refresh the cached core health probes behind `checks.*` (the 30-second refresh of "Health Checks"; the `healthcheck_self` task is the separate 5-minute end-to-end self-request) | No |
-| `tor_health` | Every 10 minutes | Check Tor connectivity, restart if needed | No (when Tor installed) |
-| `i2p_health` | Every 10 minutes | Check I2P provider, restart if needed | No (only when I2P is enabled: the resolved `i2p.enabled`) |
 
 ### Scheduler Behavior Rules
 
 | Rule | Behavior |
 |------|----------|
-| **Mode-bound tasks** | Any task for a feature that is off (`tor_health` without Tor, `i2p_health` without I2P) is NOT registered: it never runs and never logs. |
+| **Mode-bound tasks** | Any task for a feature that is off is NOT registered: it never runs and never logs. |
 | **Run logging** | A successful run is logged at DEBUG; a failed run at WARN (ERROR when its retries are exhausted). A task that runs more often than every 5 minutes (`notification_queue`, project pollers) never logs success above DEBUG. Startup logs ONE INFO line listing the registered tasks |
 | **Timezone** | `scheduler.timezone` is an IANA name. The binary embeds the zone database (Go: `import _ "time/tzdata"` or the `timetzdata` build tag; Rust: `jiff` with its `tzdb-bundle-always` feature), so a scratch or minimal image works without tzdata files. An unknown name logs ONE warning that names the key and the default, and the default is used; if the default itself cannot load, the scheduler uses `UTC` and the warning says so. A message such as `invalid scheduler.timezone "X", using default "X"` is a bug |
 | **DST** | Cron expressions are evaluated in that timezone. A local time that does not exist (the spring-forward gap) runs once at the first valid instant after the gap; a local time that occurs twice (the autumn overlap) runs once, at its first occurrence. `@every` and UTC schedules are unaffected |
-| **Task deadline** | Every run has a deadline, `scheduler.{id}.timeout`, and the default is the SMALLER of `1h` and half the gap between the task's runs (never below 10 seconds): `tor_health` and `i2p_health` (every 10 minutes) get 5 minutes, `health_probe` (every 30 seconds) 15 seconds, `token_cleanup` (every 15 minutes) 7 minutes 30 seconds; a daily or weekly task such as a backup or a dataset refresh keeps `1h`, and a project task that needs longer sets the key. When the deadline passes, the run's context is cancelled, the run is recorded `failed` with the error `task exceeded its {timeout} deadline` (the configured value), and the lock is released at once (the lease only covers a node that died). A task never waits longer than its own interval, so a task that hangs cannot hide for an hour |
-| **Calls inside a task** | Every network, process and database call a task makes takes the run's context AND has its own timeout shorter than the deadline (a dial, a probe and a health request at most 30 seconds each; a restart waits for its readiness check for at most the bootstrap time of its service; `tor_health` and `i2p_health` ask the service manager for the restart and return, and never wait for the manager's own restart backoff). A task that ends only because its deadline passed has a missing call timeout: that is a defect of the task, not of the deadline |
+| **Task deadline** | Every run has a deadline, `scheduler.{id}.timeout`, and the default is the SMALLER of `1h` and half the gap between the task's runs (never below 10 seconds): `health_probe` (every 30 seconds) 15 seconds, `token_cleanup` (every 15 minutes) 7 minutes 30 seconds; a daily or weekly task such as a backup or a dataset refresh keeps `1h`, and a project task that needs longer sets the key. When the deadline passes, the run's context is cancelled, the run is recorded `failed` with the error `task exceeded its {timeout} deadline` (the configured value), and the lock is released at once (the lease only covers a node that died). A task never waits longer than its own interval, so a task that hangs cannot hide for an hour |
+| **Calls inside a task** | Every network, process and database call a task makes takes the run's context AND has its own timeout shorter than the deadline (a dial, a probe and a health request at most 30 seconds each; a restart waits for its readiness check for at most the bootstrap time of its service. A task that ends only because its deadline passed has a missing call timeout: that is a defect of the task, not of the deadline |
 | **Directories** | A task uses only directories that startup created (step 8b, or step 9 in user mode: the config, data, cache, `{cache_dir}/tmp/`, log and backup directories and the dataset directories under `{data_dir}/security/`), so a task never needs `$HOME`, `$TMPDIR` or the working directory. A task creates only the per-item children of such a directory (a certificate directory per host, a dated archive) and removes only what it created; when a directory startup created is missing, the run fails naming the path and the next start recreates it, and the run never falls back to another location |
 | **Overlap** | A task that is still running when its next run is due is not started again: that occurrence is recorded `skipped` (DEBUG, no email) and the next occurrence after the running one finishes fires on its normal time. |
 
@@ -33484,11 +32922,6 @@ scheduler:
     schedule: "@every 5m"
     enabled: true
 
-  # Every 10 minutes (only runs if Tor installed)
-  tor_health:
-    schedule: "@every 10m"
-    enabled: true
-        # The task restarts Tor itself when it is unhealthy (not configurable)
 ```
 
 **Randomized start time.** The built-in tasks that download from a third party (`geoip_update`, `blocklist_update`, `cve_update`, `update_check`) have no fixed default time: on many applications of one server, one address, a fixed time sends every request at once. At first run (and whenever its `schedule` key is missing) the server picks for EACH of them its own random minute from 03:00 to 05:59 with a cryptographic random source and saves it as that task's `schedule` (a missing key in `server.yml`, as the random port is saved; a former fixed default in the file that supplies it, by "Where a change is written") (`geoip_update` stays weekly on Sunday, the others daily), so it survives restarts and the admin can see and change it. The one-time configuration migration replaces a former fixed default (`0 3 * * 0`, `0 4 * * *`, `0 5 * * *`, `0 6 * * *` on its own task) with a random one; any other value is the operator's and stays.
@@ -33761,7 +33194,6 @@ GeoIP is always active and has no enable/disable setting. Its databases are NEVE
 |------|--------|
 | **Never sole gate** | Country / ASN / city signals can raise risk score, trigger MFA, lower rate-limit thresholds, or feed audit logs — they MUST NOT be the only thing standing between an attacker and a resource. |
 | **Always alongside, not instead of** | The country check runs after the blocklist and the rate limiter and before authentication (PART 5 → "Middleware Order", positions 6–8 then 9). It only denies; it never replaces authentication or authorization for any request that passes it. |
-| **VPN / proxy / Tor caveat** | Country data is trivially bypassed via VPN, residential proxy, or Tor. Treat any blocking decision based on country as advisory, not authoritative. |
 | **GeoIP-only auth is forbidden** | "Allow if country = US" is not authentication. The operator token and owner tokens are still required regardless of source country. |
 | **Failure mode** | If a GeoIP database is missing, stale, or the lookup fails, the request MUST be processed by the rest of the pipeline normally (fail-open for GeoIP, fail-closed for real auth). Never block a request because a GeoIP lookup errored. **Stale:** a database is stale when its own `{data_dir}/security/geoip/{database}.last_updated` marker is older than 21 days (three missed weekly runs); a stale database keeps being used and only its `geoip_{database}` health check is `degraded`. |
 | **Private/internal IPs** | RFC 1918 / RFC 4193 / loopback addresses are never looked up or country-blocked, and are not `UNKNOWN`: no GeoIP rule, `unknown_behavior` and `content_restrictions.UNKNOWN` included, applies to them. |
@@ -33823,11 +33255,8 @@ geoip:
   # Allowlisted IPs (security.allowlist) always bypass country blocking.
   deny_countries: []
   allow_countries: []
-  # allow or block a request whose lookup finds no country, and a request on the onion address; both default to allow, even when allow_countries is set
   unknown_behavior: allow
-  tor_behavior: allow
   # Map ISO country code to stable content IDs restricted there. Each ID is `{resource_type}:{canonical_id}`, where resource_type is a lowercase registered public resource type and canonical_id is the immutable, URL-independent primary key. Reserved keys
-  # UNKNOWN and TOR explicitly target unlocated and Tor requests. Empty means none.
   content_restrictions: {}
 
   # Named, operator-authored country lists for reuse across allow/deny
@@ -33841,8 +33270,7 @@ geoip:
 | `geoip.deny_countries` | ISO 3166-1 alpha-2 codes to block; all others allowed |
 | `geoip.allow_countries` | ISO 3166-1 alpha-2 codes to allow exclusively; wins if both lists are set |
 | `geoip.unknown_behavior` | `allow` (default) or `block` when location is unknown |
-| `geoip.tor_behavior` | `allow` (default) or `block` for Tor requests, classified only by "Tor Request Detection" (the `Host` matches `tor.onion_address`); a clearnet request from a Tor exit node is a clearnet request and this key never applies to it |
-| `geoip.content_restrictions` | Map country code (or `UNKNOWN`/`TOR`) to restricted content IDs; empty by default |
+| `geoip.content_restrictions` | Map country code (or `UNKNOWN`) to restricted content IDs; empty by default |
 | `geoip.presets` | Named operator-authored country lists (`name -> []code`), for reuse; empty by default — see Country Blocking Presets |
 
 **Built in:** GeoIP is always active. The ASN, Country and City databases and their directory (`{data_dir}/security/geoip`) are constants and are never written to `server.yml`. Country and content rules are operator-defined; no regulatory list is bundled.
@@ -33860,11 +33288,9 @@ geoip:
 - ISO 3166-1 alpha-2 country codes only (2 letters, uppercase)
 - Allowlisted IPs (`security.allowlist`) always bypass country blocking
 - Country blocking requires the Country database; if it is missing (not downloaded yet), country blocking is skipped with a logged warning (fail-open per the risk-signal rule above)
-- `TOR` uses the same detection rule as "Tor Request Detection": after trusted proxy resolution, the request Host must match the runtime `tor.onion_address` read from the active hidden service. If that address is unset, the request is not classified as Tor. Never infer Tor from a client IP, exit-node IP, or untrusted forwarded header. For clearnet requests, GeoIP uses the trusted client IP resolved by Client IP Detection; a missing, invalid or unresolvable address maps to `UNKNOWN`; a private or internal address is not classified at all (next note).
-- Tor traffic is unrestricted unless an operator explicitly configures a Tor rule; never infer a visitor's location from the exit node
 - Private/internal IPs (RFC 1918, RFC 4193, loopback) are never looked up or country-blocked, and no GeoIP rule applies to them: not `unknown_behavior` and not `content_restrictions.UNKNOWN`, because they are not `UNKNOWN`
 
-**Restriction defaults and precedence:** `unknown_behavior` and `tor_behavior` accept only `allow` and `block`; `deny` or any other value is invalid and follows the invalid-value rule. An empty `allow_countries` list means allow all; `deny_countries` and `content_restrictions` are empty by default. Operators may define country and country-to-content rules; no regulatory country/content list is bundled. Apply operator rules before visitor preferences, cookies, or other user-controlled settings, which MUST NOT override them. `UNKNOWN` and reliably identified `TOR` requests remain unrestricted unless an operator explicitly configures the corresponding rule. Two cases are distinct. A lookup that succeeds but finds no country for the address (an unlisted range) is `UNKNOWN` and follows `geoip.unknown_behavior`. A lookup that cannot run (no database loaded yet, a database error) is not a location result at all: GeoIP fails open for that request, `unknown_behavior` is not applied, the request is logged once per minute as `geoip_unavailable`, the health check reports the database state, and all other security checks remain active. `block` therefore never blocks everyone because a database is missing.
+**Restriction defaults and precedence:** `unknown_behavior` accepts only `allow` and `block`; `deny` or any other value is invalid and follows the invalid-value rule. An empty `allow_countries` list means allow all; `deny_countries` and `content_restrictions` are empty by default. Operators may define country and country-to-content rules; no regulatory country/content list is bundled. Apply operator rules before visitor preferences, cookies, or other user-controlled settings, which MUST NOT override them. `UNKNOWN` requests remain unrestricted unless an operator explicitly configures the corresponding rule. Two cases are distinct. A lookup that succeeds but finds no country for the address (an unlisted range) is `UNKNOWN` and follows `geoip.unknown_behavior`. A lookup that cannot run (no database loaded yet, a database error) is not a location result at all: GeoIP fails open for that request, `unknown_behavior` is not applied, the request is logged once per minute as `geoip_unavailable`, the health check reports the database state, and all other security checks remain active. `block` therefore never blocks everyone because a database is missing.
 
 ## Country Blocking Presets (Operator-Defined, Never Auto-Applied)
 
@@ -34229,15 +33655,6 @@ metrics:
 | `rust_mem_alloc_bytes` | Gauge | - | Bytes allocated and in use (heap) |
 | `rust_mem_sys_bytes` | Gauge | - | Total bytes obtained from system |
 
-### Tor Metrics (if using PART 27 Tor)
-
-| Metric | Type | Labels | Description |
-|--------|------|--------|-------------|
-| `tor_enabled` | Gauge | - | 1 if a `tor` binary was found (the hidden service is active on this instance), 0 otherwise |
-| `tor_running` | Gauge | - | 1 if Tor process is running, 0 otherwise |
-| `tor_circuit_established` | Gauge | - | 1 if circuit established, 0 otherwise |
-| `tor_requests_total` | Counter | - | Total requests via Tor hidden service |
-
 ### Rate Limiting Metrics (always: rate limiting is always on)
 
 | Metric | Type | Labels | Description |
@@ -34362,13 +33779,7 @@ metrics:
 # TYPE {project_name}_rust_mem_alloc_bytes gauge
 {project_name}_rust_mem_alloc_bytes 2.4576e+07
 
-# HELP {project_name}_tor_enabled 1 if a tor binary was found
-# TYPE {project_name}_tor_enabled gauge
-{project_name}_tor_enabled 1
 
-# HELP {project_name}_tor_running 1 if Tor process is running
-# TYPE {project_name}_tor_running gauge
-{project_name}_tor_running 1
 ```
 
 ## Metrics Implementation
@@ -36820,7 +36231,7 @@ sudo launchctl list | grep {internal_name}
 
 ### Windows Service
 
-**Windows uses Virtual Service Account (VSA).** No privilege dropping needed - VSA is already a minimal-privilege isolated account.
+**Windows uses Virtual Service Account (VSA).** No privilege dropping needed - VSA is already a minimal-privilege isolated account. **HYBRID:** the `--server system` service is the exception and stays LocalSystem; its web server child runs under a restricted token (PART 4 → "Privilege Separation").
 
 | Account | Description |
 |---------|-------------|
@@ -37097,8 +36508,6 @@ Config files are NEVER in the repository. They are generated at RUNTIME:
 |------|----------|--------------|
 | `server.yml` | `{config_dir}/server.yml` (see PART 5) | Server first run |
 | `cli.yml` | `~/.config/{internal_org}/{internal_name}/cli.yml` | CLI first run |
-| Tor config | `{config_dir}/tor/torrc` (see PART 27) | When Tor enabled |
-| Tor data | `{data_dir}/tor/` (see PART 27) | When Tor enabled |
 
 **Why runtime-generated?**
 
@@ -37292,7 +36701,7 @@ A script that starts a container, sidecar or network records each exact name and
 
 | Rule | Description |
 |------|-------------|
-| **A VM is required for** | Behavior that depends on its own kernel or a real boot: kernel parameters, modules and non-namespaced sysctls, mounts, filesystems, LVM or LUKS, firewall behavior against a real kernel, bootloader and initramfs, a power-cycle reboot, and the "running in a VM" detection branch (for example, I2P is off by default in a VM and on in an application container) |
+| **A VM is required for** | Behavior that depends on its own kernel or a real boot: kernel parameters, modules and non-namespaced sysctls, mounts, filesystems, LVM or LUKS, firewall behavior against a real kernel, bootloader and initramfs, a power-cycle reboot, and the "running in a VM" detection branch (for examplea feature is off by default in a VM and on in an application container) |
 | **A container is enough for** | Service install, the init-system lifecycle, an ordinary reboot (`incus restart`) and networking inside the instance: all of `tests/incus.sh systemd` and `openrc` stay in containers |
 | **Same tool, same rules** | A VM is launched with `incus launch ... --vm` under the same naming (`{project_name}-XXXXXXXX`), `trap cleanup EXIT INT TERM`, resource caps and end-of-task check as an Incus container. Other hypervisors (libvirt, VirtualBox) follow the same rules through the backends of "VM Hypervisors" |
 | **Caps** | `-c limits.cpu=`, `-c limits.memory=` and an explicit root disk `-d root,size=` (no larger than the test needs, for example `10GiB`) |
@@ -37932,15 +37341,15 @@ fi
 | Script | Purpose | Container | Tests |
 |--------|---------|-----------|-------|
 | `tests/run_tests.sh` | Run the basic tier | Docker | Runs docker.sh; the full-app, clean-OS and browser scripts are explicit |
-| `tests/docker.sh` | Basic tier: the binary-validation suite in Docker | `alpine:latest` | Does it start and answer: version, help, endpoints, CLI, plus Tor and I2P health in an application container (PART 31); no init system, no service lifecycle. The shipped image is checked after `make docker` and in CI ("Image check"), not here |
-| `tests/incus.sh` | Full-app testing in Incus CONTAINERS (`[systemd\|openrc\|all]`) | `debian/trixie` (with systemd) + `alpine/{latest_stable}` (without it, OpenRC) | The same suite plus the whole service lifecycle under a real init, reboot persistence, Tor and I2P |
+| `tests/docker.sh` | Basic tier: the binary-validation suite in Docker | `alpine:latest` | Does it start and answer: version, help, endpoints, CLI; no init system, no service lifecycle. The shipped image is checked after `make docker` and in CI ("Image check"), not here |
+| `tests/incus.sh` | Full-app testing in Incus CONTAINERS (`[systemd\|openrc\|all]`) | `debian/trixie` (with systemd) + `alpine/{latest_stable}` (without it, OpenRC) | The same suite plus the whole service lifecycle under a real init, reboot persistence |
 | `tests/virt.sh` | Clean-OS testing in real VMs (`[systemd\|openrc\|all]`, OPTIONAL) | Incus VMs: `debian/trixie` + `alpine/{latest_stable}` | The same suite on a pristine OS with its own kernel, plus VM-only checks and a cold power cycle |
 
 **docker.sh and incus.sh MUST:**
 1. Host cache dirs (`CARGO_CACHE`/`SCCACHE_CACHE`/`CARGO_TARGET`) provide persistent Rust cache across builds
 2. Build the local-platform debug binaries directly with the toolchain container (casjaysdev/rust:latest, the same debug profile as `make build`) in the temp directory; no test script calls `make build` (it builds every platform) or adds a Makefile target:
    - Server (`./src`)
-3. Install test tools in container (Docker: `apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates`)
+3. Install test tools in container (Docker: `apk add --no-cache curl bash file jq tzdata ca-certificates`)
 4. Copy binaries to test container
 5. Start server
 6. Run the beta test suite below (identical in both scripts: operator-token authentication and the full CLI checks are required in BOTH; only the init-system and service-lifecycle checks belong to `incus.sh` alone):
@@ -37963,7 +37372,7 @@ fi
 
 #### tests/docker.sh
 
-**Purpose:** The basic tier: the beta suite in one Docker Alpine container (does it start and answer, operator-token and CLI checks and Tor and I2P health included): the same suite as `tests/incus.sh` minus the init-system and service-lifecycle steps. The shipped image is checked after `make docker` and in CI ("Image check"), not here. No init system and no service lifecycle: those belong to `tests/incus.sh`
+**Purpose:** The basic tier: the beta suite in one Docker Alpine container (does it start and answer, operator-token and CLI checks included): the same suite as `tests/incus.sh` minus the init-system and service-lifecycle steps. The shipped image is checked after `make docker` and in CI ("Image check"), not here. No init system and no service lifecycle: those belong to `tests/incus.sh`
 
 ```bash
 #!/usr/bin/env bash
@@ -38008,7 +37417,7 @@ docker run --rm \
     set -e
 
     # Install required tools for testing
-    apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+    apk add --no-cache curl bash file jq tzdata ca-certificates >/dev/null
 
     FAILURES=0
     fail() { echo \"✗ FAILED: \$*\" >&2; FAILURES=\$((FAILURES + 1)); }
@@ -38098,7 +37507,7 @@ echo "Docker tests completed successfully"
 
 #### tests/incus.sh
 
-**Purpose:** Full-app testing in Incus system CONTAINERS only (never VMs), once per init system: with systemd (**Debian**) and without it (**Alpine**, OpenRC). It tests the whole application under a real init, not just whether it starts; the basic checks stay in `tests/docker.sh`, and a clean OS in a real VM is `tests/virt.sh`. Each run installs the service with the binary's own `--service` commands, exercises the full service lifecycle and a reboot, and tests Tor and I2P with both installed.
+**Purpose:** Full-app testing in Incus system CONTAINERS only (never VMs), once per init system: with systemd (**Debian**) and without it (**Alpine**, OpenRC). It tests the whole application under a real init, not just whether it starts; the basic checks stay in `tests/docker.sh`, and a clean OS in a real VM is `tests/virt.sh`. Each run installs the service with the binary's own `--service` commands, exercises the full service lifecycle and a reboot.
 
 ```bash
 #!/usr/bin/env bash
@@ -38195,7 +37604,6 @@ api() { echo "http://localhost:$(port)/api/{api_version}/server/healthz"; }
 # The health helper asks for JSON: without an Accept header a curl client gets plain text and every jq check below would fail
 healthz() { curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$(api)"; }
 healthz_up() { healthz | jq -e '.status' >/dev/null; }
-overlay() { healthz | jq -r ".features.$1.$2"; }
 
 # One set of service helpers per init system; the test steps are identical for both
 if [ "$INIT_MODE" = "systemd" ]; then
@@ -38244,7 +37652,8 @@ check "service enabled at boot" svc_enabled
 check "service active after install" wait_for 30 svc_active
 check "health endpoint answers after install" wait_for 60 healthz_up
 check "service account exists" getent passwd "$INTERNAL_NAME"
-check "server runs as the service account after the privilege drop" test "$(stat -c %U /proc/$(svc_pid))" = "$INTERNAL_NAME"
+check "broker runs as root" test "$(stat -c %U /proc/$(svc_pid))" = "root"
+check "web server child runs as the service account" sh -c "ps -o user= --ppid $(svc_pid) | grep -qx '$INTERNAL_NAME'"
 
 echo "=== [$INIT_MODE] Service restart ==="
 OLD_PID=$(svc_pid)
@@ -38306,99 +37715,8 @@ if /tmp/renamed-server --help 2>&1 | grep 'renamed-server' >/dev/null; then pass
 
 echo "=== Agent Tests (if exists) ==="
 
-echo "=== [$INIT_MODE] Tor hidden service (tor is installed in this container) ==="
-DATA_ROOT="/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}"
-CONF_ROOT="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}"
-check "tor binary is installed" command -v tor
-check "features.tor.enabled is true" test "$(overlay tor enabled)" = "true"
-case "$(overlay tor status)" in
-    disabled|starting|healthy|unavailable) pass "features.tor.status is one of the four contract words" ;;
-    *) fail "features.tor.status is not one of the four contract words" ;;
-esac
-# Bootstrap needs outbound network. REQUIRE_OVERLAY=1 makes a missing network a failure instead of a SKIP.
-for _ in $(seq 1 "${TOR_WAIT:-300}"); do [ "$(overlay tor status)" = "healthy" ] && break; sleep 1; done
-if [ "$(overlay tor status)" = "healthy" ]; then
-    if [[ "$(overlay tor hostname)" =~ ^[a-z2-7]{56}\.onion$ ]]; then pass "tor hostname is a v3 onion address"; else fail "tor hostname is not a v3 onion address"; fi
-    check "features.tor.running is true" test "$(overlay tor running)" = "true"
-    check "checks.tor is ok" test "$(healthz | jq -r '.checks.tor')" = "ok"
-    check "onion hostname file persisted" test -s "${DATA_ROOT}/tor/site/hostname"
-    for d in "${CONF_ROOT}/tor" "${DATA_ROOT}/tor" "${DATA_ROOT}/tor/site"; do
-        check "$d is mode 700" test "$(stat -c %a "$d")" = "700"
-    done
-elif [ "${REQUIRE_OVERLAY:-0}" = "1" ]; then
-    fail "Tor did not become healthy within ${TOR_WAIT:-300}s"
-else
-    echo "SKIP: Tor did not bootstrap within ${TOR_WAIT:-300}s (no outbound network?). The contract is still checked." >&2
-    case "$(overlay tor status)" in
-        starting) check "starting maps to checks.tor ok" test "$(healthz | jq -r '.checks.tor')" = "ok" ;;
-        unavailable) check "unavailable maps to checks.tor degraded" test "$(healthz | jq -r '.checks.tor')" = "degraded" ;;
-        *) fail "Tor is neither starting nor unavailable while not healthy" ;;
-    esac
-fi
-if healthz | grep -Eq '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
-
-echo "=== [$INIT_MODE] Tor missing binary (must be disabled, never an error) ==="
-TOR_BIN=$(command -v tor)
-mv "$TOR_BIN" "${TOR_BIN}.hidden"
-${PROJECT_NAME} --service restart
-wait_for 60 healthz_up
-check "enabled is false without the binary" test "$(overlay tor enabled)" = "false"
-check "running is false" test "$(overlay tor running)" = "false"
-check "status is disabled" test "$(overlay tor status)" = "disabled"
-check "hostname is empty" test -z "$(overlay tor hostname)"
-check "checks.tor is omitted" test "$(healthz | jq '(.checks | has("tor"))')" = "false"
-mv "${TOR_BIN}.hidden" "$TOR_BIN"
-${PROJECT_NAME} --service restart
-wait_for 60 healthz_up
-
-echo "=== [$INIT_MODE] I2P (off by default in a system container, i2pd is installed) ==="
-check "i2pd binary is installed" command -v i2pd
 check "server.yml is 0600 after start" test "$(stat -c %a "${CONF_ROOT}/server.yml")" = "600"
-check "features.i2p.enabled is false by default in a system container" test "$(overlay i2p enabled)" = "false"
-check "status is disabled by default" test "$(overlay i2p status)" = "disabled"
-check "checks.i2p is omitted by default" test "$(healthz | jq '(.checks | has("i2p"))')" = "false"
-
-echo "=== [$INIT_MODE] I2P enabled by a drop-in (opt-in, i2pd is installed) ==="
-mkdir -p "${CONF_ROOT}/server.d"
-printf 'i2p:\n  enabled: true\n' > "${CONF_ROOT}/server.d/50-i2p.yml"
-chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/server.d" "${CONF_ROOT}/server.d/50-i2p.yml"
-chmod 0700 "${CONF_ROOT}/server.d"
-chmod 0600 "${CONF_ROOT}/server.d/50-i2p.yml"
-${PROJECT_NAME} --service restart
-wait_for 60 healthz_up
-check "features.i2p.enabled is true after opting in" test "$(overlay i2p enabled)" = "true"
-check "features.i2p.provider is i2pd" test "$(overlay i2p provider)" = "i2pd"
-case "$(overlay i2p status)" in
-    starting|healthy|unavailable) pass "features.i2p.status is a contract word for an enabled network" ;;
-    *) fail "features.i2p.status is not valid for an enabled network" ;;
-esac
-for _ in $(seq 1 "${I2P_WAIT:-600}"); do [ "$(overlay i2p status)" = "healthy" ] && break; sleep 1; done
-if [ "$(overlay i2p status)" = "healthy" ]; then
-    if [[ "$(overlay i2p hostname)" =~ ^[a-z2-7]{52}\.b32\.i2p$ ]]; then pass "i2p hostname is a .b32.i2p address"; else fail "i2p hostname is not a .b32.i2p address"; fi
-    check "features.i2p.running is true" test "$(overlay i2p running)" = "true"
-    check "checks.i2p is ok" test "$(healthz | jq -r '.checks.i2p')" = "ok"
-    check "destination key persisted" sh -c "find '${DATA_ROOT}/i2p/site' -type f -size +0 | grep . >/dev/null"
-elif [ "${REQUIRE_OVERLAY:-0}" = "1" ]; then
-    fail "I2P did not become healthy within ${I2P_WAIT:-600}s"
-else
-    echo "SKIP: I2P did not build tunnels within ${I2P_WAIT:-600}s (no outbound network?). The contract is still checked." >&2
-fi
 if healthz | grep -Eq '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
-
-echo "=== [$INIT_MODE] I2P missing provider (enabled by the drop-in, no i2pd: disabled, never an error) ==="
-I2PD_BIN=$(command -v i2pd)
-mv "$I2PD_BIN" "${I2PD_BIN}.hidden"
-${PROJECT_NAME} --service restart
-wait_for 60 healthz_up
-check "enabled is false without a provider" test "$(overlay i2p enabled)" = "false"
-check "status is disabled" test "$(overlay i2p status)" = "disabled"
-check "provider is none" test "$(overlay i2p provider)" = "none"
-check "checks.i2p is omitted" test "$(healthz | jq '(.checks | has("i2p"))')" = "false"
-mv "${I2PD_BIN}.hidden" "$I2PD_BIN"
-rm -f "${CONF_ROOT}/server.d/50-i2p.yml"
-${PROJECT_NAME} --service restart
-wait_for 60 healthz_up
-
 [ "$FAILURES" -eq 0 ] || { echo "$FAILURES check(s) failed" >&2; exit 1; }
 echo "=== [$INIT_MODE] Main tests passed ==="
 REMOTE_MAIN_EOF
@@ -38447,8 +37765,7 @@ remote() {
     local container="$1" init="$2"
     shift 2
     printf '%s\n' "$@" | timeout "$INCUS_RUN_TIMEOUT" incus exec "$container" -- env INIT_MODE="$init" PROJECT_NAME="$PROJECT_NAME" PROJECT_ORG="$PROJECT_ORG" \
-        INTERNAL_NAME="$INTERNAL_NAME" INTERNAL_ORG="$INTERNAL_ORG" REQUIRE_OVERLAY="${REQUIRE_OVERLAY:-0}" \
-        TOR_WAIT="${TOR_WAIT:-300}" I2P_WAIT="${I2P_WAIT:-600}" bash -s
+        INTERNAL_NAME="$INTERNAL_NAME" INTERNAL_ORG="$INTERNAL_ORG" bash -s
 }
 
 # Wait until the container accepts commands, its init system finished booting and the network is up
@@ -38478,14 +37795,11 @@ run_mode() {
     incus launch "$image" "$container" -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
     wait_boot "$container" "$init"
 
-    echo "=== [$init] Installing test tools, tor and i2pd ==="
+    echo "=== [$init] Installing test tools ==="
     if [ "$init" = "systemd" ]; then
-        iexec "$INCUS_INSTALL_TIMEOUT" "$container" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file tor i2pd' >/dev/null
-        # The distro tor/i2pd services are NOT what is tested: the server runs its own dedicated, isolated instances (PART 27)
-        iexec "$INCUS_OP_TIMEOUT" "$container" systemctl disable --now tor.service tor@default.service i2pd.service 2>/dev/null || true
+        iexec "$INCUS_INSTALL_TIMEOUT" "$container" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file' >/dev/null
     else
-        iexec "$INCUS_INSTALL_TIMEOUT" "$container" sh -c 'apk add --no-cache bash curl jq file tor i2pd tzdata ca-certificates' >/dev/null
-        iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'rc-service tor stop; rc-service i2pd stop; rc-update del tor; rc-update del i2pd' 2>/dev/null || true
+        iexec "$INCUS_INSTALL_TIMEOUT" "$container" sh -c 'apk add --no-cache bash curl jq file tzdata ca-certificates' >/dev/null
     fi
 
     echo "=== [$init] Copying binaries to container ==="
@@ -38520,30 +37834,19 @@ echo "Incus tests completed successfully ($MODES)"
 | `systemd` | `images:debian/trixie` (latest Debian stable) | `/etc/systemd/system/{internal_name}.service` | `systemctl is-active`, `is-enabled`, `show -p MainPID` |
 | `openrc` | `images:alpine/{latest_stable}` (the newest numbered Alpine release, `3.25` since 2026-12-03; never `edge`. A script pins it once as `ALPINE_STABLE` and the project bumps that one value when Alpine publishes a new stable branch) | `/etc/init.d/{internal_name}` (`#!/sbin/openrc-run`) | `rc-service {internal_name} status`, `rc-update show default`, the pid file |
 
-**Every mode runs the same steps, in this order:** init identity (PID 1, and no foreign init) → `--service --install` (file exists, enabled, active, health answers) → `--service restart` (new PID) → `--service stop` (stopped, port closed) → `--service start` → API, project-specific, rename and client tests → Tor tests → I2P tests → `incus restart` of the container (service still enabled and back by itself, health answers) → `--service --disable` (not enabled, not active, file kept) → `--service --install` again → `--service --uninstall` (file removed, not enabled, not active, data removed).
+**Every mode runs the same steps, in this order:** init identity (PID 1, and no foreign init) → `--service --install` (file exists, enabled, active, health answers) → `--service restart` (new PID) → `--service stop` (stopped, port closed) → `--service start` → API, project-specific, rename and client tests → `incus restart` of the container (service still enabled and back by itself, health answers) → `--service --disable` (not enabled, not active, file kept) → `--service --install` again → `--service --uninstall` (file removed, not enabled, not active, data removed).
 
-**Tor and I2P are tested with both installed, and both end up enabled in every test.** The test configuration also sets `tor.expose` and `i2p.expose` to `true`, because the health `hostname` is empty otherwise (PART 13). `tests/docker.sh` runs the compiled binary in an Alpine application container (the binary is mounted; the shipped image is checked separately after `make docker`, "Image check"), so I2P is on by default there: `features.i2p.enabled` is `true`, and within `I2P_WAIT` seconds `features.i2p.status` is `healthy` with a `.b32.i2p` hostname and `checks.i2p` is `ok`. An Incus container is a system container that runs its own init, so it counts as a host ("Container Detection", System containers: a system container run by systemd or OpenRC is a host) and I2P is opt-in there: `tests/incus.sh` checks the default (off) first and then enables it through a drop-in. The script installs `tor` and `i2pd` in the container (`apt-get install tor i2pd` on Debian, `apk add tor i2pd` on Alpine) and disables the distro's own `tor` and `i2pd` services, because the server runs its own dedicated, isolated instances (PART 27):
 
 | Test | Expected |
 |------|----------|
-| Tor with the binary present | `features.tor.enabled: true`; `status` is one of the four contract words; within `TOR_WAIT` seconds (default 300) it becomes `healthy` with a v3 `.onion` hostname, `checks.tor: ok`, a persisted `hostname` file, and mode `0700` on the config, data and `site` directories |
-| Tor with the binary removed | `enabled: false`, `status: disabled`, empty hostname, NO `checks.tor` key (never `error`, never `unavailable`) |
-| I2P in an application container with no explicit setting (`tests/docker.sh`) | `enabled: true`, `provider: i2pd`, `status` is one of the contract words |
-| I2P in an Incus system container with no explicit setting (`tests/incus.sh`) | `enabled: false`, `status: disabled`, no `checks.i2p` key |
-| I2P in a VM with no explicit setting (`tests/virt.sh`) | `enabled: false`, `status: disabled`, no `checks.i2p` key (a VM is not a container: opt-in) |
-| I2P enabled (the application-container default in `tests/docker.sh`, the drop-in in `tests/incus.sh`), once bootstrapped | `enabled: true`, `provider: i2pd`; within `I2P_WAIT` seconds (default 600) it becomes `healthy` with a `.b32.i2p` hostname, `checks.i2p: ok` and a persisted destination key |
-| I2P opted out through a `server.d/50-i2p.yml` drop-in (`enabled: false`) | `enabled: false`, `status: disabled`, no `checks.i2p` key |
-| I2P default ON, `i2pd` removed | `enabled: false`, `status: disabled`, `provider: none`, no `checks.i2p` key |
-| I2P enabled by the `server.d/50-i2p.yml` drop-in in an Incus system container, `i2pd` removed (`tests/incus.sh`) | `enabled: false`, `status: disabled`, `provider: none`, no `checks.i2p` key |
 | Any state | the health response never contains a filesystem path |
 
-Bootstrapping Tor and I2P needs outbound network access from the container. When the network is missing, the `healthy` checks print `SKIP` and the contract checks still run; `REQUIRE_OVERLAY=1` turns a missing bootstrap into a failure (use it for the release run). The script exits non-zero when any check failed; a failure is never printed and then ignored.
 
 #### tests/virt.sh
 
 **Purpose:** Clean-OS testing in real VMs: a pristine guest with its own kernel and a real boot, once per init system (systemd on Debian, OpenRC on Alpine), on whichever hypervisor the host has (Incus `--vm`, libvirt or VirtualBox; see "VM Hypervisors"). It is OPTIONAL: a project adds it only when it really needs a clean system, such as installing onto a pristine OS, a cold power cycle, kernel-dependent behavior, or the "running in a VM" branch. Everything a container can show stays in `tests/docker.sh` (basic) and `tests/incus.sh` (the whole app). It is standalone and developer-initiated like `tests/e2e.sh`: `tests/run_tests.sh` never starts it, and CI never requires it.
 
-**virt.sh MUST:** build the local-platform debug binary the way `tests/incus.sh` does (a direct build in the toolchain container, never `make`); run the SAME guest-side steps as `tests/incus.sh` (init identity, `--service --install`, restart, stop and start, the reboot, Tor and I2P), so a VM run is a superset; then add the VM-only checks below. It follows "Incus Discipline", "Incus Virtual Machines" and "VM Hypervisors" exactly: `{project_name}-XXXXXXXX` names, `trap cleanup EXIT INT TERM` before the first create, resource caps, one VM at a time, and a ceiling on every wait. A host without a usable hypervisor is an error (`69` and the reason on stderr), never a skip.
+**virt.sh MUST:** build the local-platform debug binary the way `tests/incus.sh` does (a direct build in the toolchain container, never `make`); run the SAME guest-side steps as `tests/incus.sh` (init identity, `--service --install`, restart, stop and start and the reboot), so a VM run is a superset; then add the VM-only checks below. It follows "Incus Discipline", "Incus Virtual Machines" and "VM Hypervisors" exactly: `{project_name}-XXXXXXXX` names, `trap cleanup EXIT INT TERM` before the first create, resource caps, one VM at a time, and a ceiling on every wait. A host without a usable hypervisor is an error (`69` and the reason on stderr), never a skip.
 
 ```bash
 #!/usr/bin/env bash
@@ -38676,7 +37979,7 @@ run_mode() {
     vm_exec "$vm" sh -c 'grep -qw hypervisor /proc/cpuinfo' || { echo "FAILED: not a VM (no hypervisor flag)" >&2; return 1; }
     vm_exec "$vm" sh -c '! grep -qE "lxc|docker" /proc/1/cgroup' || { echo "FAILED: the guest looks like a container" >&2; return 1; }
 
-    echo "=== [$init] Installing test tools, tor and i2pd ==="
+    echo "=== [$init] Installing test tools ==="
     # Same package steps as tests/incus.sh for this init system
 
     echo "=== [$init] Copying binaries to the VM ==="
@@ -38705,9 +38008,8 @@ echo "VM tests completed successfully ($MODES on $BACKEND)"
 | Check | Expected |
 |-------|----------|
 | Own kernel, not a container | `/proc/cpuinfo` has the `hypervisor` flag and `/proc/1/cgroup` names neither `lxc` nor `docker` |
-| I2P default in a VM | with no explicit setting: `enabled: false`, `status: disabled`, no `checks.i2p` key (opt-in outside application containers) |
 | Cold power cycle | after the power off and power on the service comes back by itself with a new PID and answers its health route (a power loss, stronger than the `incus restart` reboot of `tests/incus.sh`) |
-| Clean install | `--service --install` on the pristine image, with nothing installed beyond the test tools, `tor`, `i2pd` and the binary |
+| Clean install | `--service --install` on the pristine image, with nothing installed beyond the test tools, the binary |
 | Project kernel-level checks | whatever IDEA.md declares as kernel-dependent (firewall rules, mounts, filesystems) runs here and nowhere else |
 
 #### tests/run_tests.sh
@@ -38739,7 +38041,7 @@ fi
 | **Rust cache** | `CARGO_CACHE` (`$PROJECT_TMP_DIR/rust/cargo`): its `registry/` and `git/` → `/usr/local/share/cargo/registry` and `/usr/local/share/cargo/git` (never over the whole `CARGO_HOME` or `RUSTUP_HOME`, which hold the image's toolchain); `SCCACHE_CACHE` (`$PROJECT_TMP_DIR/rust/sccache`) → `/root/.cache/sccache`; `CARGO_TARGET` (`$PROJECT_TMP_DIR/rust/target`) → `/app/target` |
 | **Build location** | ALWAYS use temp directory |
 | **Build all components** | Build the binary |
-| **Test container tools** | Docker alpine MUST install: `apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates` |
+| **Test container tools** | Docker alpine MUST install: `apk add --no-cache curl bash file jq tzdata ca-certificates` |
 | **Test all binaries** | Test `--version` and `--help` for server and client if built |
 | **Binary rename test** | Copy binary with new name, verify `--help` shows renamed name (not hardcoded) |
 | **Operator setup** | Read `server.token` from `secrets.yml` |
@@ -38837,7 +38139,7 @@ echo '=== All open API smoke tests passed ==='
 | Purpose | Image | Required Packages | Why |
 |---------|-------|-------------------|-----|
 | Building Rust | `casjaysdev/rust:latest` | `git`, `bash` | Latest Rust, dependencies need git |
-| Container runtime | `alpine:latest` | `git`, `bash`, `curl`, `tini`, `tor` | Minimal, all runtime tools included |
+| Container runtime | `alpine:latest` | `git`, `bash`, `curl`, `tini` | Minimal, all runtime tools included |
 | Full OS runtime | `debian/trixie` (Incus) | Full OS | Complete systemd, realistic environment |
 
 ### Common Docker Commands
@@ -39033,7 +38335,7 @@ cp "$CARGO_TARGET"/release/{project_name} "$PROJECT_TMP_DIR/rust/bin/{project_na
 
 # Test in Docker (quick) - install tools first
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest sh -c "
-  apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+  apk add --no-cache curl bash file jq tzdata ca-certificates >/dev/null
   /app/{project_name} --help
 "
 
@@ -39080,7 +38382,7 @@ cp "$CARGO_TARGET"/debug/{project_name} "$PROJECT_TMP_DIR/rust/bin/{project_name
 
 # Quick test in Docker (install tools first)
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest sh -c "
-  apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+  apk add --no-cache curl bash file jq tzdata ca-certificates >/dev/null
   /app/{project_name} --help
   /app/{project_name} --version
 "
@@ -44585,7 +43887,6 @@ A missing, `null`, empty or invalid value falls through to the next lower layer.
 ## Environment Variables
 
 Every start: `PORT`, `LISTEN`, `DOMAIN`, `HOSTNAME` (read only as the hostname fallback), `MODE`, `DEBUG`, `PID_FILE`, `TZ`, `{PROJECT_NAME}_OUTPUT_COLOR`, `{PROJECT_NAME}_OUTPUT_EMOJI`, the directory variables, `NO_COLOR`, `TERM`.
-First run only (init-only): `APPLICATION_NAME`, `APPLICATION_TAGLINE`, `DATABASE_URL`, `DB_TYPE`, `DB_HOST`, `DB_TOKEN`, `CACHE_URL`, `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD`, `I2P_ENABLED`, `SMTP_*`.
 
 ```bash
 PORT=8080 DOMAIN=example.com {project_name}
@@ -45087,16 +44388,7 @@ pub struct LocaleFS;
     "api_documentation": "Documentación de API",
     "swagger_description": "Swagger UI - Explorador interactivo de API REST",
     "graphql_description": "Explorador interactivo de GraphQL",
-    "tor_access": "Acceso Tor",
-    "onion_address": "Dirección Onion",
     "how_to_connect": "Cómo conectarse",
-    "download_tor": "Descargar Tor Browser",
-    "open_tor": "Abra Tor Browser y espere a que se conecte",
-    "paste_onion": "Copie la dirección onion arriba y péguela en la barra de direcciones de Tor Browser",
-    "tor_privacy": "Usar Tor proporciona privacidad adicional...",
-    "i2p_access": "Acceso I2P",
-    "i2p_address": "Dirección I2P",
-    "i2p_privacy": "Usar I2P proporciona privacidad adicional a través de la red I2P...",
     "faq": "Preguntas frecuentes",
     "troubleshooting": "Solución de problemas"
   },
@@ -45394,8 +44686,6 @@ pub struct LocaleFS;
     "escalate_prompt": "¿Escalar? [S/n]: ",
     "running_in_mode_label": "modo",
     "banner_running_as_label": "ejecutándose como",
-    "banner_onion_label": "Tor",
-    "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
     "banner_listening_label": "escuchando en",
     "banner_started_label": "iniciado el",
@@ -45767,7 +45057,7 @@ LANG=es_ES.UTF-8 {project_name} --help
 | **Plurals** | Provide every CLDR plural category the language needs (`zero`, `one`, `two`, `few`, `many`, `other`; see "Plural Rules"). Translators check the category list for their language at the CLDR plural chart; a missing category fails the build |
 | **Whole sentences** | Each value is a complete phrase. Never rely on joining fragments; word order, gender and case differ per language. If an English string looks like a fragment, report it as an issue instead of working around it |
 | **Register and tone** | One consistent register per language (formal "you": `Sie`, `usted`, `vous`, `Lei`, ...). Short and neutral, matching the English UI tone; no slang, humor or idioms that do not travel |
-| **What stays untranslated** | Product and brand names, protocol and technology names (API, Tor, `.onion`, I2P, JSON, token), code, file names, config keys, URLs and the literal values users type (`dark`, `auto`), the machine discovery document `llms.txt` (its headings, instructions and the route-registry `Summary` values are fixed English, like an OpenAPI `operationId`; only the resolved branding strings inside it follow the request language, and a person reads the translated pages, help and Swagger UI instead), the license-mandated attribution text (the DB-IP link text, PART 19), the last-resort error page of PART 16 (fixed English with no translation lookup, because it runs when the template and translation machinery themselves failed), and the service worker's first-use offline fallback: the English `DEFAULT_STRINGS` page (with `lang="en"`) the worker serves only before any page has stored the translated offline strings (PART 16). It is the one hardcoded document language allowed, and it is replaced by the translated strings from the first page load on. The project's glossary in `docs/translating.md` lists the agreed term for every recurring word (token, paste, rotate, revoke, ...), and translators reuse it |
+| **What stays untranslated** | Product and brand names, protocol and technology names (API, JSON, token), code, file names, config keys, URLs and the literal values users type (`dark`, `auto`), the machine discovery document `llms.txt` (its headings, instructions and the route-registry `Summary` values are fixed English, like an OpenAPI `operationId`; only the resolved branding strings inside it follow the request language, and a person reads the translated pages, help and Swagger UI instead), the license-mandated attribution text (the DB-IP link text, PART 19), the last-resort error page of PART 16 (fixed English with no translation lookup, because it runs when the template and translation machinery themselves failed), and the service worker's first-use offline fallback: the English `DEFAULT_STRINGS` page (with `lang="en"`) the worker serves only before any page has stored the translated offline strings (PART 16). It is the one hardcoded document language allowed, and it is replaced by the translated strings from the first page load on. The project's glossary in `docs/translating.md` lists the agreed term for every recurring word (token, paste, rotate, revoke, ...), and translators reuse it |
 | **Typography** | Follow the language's own rules (French non-breaking space before `: ; ! ?`, quotation marks, decimal and thousands separators come from the ICU4X data (`icu`), not from the translation) |
 | **AI and machine translation** | Expected and encouraged: when the AI is fluent enough in the language it translates the strings itself (natural, idiomatic wording, not word-for-word), and a language is NOT held back waiting for a native speaker. Where the AI is not fluent enough to produce a reliable translation (rare or low-resource languages), it says so and the language waits for a human translator instead of shipping guesses. Human translators fix mistakes at any time through a normal pull request, and their corrections win over the AI wording on every later sync |
 | **Layout check** | Translations are often longer than English (up to about 40%). The translator or reviewer opens the app in that language at 320, 768 and 1280 px (see the review matrix) and confirms nothing is clipped, wrapped badly or overflowing; right-to-left languages are also checked mirrored |
@@ -45830,7 +45120,7 @@ no separate Makefile target is needed.
 
 **Date and time layouts.** Each language's locale file provides `format.date`, `format.time` and `format.datetime` layouts (en `%m/%d/%Y`, `%-I:%M %p` and `%B %d, %Y at %H:%M:%S %Z`; de `%d.%m.%Y`, `%H:%M` and `%d.%m.%Y %H:%M:%S %Z`; es, fr and it `%d/%m/%Y`, `%H:%M` and `%d/%m/%Y %H:%M:%S %Z`; ar `%d/%m/%Y`, `%-I:%M %p` and `%d/%m/%Y %-I:%M:%S %p %Z`, written with the Arabic-Indic digits and day-period word of the ar-SA column below); every shipped language (every entry of the locale registry and its embedded locale file) sets all three, and the table below shows examples only. An admin account's `date_format` or `time_format` other than `auto` ("Admin Appearance Settings") replaces the date or time part of the layout for that admin; `auto`, the default, keeps the language's layout.
 
-**Time zone for formatting.** `zone` is a zone argument (a `jiff::tz::TimeZone`) that the caller resolves once per request, in this order: (1) a Tor request, `UTC` ("Tor Timestamp Normalization"); (2) the server timezone: this project has no account or preference that carries a timezone (`TZ`, default `America/New_York`). The zone is never read from global state and never from the request's `Accept-Language`. This order is the server's; the client binaries (CLI, TUI and the agent's own output) run on the user's machine and format in that machine's zone (`TZ` when set, else the operating-system zone). A stored zone that is not a valid IANA name is treated as unset. API bodies, logs and audit entries are not affected: they stay RFC 3339 UTC.
+**Time zone for formatting.** `zone` is a zone argument (a `jiff::tz::TimeZone`) that the caller resolves once per request, in this order: (1) the server timezone: this project has no account or preference that carries a timezone (`TZ`, default `America/New_York`). The zone is never read from global state and never from the request's `Accept-Language`. This order is the server's; the client binaries (CLI, TUI and the agent's own output) run on the user's machine and format in that machine's zone (`TZ` when set, else the operating-system zone). A stored zone that is not a valid IANA name is treated as unset. API bodies, logs and audit entries are not affected: they stay RFC 3339 UTC.
 
 | Format Type | Example (en-US) | Example (de-DE) | Example (ar-SA) | Example (it-IT) |
 |-------------|-----------------|-----------------|-----------------|-----------------|
@@ -45915,7 +45205,7 @@ i18n:
     - ar
 ```
 
-**Only these two keys exist** (the same block as PART 12). Everything else is fixed by this specification and is not configurable: internationalization is always on, the last fallback language is `en` (after `i18n.default_language`), and the language cookie is named `lang` with a one-year Max-Age (PART 16 → "Language Selection").
+**Only these two keys exist** (the same block as PART 12). Everything else is fixed by this specification and is not configurable: internationalization is always on, the last fallback language is `en` (after `i18n.default_language`), and the language cookie is named `lang` with a one-year Max-Age (PART 15 → "Language Selection").
 
 ---
 
@@ -46170,1955 +45460,9 @@ mod tests {
 
 ---
 
-# PART 27: OVERLAY NETWORKS (TOR & I2P)
+# PART 27: OVERLAY NETWORKS
 
-> **This PART covers two overlay-network integrations:** **PART 27.1 (Tor Hidden Service)** — REQUIRED, enabled by `tor.enabled` (default `true`) and started when the `tor` binary is found — and **PART 27.2 (I2P Eepsite)** — REQUIRED in the build (code, image and tests), activated by `i2p.enabled` (off by default on bare metal and in a VM, on by default in an application container) and started when an I2P provider is found. Both serve the app over an anonymity network at an `http://` address that is itself the cryptographic identity; neither ever uses HTTPS, HSTS, or an upgrade redirect (see PART 12 → overlay HTTP semantics). The dedicated backend port for each is allocated smartly — only after a provider is confirmed available, so "no provider → no port, no generated config."
-
-## PART 27.1: Tor Hidden Service
-
-> **Trust chain integration:** Tor detection is priority 0 in the FQDN resolution table — evaluated before reverse proxy headers, always trusted, no IP check required. See **PART 12 → "Tor Hidden Service Configuration"** for request detection rules, `build_url` / `get_url_vars` behavior, privacy rules, and the Tor security.txt variant.
-
-## Overview
-
-**ALL projects MUST have built-in Tor hidden service support.**
-
-**Tor provides two capabilities:**
-1. **Hidden Service** - server-side .onion hosting (on by default via `tor.enabled`; needs the Tor binary)
-2. **Outbound Network** - route server's outbound requests through Tor (optional)
-
-**Tor is NOT used for:**
-- SOCKS proxy / browsing through Tor (client-side)
-- Tor relay or exit node functionality
-- Proxying or relaying requests on behalf of hidden-service visitors — the managed Tor process is **app-scoped only** (see "App-Scoped Only" below)
-
-Tor integration drives the **external Tor binary** directly — the server generates a torrc, spawns and manages the tor process, and reads the hostname file. No Tor library crate is used; this maintains static binary compatibility while providing full Tor hidden service functionality.
-
-**Key Architecture Points:**
-- **Server binary owns Tor** - starts, stops, and manages Tor process lifecycle
-- **Hidden service maps to a dedicated Tor backend port** - `.onion:80` → `localhost:{tor_backend_port}` (a random-unused loopback port bound just for Tor, never the clearnet port)
-- **The hidden service comes ONLY from the torrc block** (`HiddenServiceDir` plus `HiddenServicePort {virtual_port} 127.0.0.1:{tor_backend_port}`). The server never calls a library helper that creates a hidden service and a local listener by itself (for example bine's `Listen` or `CreateHiddenService`, or `ADD_ONION` with a locally bound port): those bind a loopback listener on the VIRTUAL port (80), which collides with the app's own port and fails with `listen tcp 127.0.0.1:80: bind: address already in use`. The only local listener Tor needs is the dedicated backend port. A test starts the app on its normal port and asserts that Tor reaches `healthy` and that no listener other than the backend port is bound for it
-- **Server enforces permissions** - creates all dirs/files with correct owner/group/perms
-- **HiddenServiceVersion 3** - v3 onion addresses (56 characters, ed25519) via torrc `HiddenServiceDir`
-- **Localhost auto control port** - Tor control uses `127.0.0.1:auto` on all OSes
-- **SafeLogging enabled** - Scrubs sensitive info from Tor logs
-
-## Configuration
-
-**The hidden service starts when `tor.enabled` is `true` (the default) AND the Tor binary is found.** `tor.enabled: false` never starts it.
-
-```yaml
-tor:
-  # Truthy/falsy (true, false, yes, no, on, off, 1, 0). Default true: the hidden service starts when the tor binary is found;
-  # false never starts Tor (no torrc, no process, no .onion address)
-  enabled: true
-
-  # Path to Tor binary (auto-detected if empty)
-  # Leave empty for auto-detection (recommended)
-  binary: ""
-
-  # Publish the .onion address in /api/autodiscover (default false: advertised only on the operator's explicit say-so)
-  expose: false
-
-  # Contact email shown on Tor responses (security.txt, contact pages, error pages); empty = no email, never the clearnet address
-  contact_email: ""
-
-  # --- Outbound Network Settings ---
-  # Use Tor network for outbound connections (server-wide setting)
-  use_network: false
-```
-
-**CRITICAL: Port Requirements**
-- **NEVER use default Tor ports** (9050, 9051, etc.)
-- **Use `ControlPort 127.0.0.1:auto` on all OSes** - the server reads the chosen port from `ControlPortWriteToFile`
-- **Never hardcode a control port** - let Tor choose a free localhost port at runtime
-- Server's Tor instance is completely isolated from any system Tor
-
-**Notes:**
-- Uses external Tor binary (not embedded) for static binary compatibility
-- **Enabled by default (`tor.enabled: true`) and started when the tor binary is installed** - `tor.enabled: false` disables it
-- Binary manages its OWN Tor instance (not system Tor)
-- When binary stops, its Tor instance stops (clean shutdown)
-- Completely isolated from any system Tor installation
-- **App handles EVERYTHING** - directory creation, permissions, torrc generation, process management
-- No external scripts needed - all Tor management is built into the server binary
-
-## App-Scoped Only — No Relay, Exit, or Proxy Abuse
-
-**The app's outbound Tor client may only be used for app-determined destinations — never for a destination supplied by an inbound hidden-service visitor.**
-
-The app is free to route any of its own outbound behavior through Tor when `use_network` is enabled — anything it already does over clearnet is fair game over Tor too. The boundary is not *what* the app does over Tor, it's *who* controls the destination:
-
-| Destination origin | Allowed over the app's Tor client? |
-|---|---|
-| App/server-determined (config-defined external API, the app's own federation peer, a URL the app itself constructed) | Yes |
-| A URL, host, or callback/webhook target supplied by an inbound `.onion` request | **No — never** |
-
-This closes the `onion visitor → app → onion/clearnet target` path (e.g. an anonymous visitor using the app as a relay to flood a third party). Concretely:
-
-- No endpoint may accept an arbitrary URL/host from a request and fetch it through the outbound Tor client (classic SSRF, made worse by Tor's anonymity)
-- Any feature that fetches a caller-supplied URL (link preview, webhook delivery, a project's import-by-URL, etc.) either never uses the Tor outbound client, or validates the destination against an app-owned allowlist first
-- The hidden service (inbound) and the outbound Tor client (outbound) are separate code paths — a request arriving via `.onion` must never be able to select or influence the destination of an outbound Tor request
-
-**torrc hardening (in addition to the settings above):**
-- `ExitRelay 0`, `ExitPolicy reject *:*` — never act as an exit
-- `ORPort 0` — relaying is explicitly disabled (the generated torrc carries that one line and no relay listener is ever configured); client + hidden service only, never a relay
-- `PublishServerDescriptor 0`, `DirPort 0` — never publish as a relay/directory
-- `SocksPort` bound to `127.0.0.1:auto` only — never `0.0.0.0`, never reachable from the hidden-service listener
-- `SocksPolicy accept 127.0.0.1` (implicit reject all else)
-
-## Tor Network for Outbound Connections
-
-**Server can route outbound HTTP requests through Tor network for privacy.**
-
-**These are illustrative examples, not an exhaustive or restrictive allowlist** — the app may route any of its own outbound behavior through Tor. The only hard rule is destination origin: see "App-Scoped Only — No Relay, Exit, or Proxy Abuse" above.
-
-This is separate from hosting a hidden service - it uses Tor's SOCKS5 proxy for outbound traffic.
-
-### Use Cases (15 App Examples)
-
-| # | App Type | Why Tor Network Helps |
-|---|----------|----------------------|
-| 1 | **Search Aggregator** | Anonymize queries to external search APIs (DuckDuckGo, etc.) |
-| 2 | **Price Comparison** | Avoid price discrimination based on IP/location |
-| 3 | **Security/Breach Checker** | Check haveibeenpwned without revealing what you're checking |
-| 4 | **Cryptocurrency Wallet** | Privacy for blockchain API queries, hide wallet activity |
-| 5 | **News/RSS Aggregator** | Fetch articles without revealing reading habits |
-| 6 | **Email Client/Relay** | Anonymous connections to email servers |
-| 7 | **DNS/WHOIS Lookup** | Anonymous domain research, hide investigation targets |
-| 8 | **VPN/Proxy Manager** | Anonymous connection testing, check for IP leaks |
-| 9 | **Social Media Manager** | Manage multiple accounts without IP correlation |
-| 10 | **Translation Service** | Private text translation, hide content being translated |
-| 11 | **Weather/Location Service** | Get location data without revealing actual location |
-| 12 | **Stock/Financial Tracker** | Anonymous market data fetching, hide trading interest |
-| 13 | **Package/Shipping Tracker** | Check deliveries without linking to identity |
-| 14 | **Vulnerability Scanner** | Anonymous security testing of external targets |
-| 15 | **Content Aggregator** | Anonymous web scraping, avoid rate limiting by IP |
-
-### Configuration Hierarchy
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│ Operator Setting: tor.use_network                           │
-│ Default: false (direct connections)                                 │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-| Server Setting | Result |
-|----------------|--------|
-| `use_network: false` | Direct |
-| `use_network: true` | Tor |
-
-### Outbound Implementation
-
-**See full `TorService` struct and implementation in the main Implementation section below.**
-
-```rust
-// should_use_tor determines if Tor network should be used for a request
-// based on server config
-pub fn should_use_tor(server_config: &Config) -> bool {
-    server_config.tor.use_network
-}
-
-// Example: Making a request using server Tor configuration
-impl Service {
-    pub async fn fetch_external_data(&self, url: &str) -> anyhow::Result<Vec<u8>> {
-        let use_tor = should_use_tor(&self.config);
-
-        // Get appropriate HTTP client (TorManager.get_http_client handles routing)
-        let client = self.tor_manager.get_http_client(use_tor).await;
-
-        let resp = client.get(url).send().await?;
-        Ok(resp.bytes().await?.to_vec())
-    }
-}
-```
-
-### torrc Configuration for Outbound
-
-When `use_network` is enabled, the torrc includes `SocksPort 127.0.0.1:auto` for outbound connections. Otherwise `SocksPort 0` disables outbound.
-
-**See full `get_tor_config()` implementation in the Implementation section below.**
-
-### Tor Settings (config file)
-
-**`tor` (set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"):**
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│ Tor Network for Outbound Connections                                │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                     │
-│ Route outbound requests through Tor:  [ ] Enabled (server-wide)    │
-│                                                                     │
-│ Allow users to set preference:        [✓] Enabled                  │
-│   └─ Users can override in their account settings                  │
-│                                                                     │
-│ ⓘ When enabled, external API requests (search, price checks,       │
-│   breach lookups, etc.) are routed through Tor for privacy.        │
-│   This is slower but provides anonymity.                           │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-**User Settings → Privacy → Tor Network:**
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│ Tor Network Privacy                                                 │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                     │
-│ Route my requests through Tor:                                      │
-│                                                                     │
-│   (•) Use server default (currently: Off)                          │
-│   ( ) Always use Tor network                                        │
-│   ( ) Never use Tor network                                         │
-│                                                                     │
-│ ⓘ Tor provides privacy by anonymizing your requests to external    │
-│   services. Requests may be slower when Tor is enabled.            │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-**Tor directories are NOT configurable** - always derived from app's directories:
-- Config: `{config_dir}/tor/` (torrc file)
-- Data: `{data_dir}/tor/` (runtime data, hidden service keys)
-- Log: `{log_dir}/tor.log`
-
-## Platform-Specific Requirements
-
-### All Platforms
-- **Control connection**: TCP `127.0.0.1:auto`
-- **Hidden service target**: dedicated PROXY-protocol Tor backend listener via localhost (torrc `HiddenServicePort` mapping)
-- **No fixed control ports** - Tor picks a free localhost port at startup
-
-| Feature | All OSes |
-|---------|----------|
-| Control connection | TCP `127.0.0.1:auto` |
-| Hidden service target | `localhost:{tor_backend_port}` |
-| Security | Control bound to localhost only |
-
-**Note:** The hidden service forwards to a dedicated Tor backend loopback port (random-unused, PROXY-protocol-aware — never the clearnet HTTP port) on ALL platforms, and the control connection uses the same localhost auto-port model on all platforms.
-
-## Tor Process Management
-
-**The application MUST start its OWN dedicated Tor process. NEVER use system Tor.**
-
-This prevents conflicts with any existing Tor installation on the system.
-
-```
-1. Find Tor binary:
-   ├─ Check config `tor.binary` path
-   ├─ Check PATH for `tor` executable
-   ├─ Check common locations:
-   │   ├─ Linux: /usr/bin/tor, /usr/local/bin/tor
-   │   ├─ macOS: /usr/local/bin/tor, /opt/homebrew/bin/tor
-   │   ├─ Windows: C:\Program Files\Tor\tor.exe
-   │   └─ BSD: /usr/local/bin/tor
-   └─ NOT FOUND: Log INFO, disable Tor features, continue without Tor
-
-2. Create directories with proper permissions:
-   ├─ `{config_dir}/tor/` (0700) - torrc location
-   ├─ `{data_dir}/tor/` (0700) - Tor runtime data
-   └─ `{data_dir}/tor/site/` (0700) - Hidden service keys
-
-3. Generate and write torrc:
-   ├─ Generate torrc content with get_tor_config()
-   └─ Write to `{config_dir}/tor/torrc` (0600)
-
-4. Start DEDICATED Tor process:
-   ├─ TorrcFile: `{config_dir}/tor/torrc`
-   ├─ DataDir: `{data_dir}/tor/`
-   ├─ Control connection: localhost TCP via `127.0.0.1:auto`
-   ├─ SocksPort: 127.0.0.1:auto (if outbound enabled) or 0 (hidden service only)
-   ├─ Completely isolated from system Tor
-   ├─ Wait for bootstrap completion
-   ├─ Read .onion hostname from `{data_dir}/tor/site/hostname`
-   └─ Discover runtime SOCKS listener via control port (if outbound enabled)
-
-5. On application shutdown:
-   └─ Terminate the dedicated Tor process
-```
-
-### Why Dedicated Tor Process?
-
-| Reason | Description |
-|--------|-------------|
-| **No conflicts** | System Tor uses 9050/9051, we use a runtime-selected localhost control port |
-| **Isolation** | Our DataDir is separate from system Tor |
-| **Clean shutdown** | We control the process lifecycle |
-| **No permissions issues** | Don't need access to system Tor control |
-| **Predictable behavior** | Always same configuration |
-| **Security** | Control port binds to `127.0.0.1` only |
-
-### Tor Logging Levels
-
-**Tor is OPTIONAL. Missing Tor is NOT an error.**
-
-| Event | Log Level | Message Example |
-|-------|-----------|-----------------|
-| Tor binary not found | **INFO** | `Tor binary not found, hidden service disabled` |
-| Tor disabled (no binary) | **INFO** | `Tor hidden service: disabled (tor not installed)` |
-| Tor starting | **INFO** | `Starting Tor hidden service...` |
-| Tor started successfully | **INFO** | `Tor hidden service: xyz123...abc.onion` |
-| Tor bootstrap timeout | **WARN** | `Tor bootstrap timeout, hidden service unavailable` |
-| Tor process crash | **WARN** | `Tor process crashed, attempting restart` |
-| Tor restart failed | **WARN** | `Tor restart failed: <reason>` |
-| Tor network unreachable | **WARN** | `Tor network unreachable, will retry` |
-| Tor control connection lost | **WARN** | `Tor control connection lost, restarting` |
-
-**Rules:**
-- Tor not detected = **INFO** (not an error - Tor is optional)
-- Tor startup/runtime errors = **WARN** (server continues without Tor)
-- Tor health reporting follows PART 12 → "Overlay Network Health (Tor & I2P)": a startup failure of any kind (including a directory permission problem) sets `unavailable` and logs the detail; it never crashes the server and never puts error text in the health response
-- Server NEVER fails to start due to Tor issues
-- All Tor operations are best-effort, non-blocking
-
-**Console Output Rules:**
-- **Normal mode**: Silent during bootstrap, only show errors after timeout
-- **Debug mode**: Show all Tor messages (verbose output from Tor process)
-- **NEVER spam console** with bootstrap progress during normal operation
-- Success message (`Tor: {onion_address}`) shown once at startup, then silent unless errors
-
-| Event | When to Show | Message |
-|-------|--------------|---------|
-| Bootstrap starting | Never (silent) | - |
-| Bootstrap progress | Debug only | `Tor: bootstrap 45%...` |
-| Bootstrap success | Always (once) | `Tor: {onion_address}` |
-| Bootstrap slow (>30s) | Normal | `Tor: connecting...` |
-| Bootstrap failed | Always | `Tor: bootstrap failed: {reason}` |
-| Connection lost | Always | `Tor: connection lost, reconnecting` |
-| Runtime errors | Always | `Tor: {error}` |
-
-**Bootstrap timeout logic:**
-1. Start Tor silently (no console output)
-2. Wait up to 30 seconds without output
-3. If still bootstrapping after 30s → show `Tor: connecting...`
-4. If bootstrap completes → show onion address
-5. If bootstrap fails → show error message
-
-### Tor Process Ownership
-
-**Tor process MUST run as the same user the server runs as (after privilege drop).**
-
-| Server Started As | Server Runs As | Tor Runs As |
-|-------------------|----------------|-------------|
-| `root` | `{project_name}` (after drop) | `{project_name}` |
-| `{project_name}` | `{project_name}` | `{project_name}` |
-| Unprivileged OS user | Unprivileged OS user | Unprivileged OS user |
-
-**Process:**
-1. Server starts (possibly as root for port binding)
-2. Server drops privileges to `{project_name}` user (if started as root)
-3. Server starts Tor process **as the current (dropped) user**
-4. Tor inherits user context from server process
-
-**CRITICAL:**
-- Tor process is a **child of the server process** - inherits user/group
-- Server does NOT need to explicitly set Tor's user - it inherits from parent
-- All Tor files/directories are owned by the server's running user
-- When server stops, Tor child process is terminated
-
-**Why same user?**
-- Tor needs read/write access to `{data_dir}/tor/` (owned by server user)
-- Tor control connection must be reachable by server over localhost
-- Simplifies permissions - no cross-user access needed
-- Clean process tree - server owns Tor lifecycle
-
-## Implementation
-
-### Library
-
-No Tor library crate is used. The server drives the external `tor` binary directly with `tokio::process` (static binary compatible):
-
-```rust
-use std::path::PathBuf;
-use std::sync::Arc;
-use tokio::sync::Mutex;
-use anyhow::anyhow;
-
-// TorService manages the Tor hidden service and outbound connections.
-// Server binary fully owns and controls the Tor process lifecycle.
-pub struct TorService {
-    // Managed external tor process (killed on drop)
-    child: tokio::process::Child,
-    // .onion address (without .onion suffix), read from the hostname file
-    service_id: String,
-    // Dedicated random-unused loopback port (PROXY-protocol) the hidden service forwards to
-    tor_backend_port: u16,
-    // SOCKS listener address for outbound Tor connections (None if disabled)
-    socks_addr: Option<String>,
-    // Control port address discovered at startup (127.0.0.1:{port})
-    control_addr: String,
-    // {data_dir}/tor (holds control_auth_cookie)
-    data_dir: std::path::PathBuf
-}
-
-// TorConfig holds Tor-related configuration from server config
-// Fixed Tor values: constants, never settings ("Fixed Values")
-const TOR_MAX_CIRCUITS: u32 = 32;
-const TOR_STARTUP_TIMEOUT: u64 = 60;
-const TOR_CIRCUIT_TIMEOUT: u32 = 60;
-const TOR_BOOTSTRAP_TIMEOUT: u64 = 180;
-const TOR_SAFE_LOGGING: bool = true;
-const TOR_MAX_STREAMS_PER_CIRCUIT: u32 = 100;
-const TOR_CLOSE_CIRCUIT_ON_STREAM_LIMIT: bool = true;
-const TOR_BANDWIDTH_RATE: &str = "1 MB";
-const TOR_BANDWIDTH_BURST: &str = "2 MB";
-const TOR_MAX_MONTHLY_BANDWIDTH: &str = "100 GB";
-const TOR_NUM_INTRO_POINTS: u32 = 3;
-const TOR_VIRTUAL_PORT: u16 = 80;
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct TorConfig {
-    /// tor.enabled, default true: the hidden service starts only when true AND the tor binary is found
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-
-    // Binary path (empty = auto-detect)
-    pub binary: String,
-
-    // Publish the .onion address in /api/autodiscover, default false
-    pub expose: bool,
-    // Contact address shown on Tor responses; empty = none, never the clearnet address
-    pub contact_email: String,
-
-    // Outbound network settings
-    pub use_network: bool,
-
-}
-
-// default_tor_config returns the default Tor configuration
-pub fn default_tor_config() -> TorConfig {
-    TorConfig {
-        enabled: true,
-        // empty = auto-detect
-        binary: String::new(),
-        expose: false,
-        contact_email: String::new(),
-        use_network: false
-    }
-}
-
-// start_dedicated_tor starts a Tor process owned by this server binary.
-// It resolves the tor binary first; if none is found it returns an error and NO
-// backend port is allocated (Tor stays disabled). Otherwise it allocates a DEDICATED
-// loopback listener (PROXY-protocol-aware) for Tor backend traffic, separate from the
-// public clearnet HTTP listener, using the same random-unused-port detection the server
-// uses for its own port (64000-64999).
-// cfg contains all Tor configuration settings (validated before calling).
-// The hidden service maps: .onion:{virtual_port} → 127.0.0.1:{backend port}
-//
-// IMPORTANT: this is NOT the clearnet HTTP port. Because HiddenServiceExportCircuitID
-// haproxy prepends a PROXY-protocol header to every backend connection, the target MUST
-// be this dedicated listener — clearnet connections carry no PROXY header and would fail
-// to parse against it.
-// Hidden service starts when tor.enabled (default true) AND the Tor binary is found.
-pub async fn start_dedicated_tor(cfg: &TorConfig) -> anyhow::Result<TorService> {
-    // Resolve the tor binary first: if none is found, Tor is simply not enabled
-    // and we return before allocating a port or writing any files.
-    let tor_binary = if cfg.binary.is_empty() {
-        which_tor().ok_or_else(|| anyhow!("tor binary not found on PATH"))?
-    } else {
-        PathBuf::from(&cfg.binary)
-    };
-
-    let config_dir = paths::get_config_dir();
-    let data_dir = paths::get_data_dir();
-
-    // Ensure all Tor directories exist with proper permissions
-    // Server binary owns all Tor files - correct owner/group/permissions enforced
-    ensure_tor_dirs().await?;
-
-    // Allocate the dedicated PROXY-protocol loopback port only now that Tor is
-    // confirmed available, using the same random-unused-port detection the server
-    // uses for its own port (64000-64999). Not persisted: a fresh port is chosen
-    // each run and torrc is regenerated to match.
-    let tor_backend_port = get_random_available_port();
-
-    // Paths
-    let torrc_path = config_dir.join("tor").join("torrc");
-    let tor_data_dir = data_dir.join("tor");
-    let hostname_path = tor_data_dir.join("site").join("hostname");
-
-    // Generate torrc content from config (includes HiddenServiceDir/HiddenServicePort)
-    let torrc_content = get_tor_config(cfg, tor_backend_port);
-
-    // Regenerate torrc every startup: it is derived state from TorConfig + the
-    // current backend port. The .onion identity persists via the keys under
-    // HiddenServiceDir, NOT via torrc, so overwriting torrc is always safe.
-    update_torrc(&torrc_path, torrc_content.as_bytes()).await?;
-    tracing::info!("Regenerated torrc at {:?} (backend port {})", torrc_path, tor_backend_port);
-
-    // A leftover control_port file from a previous run MUST NOT be trusted
-    let control_port_file = tor_data_dir.join("control_port");
-    let _ = tokio::fs::remove_file(&control_port_file).await;
-
-    // Start OUR OWN Tor process - completely separate from system Tor
-    // Server starts → Tor starts; Server stops → Tor stops
-    // __OwningControllerProcess: Tor exits by itself if this server dies (crash/SIGKILL)
-    let mut child = tokio::process::Command::new(&tor_binary)
-        .arg("-f")
-        .arg(&torrc_path)
-        .arg("--DataDirectory")
-        .arg(&tor_data_dir)
-        .arg("--__OwningControllerProcess")
-        .arg(std::process::id().to_string())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| anyhow!("failed to start dedicated tor: {}", e))?;
-
-    // 1. Wait for a COMPLETE "PORT=127.0.0.1:{port}" line (startup_timeout, default 60s)
-    let startup_timeout = std::time::Duration::from_secs(TOR_STARTUP_TIMEOUT as u64);
-    let control_addr = match wait_control_port(&mut child, &control_port_file, startup_timeout).await {
-        Ok(addr) => addr,
-        Err(e) => {
-            stop_tor(&mut child, None).await;
-            return Err(anyhow!("tor control port: {}", e));
-        }
-    };
-
-    // 2. Wait for Bootstrapped 100% via the control port (bootstrap_timeout, default 3m)
-    let bootstrap_timeout = std::time::Duration::from_secs(TOR_BOOTSTRAP_TIMEOUT as u64);
-    if let Err(e) = tokio::time::timeout(
-        bootstrap_timeout,
-        wait_bootstrapped(&tor_data_dir, &control_addr),
-    )
-    .await
-    .map_err(|_| anyhow!("tor bootstrap timeout"))
-    .and_then(|r| r)
-    {
-        stop_tor(&mut child, Some((&tor_data_dir, &control_addr))).await;
-        return Err(e);
-    }
-
-    // 3. Tor writes the hostname file at startup; it exists by now, but never read it once without a wait
-    let service_id = match tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        wait_for_hostname(&hostname_path),
-    )
-    .await
-    {
-        Ok(Ok(id)) => id,
-        _ => {
-            stop_tor(&mut child, Some((&tor_data_dir, &control_addr))).await;
-            return Err(anyhow!("tor hostname file missing after bootstrap"));
-        }
-    };
-
-    let mut svc = TorService {
-        child,
-        control_addr: control_addr.clone(),
-        data_dir: tor_data_dir.clone(),
-        service_id: service_id.clone(),
-        tor_backend_port,
-        socks_addr: None
-    };
-
-    // Discover the runtime SOCKS listener if outbound is enabled
-    if cfg.use_network {
-        match query_socks_addr(&tor_data_dir, &control_addr).await {
-            Ok(addr) => {
-                svc.socks_addr = Some(addr);
-                tracing::info!("Tor outbound connections enabled");
-            }
-            Err(e) => {
-                tracing::warn!("failed to discover Tor SOCKS listener: {}", e);
-                // Continue without outbound - hidden service still works
-            }
-        }
-    }
-
-    tracing::info!("Tor hidden service started: {}.onion:{} → 127.0.0.1:{}", service_id, TOR_VIRTUAL_PORT, tor_backend_port);
-    Ok(svc)
-}
-
-// which_tor searches PATH for the tor binary (auto-detection)
-fn which_tor() -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "tor.exe" } else { "tor" };
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|dir| dir.join(exe))
-            .find(|p| p.is_file())
-    })
-}
-
-// wait_for_hostname polls until Tor writes the hidden service hostname file
-async fn wait_for_hostname(path: &std::path::Path) -> anyhow::Result<String> {
-    loop {
-        if let Ok(contents) = tokio::fs::read_to_string(path).await {
-            if let Some(id) = contents.trim().strip_suffix(".onion") {
-                return Ok(id.to_string());
-            }
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    }
-}
-
-// parse_control_port matches ONLY a complete control_port file line (Tor writes it
-// non-atomically, so an empty or partial file is normal during startup)
-fn parse_control_port(contents: &str) -> Option<String> {
-    let addr = contents.strip_suffix('\n')?.strip_prefix("PORT=127.0.0.1:")?;
-    match addr.parse::<u16>() {
-        Ok(port) if port > 0 => Some(format!("127.0.0.1:{}", port)),
-        _ => None
-    }
-}
-
-// wait_control_port polls the control_port file every 250 ms until a COMPLETE valid
-// line appears, the timeout elapses, or the tor child exits
-async fn wait_control_port(
-    child: &mut tokio::process::Child,
-    file: &std::path::Path,
-    timeout: std::time::Duration,
-) -> anyhow::Result<String> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Err(anyhow!("tor exited before opening the control port: {}", status));
-        }
-        // Missing, empty, or partial file is NOT an error: keep polling
-        if let Ok(contents) = tokio::fs::read_to_string(file).await {
-            if let Some(addr) = parse_control_port(&contents) {
-                return Ok(addr);
-            }
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(anyhow!("control_port file not ready after {:?}", timeout));
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
-}
-
-// control_command authenticates with the control cookie (CookieAuthentication 1),
-// sends one command, and returns the reply lines up to and including the final "250 " line
-async fn control_command(
-    tor_data_dir: &std::path::Path,
-    control_addr: &str,
-    command: &str,
-) -> anyhow::Result<Vec<String>> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-
-    let cookie = tokio::fs::read(tor_data_dir.join("control_auth_cookie")).await?;
-    let cookie_hex: String = cookie.iter().map(|b| format!("{:02x}", b)).collect();
-
-    let stream = tokio::net::TcpStream::connect(control_addr).await?;
-    let (read_half, mut write_half) = stream.into_split();
-    let mut reader = BufReader::new(read_half).lines();
-
-    write_half.write_all(format!("AUTHENTICATE {}\r\n", cookie_hex).as_bytes()).await?;
-    let line = reader.next_line().await?.unwrap_or_default();
-    if !line.starts_with("250") {
-        return Err(anyhow!("control auth failed: {}", line));
-    }
-
-    write_half.write_all(format!("{}\r\n", command).as_bytes()).await?;
-    let mut lines = Vec::new();
-    while let Some(line) = reader.next_line().await? {
-        let done = line.starts_with("250 ") || line.starts_with('5');
-        lines.push(line);
-        if done {
-            break;
-        }
-    }
-    write_half.write_all(b"QUIT\r\n").await?;
-    Ok(lines)
-}
-
-// wait_bootstrapped polls GETINFO status/bootstrap-phase every second until PROGRESS=100;
-// transient control errors are retried until the caller's timeout fires
-async fn wait_bootstrapped(tor_data_dir: &std::path::Path, control_addr: &str) -> anyhow::Result<()> {
-    loop {
-        if let Ok(lines) = control_command(tor_data_dir, control_addr, "GETINFO status/bootstrap-phase").await {
-            if lines.iter().any(|l| l.contains("PROGRESS=100")) {
-                return Ok(());
-            }
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    }
-}
-
-// stop_tor asks Tor to shut down (SIGNAL SHUTDOWN), WAITS up to 10 s for exit,
-// then escalates to kill
-async fn stop_tor(child: &mut tokio::process::Child, control: Option<(&std::path::Path, &str)>) {
-    if let Some((dir, addr)) = control {
-        let _ = control_command(dir, addr, "SIGNAL SHUTDOWN").await;
-    }
-    if tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await.is_err() {
-        let _ = child.kill().await;
-    }
-}
-
-// query_socks_addr asks Tor for the runtime SOCKS listener address via
-// GETINFO net/listeners/socks (control port already discovered and bootstrapped)
-async fn query_socks_addr(tor_data_dir: &std::path::Path, control_addr: &str) -> anyhow::Result<String> {
-    let lines = control_command(tor_data_dir, control_addr, "GETINFO net/listeners/socks").await?;
-    // Reply: 250-net/listeners/socks="127.0.0.1:{port}"
-    let socks_addr = lines
-        .iter()
-        .find_map(|l| l.strip_prefix("250-net/listeners/socks="))
-        .map(|v| v.trim_matches('"').to_string())
-        .unwrap_or_default();
-    if socks_addr.is_empty() {
-        return Err(anyhow!("tor reported no SOCKS listener"));
-    }
-    Ok(socks_addr)
-}
-
-impl TorService {
-    // onion_address returns the full .onion address
-    pub fn onion_address(&self) -> String {
-        format!("{}.onion", self.service_id)
-    }
-
-    // outbound_enabled returns true if Tor outbound connections are available
-    pub fn outbound_enabled(&self) -> bool {
-        self.socks_addr.is_some()
-    }
-
-    // get_http_client returns an HTTP client, optionally routed through Tor
-    // use_tor: true = route through Tor SOCKS5 proxy, false = direct connection
-    pub fn get_http_client(&self, use_tor: bool) -> reqwest::Client {
-        if !use_tor || self.socks_addr.is_none() {
-            // Direct connection
-            return reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .expect("invariant: default HTTP client config is always valid");
-        }
-
-        // Route through Tor network (socks5h = DNS resolution through Tor)
-        let socks_url = format!(
-            "socks5h://{}",
-            self.socks_addr.as_ref().expect("invariant: socks_addr set before client build")
-        );
-        reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(60))
-            .proxy(reqwest::Proxy::all(&socks_url).expect("invariant: valid SOCKS5 proxy URL"))
-            .build()
-            .expect("invariant: Tor client config is always valid")
-    }
-
-    // close shuts down the Tor process
-    pub async fn close(mut self) -> anyhow::Result<()> {
-        stop_tor(&mut self.child, Some((&self.data_dir, &self.control_addr))).await;
-        Ok(())
-    }
-}
-```
-
-### Control Port & Startup Sequence
-
-**The server spawns `tor` itself and talks to it over the control port. It never uses default ports, and it never reads the hostname or control files once without a wait.**
-
-**torrc / command-line settings REQUIRED by this sequence:**
-
-| Setting | Why |
-|---------|-----|
-| `--DataDirectory {data_dir}/tor` | Isolated from system Tor; dir pre-created `0700`, owned by the server user |
-| `ControlPort 127.0.0.1:auto` | Runtime-selected loopback port, never saved |
-| `ControlPortWriteToFile {data_dir}/tor/control_port` | Tor writes `PORT=127.0.0.1:{port}` here once the listener is open |
-| `CookieAuthentication 1` | Cookie file `{data_dir}/tor/control_auth_cookie`; no password stored anywhere |
-| `--__OwningControllerProcess {server_pid}` | Tor exits by itself if the server dies (crash, SIGKILL) |
-| `SocksPort 127.0.0.1:auto` / `SocksPort 0` | Per `tor.use_network` |
-| `HiddenServiceDir` block | Per existing torrc generation |
-
-**Sequence (each step bounded; any failure = WARN + Tor disabled, server keeps running):**
-
-| # | Step | Bound | Rule |
-|---|------|-------|------|
-| 1 | Remove stale `control_port` file; spawn `tor -f {torrc}` as a child | - | A leftover file from a previous run MUST NOT be trusted |
-| 2 | Poll `control_port` every 250 ms | a fixed value (60 s) | Missing, empty, or partial file = keep polling. Accept ONLY a complete line `PORT=127.0.0.1:{port}\n` with port 1-65535. Abort immediately if the child exits |
-| 3 | `AUTHENTICATE {cookie_hex}` over the control connection | 10 s | Cookie read from `control_auth_cookie` (32 bytes); reply must start with `250` |
-| 4 | Poll `GETINFO status/bootstrap-phase` every 1 s until `PROGRESS=100` | fixed 180 s | Transient control errors are retried; only the timeout is fatal |
-| 5 | Wait for `{data_dir}/tor/site/hostname` to hold a valid `*.onion` line | 30 s | Tor writes it at startup; never read it once without a wait |
-| 6 | `GETINFO net/listeners/socks` (only when `use_network`) | - | Failure = outbound disabled, hidden service still works |
-
-**Error handling:**
-
-| Failure | Detection | Action |
-|---------|-----------|--------|
-| `control_port` file never appears | Step 2 timeout | Kill child, WARN with torrc path; check `DataDirectory` permissions and for a stale process holding the lock |
-| File present but empty/partial | Parse fails | Keep polling (Tor writes it non-atomically); never fatal before the timeout |
-| Port is 0 or not loopback | Parse check | Reject, keep polling until timeout |
-| Child exits before port file | `try_wait` | Fail immediately with the exit status (bad torrc, port in use, `DataDirectory` locked) |
-| `515 Authentication failed` | Step 3 reply | Cookie unreadable or stale: kill child, delete `control_auth_cookie`, restart once; second failure = WARN |
-| `DataDirectory` lock held | Child exits at once | Another Tor uses this dir: kill only the PID in `{data_dir}/tor/tor.pid` if it is a `tor` process we started, then restart once |
-| Bootstrap timeout | Step 4 timeout | Kill child, WARN `Tor bootstrap timeout, hidden service unavailable`; no immediate retry: a bootstrap timeout is not a restart trigger, so Tor stays `unavailable` until the next restart trigger (an unexpected Tor exit, a lost control connection or a `tor.*` change) or a server restart |
-| `hostname` missing after bootstrap | Step 5 timeout | Kill child, WARN; check `HiddenServiceDir` mode `0700` and ownership |
-| Control connection drops at runtime | Read error | WARN `Tor control connection lost, restarting` (restart trigger: the supervisor restarts Tor after 5 s, 15 s and 45 s, at most 3 consecutive attempts; after the third failure Tor stays `unavailable` until the next trigger) |
-
-**Shutdown:** send `SIGNAL SHUTDOWN` on the control connection, then wait for the process to exit up to 10 s; on timeout kill it. A bare `kill()` is never the first step. `--__OwningControllerProcess` is the backstop if the server dies without running shutdown.
-
-**Test checklist (REQUIRED):** control_port file written late (delay 5 s) still succeeds; partial/empty file tolerated; stale file ignored; wrong cookie recovers via one restart; child killed during startup fails fast; bootstrap-timeout path leaves no `tor` process behind; server SIGKILL leaves no `tor` process behind.
-
-### Port Allocation
-
-| Resource | System Tor | Our Tor |
-|----------|------------|---------|
-| SocksPort | 9050 | 0 (disabled) or `127.0.0.1:auto` (loopback only, mandatory) |
-| ControlPort | 9051 | `127.0.0.1:auto` |
-| DataDir | `/var/lib/tor` | `{data_dir}/tor/` |
-
-**How Hidden Service Forwarding Works:**
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│ External Tor User                                                   │
-│ (Tor Browser)                                                       │
-└─────────────┬───────────────────────────────────────────────────────┘
-              │ connects to
-              ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ Tor Network                                                         │
-│ xyz...abc.onion:80                                                  │
-└─────────────┬───────────────────────────────────────────────────────┘
-              │ forwards to (via HiddenServicePort)
-              ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ Server's Tor Process (owned by server binary)                      │
-│ Control: 127.0.0.1:auto                                             │
-└─────────────┬───────────────────────────────────────────────────────┘
-              │ connects to
-              ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ Dedicated Tor Backend Listener (PROXY protocol)                    │
-│ 127.0.0.1:{tor_backend_port}  (random-unused; NOT the clearnet port)   │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-- **torrc `HiddenServicePort`** declares the port mapping: `80 → 127.0.0.1:{tor_backend_port}`
-- **Tor forwards to a dedicated PROXY-protocol backend listener** - separate from the public clearnet port; carries the HAProxy PROXY v1 header with the per-circuit ID
-- **Same on ALL platforms** - control uses the same localhost auto-port model
-- **Backend port is a random-unused loopback port** - allocated like the server's own port (64000-64999), bound just for Tor, never network-exposed
-
-**Control connection:**
-- **All OSes**: TCP on `127.0.0.1:auto` - localhost only
-
-**SocksPort configuration:**
-- `SocksPort 0` - hidden service only (no outbound)
-- `SocksPort 127.0.0.1:auto` - enable outbound connections via SOCKS5 proxy
-
-### Tor Configuration Optimizations
-
-**Hidden Service → Tor Backend Port Mapping:**
-- **Uses torrc `HiddenServiceDir` + `HiddenServicePort`** - Tor creates and persists the keys
-- Hidden service forwards `.onion:80` → `127.0.0.1:{tor_backend_port}` (dedicated PROXY-protocol backend listener)
-- Port mapping specified via port key-val: virtual port 80 → target `127.0.0.1:{tor_backend_port}`
-- Tor connects to a dedicated loopback listener bound just for Tor - a random-unused port, not the clearnet HTTP port
-
-```rust
-// get_tor_config generates torrc content from TorConfig settings
-//
-// NOTE: Hidden service is declared in torrc via HiddenServiceDir/HiddenServicePort
-// Tor creates the keys and hostname file under {data_dir}/tor/site/
-//
-// PORT DETECTION: SOCKS and control ports use runtime detection via "auto" - never saved/hardcoded
-// - SocksPort 127.0.0.1:auto: Tor picks available high port at startup
-// - ControlPort 127.0.0.1:auto: Tor picks available high port on all OSes
-// - Server reads the chosen control port from ControlPortWriteToFile, then
-//   queries the SOCKS listener via GETINFO net/listeners/socks
-//
-// NEVER uses default Tor ports (9050, 9051) - uses localhost auto ports
-pub fn get_tor_config(cfg: &TorConfig, tor_backend_port: u16) -> String {
-    let tor_data_dir = paths::get_data_dir().join("tor");
-    // All OSes use the same localhost auto-port control connection.
-    // "auto" = Tor picks an available high port at runtime (never saved)
-    let control_config = "ControlPort 127.0.0.1:auto";
-
-    // SocksPort: enabled for outbound connections, disabled for hidden service only
-    // "auto" = Tor picks available high port at runtime (never saved)
-    let socks_config = if cfg.use_network {
-        // Enable SOCKS for outbound - "auto" picks high port at runtime
-        "SocksPort 127.0.0.1:auto"
-    } else {
-        // Disabled
-        "SocksPort 0"
-    };
-
-    // SafeLogging
-    let safe_logging = if TOR_SAFE_LOGGING { "1" } else { "0" };
-
-    // Named values the torrc template below captures by name
-    let max_circuits = TOR_MAX_CIRCUITS;
-    let circuit_timeout = TOR_CIRCUIT_TIMEOUT;
-    let max_streams = TOR_MAX_STREAMS_PER_CIRCUIT;
-    let close_on_limit = if TOR_CLOSE_CIRCUIT_ON_STREAM_LIMIT { 1 } else { 0 };
-
-    // Monthly bandwidth accounting (if not "unlimited")
-    let accounting_config = if !TOR_MAX_MONTHLY_BANDWIDTH.is_empty()
-        && TOR_MAX_MONTHLY_BANDWIDTH != "unlimited"
-    {
-        // AccountingMax limits total bytes per accounting period
-        // AccountingStart sets when the period resets (month day 1)
-        format!(
-            "\n# Monthly bandwidth limit\nAccountingStart month 1 00:00\nAccountingMax {}",
-            TOR_MAX_MONTHLY_BANDWIDTH
-        )
-    } else {
-        String::new()
-    };
-
-    format!(r#"
-# ============================================================
-# Tor Configuration - Generated by server binary
-# This file is regenerated on EVERY startup - manual edits are overwritten
-# ============================================================
-
-# SOCKS port for outbound connections (0 = disabled, auto = runtime port)
-# NEVER uses default port 9050 - runtime detection only
-{}
-
-# Control connection
-# NEVER uses default port 9051 - uses runtime localhost port on all OSes
-{}
-ControlPortWriteToFile {}/control_port
-CookieAuthentication 1
-
-# Hidden service (v3) - forwards .onion:{} → dedicated PROXY-protocol backend listener
-HiddenServiceDir {}/site
-HiddenServicePort {} 127.0.0.1:{}
-HiddenServiceVersion 3
-HiddenServiceNumIntroductionPoints {}
-HiddenServiceMaxStreams {max_streams}
-HiddenServiceMaxStreamsCloseCircuit {close_on_limit}
-# Export per-rendezvous-circuit ID via HAProxy PROXY protocol (opaque token, not an IP)
-HiddenServiceExportCircuitID haproxy
-
-# Security Hardening
-SafeLogging {}
-# Guard-discovery-attack defense (vanguards-lite) - built into Tor >= 0.4.7; keep enabled, never disable
-VanguardsLiteEnabled 1
-
-# Circuit limits (MaxClientCircuitsPending is the fixed `tor` circuit cap)
-MaxCircuitDirtiness 600
-MaxClientCircuitsPending {max_circuits}
-# Fixed circuit build timeout (the fixed `tor` circuit timeout)
-LearnCircuitBuildTimeout 0
-CircuitBuildTimeout {circuit_timeout}
-
-# Bandwidth limits per second (the fixed values, "Fixed Values")
-BandwidthRate {}
-BandwidthBurst {}
-{}
-
-# Disable unused features - not a relay or exit
-ExitRelay 0
-ExitPolicy reject *:*
-ORPort 0
-DirPort 0
-
-# Hidden service optimizations
-HiddenServiceSingleHopMode 0
-
-# Faster startup
-FetchDirInfoEarly 1
-FetchDirInfoExtraEarly 1
-
-# Reduce memory usage
-DisableDebuggerAttachment 1
-"#, socks_config, control_config, tor_data_dir.display(), TOR_VIRTUAL_PORT, tor_data_dir.display(), TOR_VIRTUAL_PORT, tor_backend_port, TOR_NUM_INTRO_POINTS, safe_logging, TOR_BANDWIDTH_RATE, TOR_BANDWIDTH_BURST, accounting_config)
-}
-```
-
-| Setting | Value | Reason |
-|---------|-------|--------|
-| `SocksPort` | `0` / `127.0.0.1:auto` | `0` = hidden service only; `127.0.0.1:auto` = runtime port on loopback for outbound (binding loopback is mandatory, never `0.0.0.0`) |
-| `ControlPort` | `127.0.0.1:auto` | Runtime localhost TCP control port on all OSes |
-| `SafeLogging 1` | Enabled | Scrubs sensitive info from Tor logs |
-| `AccountingStart` | `month 1 00:00` | Reset bandwidth counter on 1st of each month |
-| `AccountingMax` | `100 GB` | Monthly bandwidth limit (a fixed value, "Fixed Values") |
-| `ExitRelay 0` | Disabled | Not an exit node |
-| `ORPort 0` | Disabled | Not relaying traffic |
-| `DirPort 0` | Disabled | Not a directory server |
-| `ExitPolicy reject *:*` | Block all | Extra safety |
-| `MaxCircuitDirtiness 600` | 10 minutes | Keep circuits longer |
-| `MaxClientCircuitsPending {max_circuits}` | a fixed value (32) | Cap on circuits under construction at once |
-| `CircuitBuildTimeout {circuit_timeout}` | a fixed value (60) | Seconds before a circuit build is abandoned; `LearnCircuitBuildTimeout 0` makes Tor honor the fixed value |
-| `HiddenServiceNumIntroductionPoints {num_intro_points}` | a fixed value (3) | Introduction points of the hidden service |
-| `HiddenServiceMaxStreams {max_streams_per_circuit}` | a fixed value (100) | Streams one rendezvous circuit may carry |
-| `HiddenServiceMaxStreamsCloseCircuit {0 or 1}` | a fixed value (true → 1) | Close the circuit when the stream limit is exceeded, instead of dropping the extra stream |
-
-**Interpolation:** every value in the generated torrc is a fixed value ("Fixed Values") or follows from `tor.use_network` (the SOCKS lines), and is written as a plain literal (integers in decimal); no `{name}` placeholder is ever left in the file. The circuit cap, circuit build timeout, introduction points, stream limit and stream-limit behavior in the table above are constants and are never read from a configuration key.
-
-**Runtime Port Detection:**
-- Ports are NEVER hardcoded or saved - always detected at runtime
-- `SocksPort 127.0.0.1:auto` → Tor picks available high port, server queries it via the control port after startup
-- `ControlPort 127.0.0.1:auto` → Tor picks available high port on localhost
-
-**Hidden Service Settings (declared in torrc):**
-
-The hidden service is declared in the generated torrc; Tor creates and persists everything under `HiddenServiceDir`:
-
-| Setting | How Applied | Description |
-|---------|-------------|-------------|
-| Version 3 | `HiddenServiceVersion 3` | v3 onion (56 chars, ed25519) |
-| Target port | `HiddenServicePort 80 127.0.0.1:{port}` | Forwards to the dedicated Tor backend listener |
-| Virtual port | First value of `HiddenServicePort` (e.g., `80`) | `.onion` port users connect to |
-| Key persistence | `{data_dir}/tor/site/hs_ed25519_secret_key` | Tor creates/loads key for persistent address |
-| Hostname | `{data_dir}/tor/site/hostname` | Tor writes the .onion address; server reads it |
-| Circuit-ID export | `HiddenServiceExportCircuitID haproxy` | Per-rendezvous-circuit ID via PROXY protocol (opaque token, not an IP) |
-| Guard-discovery defense | `VanguardsLiteEnabled 1` | vanguards-lite (built into Tor); never disabled |
-
-### Circuit-ID Export & PROXY-Protocol Backend Listener
-
-`HiddenServiceExportCircuitID haproxy` makes Tor prepend a HAProxy **PROXY-protocol v1 header** to *every* connection it forwards to the hidden-service target, encoding the 32-bit rendezvous-circuit ID in the LOW 32 bits (the last four bytes, big-endian) of the IPv6 source address; the upper 96 bits are a private prefix that MUST be ignored (Tor uses a unique-local prefix today, but the specification allows any private one), so the ID is never derived from them and the address is never validated against `fc00::/8`. This ID is the opaque per-session token the committed Tor logging/audit/rate-limit rules key on as `tor:{circuit_id}` — never an IP, never deanonymizing.
-
-Because the PROXY header is sent on every connection, the `HiddenServicePort` target MUST be a **dedicated loopback listener** the app binds specifically for Tor (`127.0.0.1:{tor_backend_port}`), **separate from the public clearnet listener** — clearnet connections carry no PROXY header and would fail to parse against a listener that requires one. The app:
-
-- binds the dedicated Tor backend listener and parses the PROXY-protocol header on its accept path (Rust: the `proxy-protocol` or `ppp` crate),
-- reads the circuit ID from that header and uses it as the `tor:{circuit_id}` key for logs, audit trails, admin UI, and rate limiting,
-- points `HiddenServicePort {virtual_port} 127.0.0.1:{tor_backend_port}` at this listener (not the clearnet HTTP port).
-
-`VanguardsLiteEnabled 1` keeps Tor's built-in layer-2 vanguards on (guard-discovery-attack defense for the service); it is never disabled. Full layer-3 vanguards/bandguards/rendguard, if ever wanted, are control-protocol operations the app can drive itself — no external tool.
-
-### Tor Process Lifecycle
-
-**The application MUST fully manage the Tor process lifecycle.**
-
-| Event | Action | Notes |
-|-------|--------|-------|
-| **App Start** | Find Tor binary → Start dedicated Tor process → Bootstrap in the background → Create hidden service | All platforms |
-| **App Running** | Monitor Tor process, restart if crashed | All platforms |
-| **App Shutdown** | Terminate Tor process gracefully | Unix: SIGTERM; Windows: TerminateProcess |
-| **App Crash** | Tor process should terminate (child process dies with parent) | All platforms |
-| **Shutdown signal** | Graceful shutdown: stop Tor, then exit | Unix: SIGTERM/SIGINT; Windows: CTRL_C_EVENT |
-| **Config change** | The file watcher reloads the configuration; restart Tor if the Tor settings changed ("Tor Restart Triggers") | All platforms. SIGHUP is ignored (PART 8 signal table), never a reload trigger |
-
-### Tor Restart Triggers
-
-**Tor MUST be restarted when these events occur:**
-
-| Trigger | Action | Notes |
-|---------|--------|-------|
-| **Regenerate .onion address** | Stop Tor → Delete keys → Start Tor | New random address |
-| **Apply vanity address** | Stop Tor → Replace keys → Start Tor | Use generated vanity keys |
-| **Import external keys** | Stop Tor → Replace keys → Start Tor | Use imported keys |
-| **Start Tor** | Start Tor | Manual start (auto-starts on boot if installed) |
-| **Stop Tor** | Stop Tor | Manual stop (temporary, restarts on reboot) |
-| **Tor process crash** | Restart Tor | Auto-recovery |
-| **Tor unresponsive** | Stop Tor → Start Tor | Health check failed |
-| **Config change** | Stop Tor → Start Tor | Settings changed |
-
-### Restart Implementation
-
-```rust
-// TorManager handles all Tor lifecycle operations
-// Server binary fully owns the Tor process - starts/stops/restarts as needed
-// NOTE: Hidden service starts when tor.enabled (default true) AND the Tor binary is found
-pub struct TorManager {
-    service: Arc<Mutex<Option<TorService>>>,
-    config: Arc<Mutex<TorConfig>>,
-    data_dir: PathBuf
-}
-
-impl TorManager {
-    // new_tor_manager creates a new Tor manager with the given configuration
-    pub fn new(config: TorConfig) -> Self {
-        TorManager {
-            service: Arc::new(Mutex::new(None)),
-            config: Arc::new(Mutex::new(config)),
-            data_dir: paths::get_data_dir().join("tor")
-        }
-    }
-
-    // start initializes Tor if binary is found
-    // Hidden service starts when tor.enabled (default true) AND the Tor binary exists
-    pub async fn start(&self) -> anyhow::Result<()> {
-        let mut svc = self.service.lock().await;
-        self.start_locked(&mut svc).await
-    }
-
-    // start_locked starts Tor (must be called with lock held)
-    async fn start_locked(&self, svc: &mut Option<TorService>) -> anyhow::Result<()> {
-        let cfg = self.config.lock().await;
-        let service = start_dedicated_tor(&cfg).await?;
-        *svc = Some(service);
-        Ok(())
-    }
-
-    // restart stops and starts Tor (used for config changes, recovery)
-    pub async fn restart(&self) -> anyhow::Result<()> {
-        let mut svc = self.service.lock().await;
-
-        // Stop existing
-        if let Some(existing) = svc.take() {
-            existing.close().await?;
-        }
-
-        // Start fresh with current config
-        self.start_locked(&mut svc).await
-    }
-
-    // update_config updates the configuration, regenerates torrc, and restarts Tor
-    // This is called on server start/reload after the operator edits Tor settings in server.yml
-    pub async fn update_config(&self, config: TorConfig) -> anyhow::Result<()> {
-        let mut svc = self.service.lock().await;
-        *self.config.lock().await = config.clone();
-
-        // Stop existing Tor process
-        if let Some(existing) = svc.take() {
-            existing.close().await?;
-        }
-
-        // start_locked -> start_dedicated_tor regenerates torrc from the new config
-        // with a freshly allocated backend port, so no separate torrc write is needed.
-        self.start_locked(&mut svc).await
-    }
-
-    // regenerate_address creates a new random .onion address
-    pub async fn regenerate_address(&self) -> anyhow::Result<String> {
-        let mut svc = self.service.lock().await;
-
-        // Stop Tor
-        if let Some(existing) = svc.take() {
-            existing.close().await?;
-        }
-
-        // Delete existing keys
-        let keys_dir = self.data_dir.join("site");
-        if keys_dir.exists() {
-            tokio::fs::remove_dir_all(&keys_dir).await
-                .map_err(|e| anyhow!("failed to remove old keys: {}", e))?;
-        }
-
-        // Start Tor - new keys will be generated by Tor in HiddenServiceDir
-        self.start_locked(&mut svc).await?;
-
-        Ok(svc.as_ref().expect("invariant: svc populated by start_locked").onion_address())
-    }
-
-    // apply_keys stops Tor, replaces keys, and restarts
-    pub async fn apply_keys(&self, private_key: Vec<u8>) -> anyhow::Result<String> {
-        let mut svc = self.service.lock().await;
-
-        // Stop Tor
-        if let Some(existing) = svc.take() {
-            existing.close().await?;
-        }
-
-        // Write new keys
-        let keys_dir = self.data_dir.join("site");
-        tokio::fs::create_dir_all(&keys_dir).await?;
-        let key_path = keys_dir.join("hs_ed25519_secret_key");
-        tokio::fs::write(&key_path, &private_key).await
-            .map_err(|e| anyhow!("failed to write key: {}", e))?;
-
-        // Start Tor with new keys
-        self.start_locked(&mut svc).await?;
-
-        Ok(svc.as_ref().expect("invariant: svc populated by start_locked").onion_address())
-    }
-
-    // close shuts down the Tor process
-    pub async fn close(&self) -> anyhow::Result<()> {
-        let mut svc = self.service.lock().await;
-        if let Some(existing) = svc.take() {
-            return existing.close().await;
-        }
-        Ok(())
-    }
-
-    // onion_address returns the current .onion address (empty if not running)
-    pub async fn onion_address(&self) -> String {
-        let svc = self.service.lock().await;
-        if let Some(ref s) = *svc {
-            return s.onion_address();
-        }
-        String::new()
-    }
-
-    // get_http_client returns an HTTP client, optionally routed through Tor
-    pub async fn get_http_client(&self, use_tor: bool) -> reqwest::Client {
-        let svc = self.service.lock().await;
-        if let Some(ref s) = *svc {
-            return s.get_http_client(use_tor);
-        }
-        // Fallback to direct connection if Tor not running
-        reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .expect("invariant: default HTTP client config is always valid")
-    }
-}
-```
-
-### Signal Handling with Tor
-
-```rust
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Get Tor configuration (from config file)
-    let tor_config = config.tor.clone();
-
-    // Shown inline for brevity: in the server this call runs in the manager's own task and never delays the HTTP listener (PART 8, steps 17a/17b).
-    // Start Tor. start_dedicated_tor resolves the tor binary first; if none is found
-    // it returns an error and NO backend port is allocated (Tor stays disabled). When
-    // Tor is available it allocates a dedicated PROXY-protocol loopback port (same
-    // random-unused detection as the server's own port, 64000-64999) and forwards
-    // .onion:{virtual_port} → 127.0.0.1:{backend port}.
-    let tor_service = match start_dedicated_tor(&tor_config).await {
-        Ok(svc) => Some(svc),
-        Err(e) => {
-            tracing::warn!("Tor disabled - {}", e);
-            // Continue without Tor
-            None
-        }
-    };
-
-    // Handle shutdown signals
-    // NOTE: Use signal handling for proper cross-platform support
-    tokio::signal::ctrl_c().await?;
-    tracing::info!("Shutting down...");
-
-    // Stop Tor FIRST (server owns Tor lifecycle)
-    if let Some(svc) = tor_service {
-        tracing::info!("Stopping Tor process...");
-        svc.close().await?;
-    }
-
-    Ok(())
-}
-```
-
-### Tor Process Monitoring
-
-```rust
-// monitor_tor monitors Tor and restarts it if it crashes
-// Server binary is responsible for keeping Tor running
-pub async fn monitor_tor(
-    tor_manager: Arc<TorManager>,
-    mut shutdown: tokio::sync::watch::Receiver<bool>,
-) {
-    let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-
-    loop {
-        tokio::select! {
-            _ = interval.tick() => {
-                // Check if Tor is still responsive via onion address presence
-                let addr = tor_manager.onion_address().await;
-                if addr.is_empty() {
-                    tracing::warn!("Tor process unresponsive, restarting...");
-                    if let Err(e) = tor_manager.restart().await {
-                        tracing::warn!("Failed to restart Tor: {}", e);
-                    }
-                }
-            }
-            _ = shutdown.changed() => {
-                return;
-            }
-        }
-    }
-}
-```
-
-### Binary Size
-
-No impact on binary size - Tor is external. Application binary remains small and static.
-
-### Storage Locations
-
-**Tor dirs are ALWAYS under the app's dirs (server binary owns Tor):**
-
-| Data | Location | Notes |
-|------|----------|-------|
-| Tor config directory | `{config_dir}/tor/` | Server creates with 0700 |
-| Tor config file | `{config_dir}/tor/torrc` | Server generates with 0600 |
-| Tor data directory | `{data_dir}/tor/` | Server creates with 0700 |
-| Control connection | TCP `127.0.0.1:auto` (runtime port, no file) | All platforms |
-| Hidden service keys | `{data_dir}/tor/site/` | Server creates with 0700 |
-| Vanity candidate keys | `{data_dir}/tor/vanity/{address}/` | Server creates with 0700 (see "Vanity Address Generation") |
-| Tor process PID | `{data_dir}/tor/tor.pid` | |
-| Tor log file | `{log_dir}/tor.log` | |
-
-**Paths resolve to (based on environment):**
-
-| Environment | {config_dir} | {data_dir} | {log_dir} |
-|-------------|--------------|------------|-----------|
-| Docker | `/config/{project_name}/` | `/data/{project_name}/` | `/data/log/{project_name}/` |
-| Linux root | `/etc/{internal_org}/{internal_name}/` | `/var/lib/{internal_org}/{internal_name}/` | `/var/log/{internal_org}/{internal_name}/` |
-| Linux user | `~/.config/{internal_org}/{internal_name}/` | `~/.local/share/{internal_org}/{internal_name}/` | `~/.local/log/{internal_org}/{internal_name}/` |
-| macOS | `~/Library/Application Support/{internal_org}/{internal_name}/` | Same as config | `~/Library/Logs/{internal_org}/{internal_name}/` |
-| Windows | `%AppData%\{internal_org}\{internal_name}\` | Same as config | `%AppData%\{internal_org}\{internal_name}\log\` |
-
-**Tor directories are ALWAYS `{config_dir}/tor/`, `{data_dir}/tor/`, `{log_dir}/tor.log` - never hardcoded paths.**
-
-### Runtime Directory Handling
-
-**Binary MUST ensure directories exist with correct permissions BEFORE creating any files.**
-
-```rust
-// Called during Tor startup, before writing torrc or starting tor process
-pub async fn ensure_tor_dirs() -> anyhow::Result<()> {
-    let config_dir = paths::get_config_dir();
-    let data_dir = paths::get_data_dir();
-
-    // Tor directories (all under app's dirs, binary owns Tor)
-    let dirs = vec![
-        // torrc location
-        config_dir.join("tor"),
-        // Tor data
-        data_dir.join("tor"),
-        // Hidden service keys
-        data_dir.join("tor").join("site"),
-    ];
-
-    for dir in &dirs {
-        // Create directory
-        tokio::fs::create_dir_all(dir).await
-            .map_err(|e| anyhow!("create tor dir {:?}: {}", dir, e))?;
-        // Enforce private permissions even if dir already existed
-        enforce_private(dir, 0o700)
-            .map_err(|e| anyhow!("tor dir {:?}: {}", dir, e))?;
-    }
-
-    Ok(())
-}
-
-// update_torrc (over)writes torrc with the given content.
-// Called at every startup to regenerate torrc from config (the backend port changes
-// each run) and whenever new Tor settings are saved.
-pub async fn update_torrc(path: &std::path::Path, content: &[u8]) -> anyhow::Result<()> {
-    // Ensure parent dir exists
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await
-            .map_err(|e| anyhow!("create parent dir: {}", e))?;
-    }
-
-    // Overwrite file with new content
-    tokio::fs::write(path, content).await
-        .map_err(|e| anyhow!("write file: {}", e))?;
-
-    enforce_private(path, 0o600)
-}
-
-// ensure_tor_file creates/updates a generic Tor file with correct permissions
-// Used for files other than torrc (keys, etc.)
-pub async fn ensure_tor_file(path: &std::path::Path, content: &[u8]) -> anyhow::Result<()> {
-    // Ensure parent dir exists
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await
-            .map_err(|e| anyhow!("create parent dir: {}", e))?;
-    }
-
-    // Write file with restricted permissions
-    tokio::fs::write(path, content).await
-        .map_err(|e| anyhow!("write file: {}", e))?;
-
-    // Enforce permissions (in case file existed with wrong perms)
-    enforce_private(path, 0o600)
-}
-
-/// Makes a Tor or I2P directory (mode 0o700) or file (mode 0o600) private to the server.
-/// A chmod that fails with a permission error is tolerated ONLY when the path is already
-/// private (no group or other bits): that is a container volume owned by another uid and
-/// it must not disable Tor. The path must then be usable by the server.
-#[cfg(unix)]
-pub fn enforce_private(path: &std::path::Path, mode: u32) -> anyhow::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let meta = std::fs::metadata(path)?;
-    let current = meta.permissions().mode() & 0o777;
-    if current != mode {
-        if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
-            if e.kind() != std::io::ErrorKind::PermissionDenied || current & 0o077 != 0 {
-                return Err(anyhow!("chmod {:?}: {}", path, e));
-            }
-        }
-    }
-    if meta.is_dir() {
-        let probe = path.join(format!(".probe-{}", std::process::id()));
-        std::fs::File::create(&probe)
-            .map_err(|e| anyhow!("{:?} is not writable by the server: {}", path, e))?;
-        let _ = std::fs::remove_file(&probe);
-    } else {
-        std::fs::OpenOptions::new().read(true).write(true).open(path)
-            .map_err(|e| anyhow!("{:?} is not usable by the server: {}", path, e))?;
-    }
-    Ok(())
-}
-
-// Windows uses inherited ACLs from the user profile; nothing to enforce.
-#[cfg(not(unix))]
-pub fn enforce_private(_path: &std::path::Path, _mode: u32) -> anyhow::Result<()> {
-    Ok(())
-}
-```
-
-| Rule | Description |
-|------|-------------|
-| **Create before write** | Dirs must exist before creating torrc or keys |
-| **Permissions: 0700** | Tor directories are private (Unix: `rwx------`) |
-| **Permissions: 0600** | Tor files are private (Unix: `rw-------`) |
-| **Ownership** | Set once by startup (as root: `chown -R` to the service user, step 8c; as a normal user: the running user creates the directories). `enforcePrivate` never chowns and never fails because of ownership alone |
-| **Enforce on exist** | Call `enforcePrivate` on every Tor directory and file at every start. It runs `chmod` only when the mode differs. A permission error from `chmod` is tolerated ONLY when the path is already private (no group or other bits), which is the normal case for a container volume owned by another uid. It then verifies the server can write there. A path that is neither private nor fixable is a hard error with an actionable log message (never in the health response) |
-| **Idempotent** | Safe to call multiple times |
-| **Tests** | Table-driven unit tests with a temp directory: wrong mode gets fixed; `chmod` denied on an already private path passes; `chmod` denied on a group- or world-accessible path fails; a directory the server cannot write to fails. The tests assert the error text stays out of the health response (see PART 12 → "Overlay Network Health") |
-| **Windows** | chmod/chown skipped; Windows uses inherited ACLs from user profile |
-
-**Tor File Permissions (Unix - Windows uses inherited ACLs):**
-
-| File/Dir | Path | Permissions | Owner | Notes |
-|----------|------|-------------|-------|-------|
-| Config dir | `{config_dir}/tor/` | `0700` | app user | Server creates/enforces |
-| torrc | `{config_dir}/tor/torrc` | `0600` | app user | Server generates |
-| Data dir | `{data_dir}/tor/` | `0700` | app user | Server creates/enforces |
-| Control port file | `{data_dir}/tor/control_port` | `0600` | app user | Tor writes chosen port |
-| Site dir | `{data_dir}/tor/site/` | `0700` | app user | Server creates/enforces |
-| Private key | `{data_dir}/tor/site/hs_ed25519_secret_key` | `0600` | app user | Tor creates |
-| Public key | `{data_dir}/tor/site/hs_ed25519_public_key` | `0600` | app user | Tor creates |
-| Hostname | `{data_dir}/tor/site/hostname` | `0600` | app user | Tor creates |
-| PID file | `{data_dir}/tor/tor.pid` | `0600` | app user | |
-| Log file | `{log_dir}/tor.log` | `0600` | app user | |
-
-
-**Tor is configured by `server.yml` keys only: no CLI command and no REST API changes a Tor setting.** The `--maintenance tor` operations below act on the running Tor service (status, validation, restart and onion keys); they are the only Tor commands.
-
-| Operation | CLI Command |
-|-----------|-------------|
-| View status | `{project_name} --maintenance tor status` |
-| Validate config | `{project_name} --maintenance tor validate` |
-| Restart Tor | `{project_name} --maintenance tor restart` |
-| Regenerate .onion address | `{project_name} --maintenance tor regenerate` |
-| Start vanity address search | `{project_name} --maintenance tor vanity start` |
-| Cancel vanity address search | `{project_name} --maintenance tor vanity stop` |
-| Apply vanity address | `{project_name} --maintenance tor vanity apply` |
-| Import existing keys | `{project_name} --maintenance tor import-keys <path>` |
-
-**CLI-to-running-server control channel:** the running server owns the embedded Tor process, so a separately invoked `{project_name} --maintenance tor ...` command cannot touch Tor directly. It calls the `tor.*` methods on `admin.sock` (mode 0600, served by the process that runs Tor, never `{internal_name}_server.sock`): `{data_dir}/sockets/admin.sock` of the user in the user scope, `/var/run/{internal_org}/{internal_name}/admin.sock` in the system scope (Windows: a pipe `{internal_name}-admin` with the same access).
-
-- **No Tor REST API**: there is no HTTP route for Tor, public or internal; only the socket methods exist.
-- **Authorization** is the peer credential: the user the server runs as, or root. No token is sent; any other peer gets the JSON-RPC error `FORBIDDEN`, and the command exits `77`.
-- **No running server**: `tor restart`/`regenerate`/`vanity start`/`vanity stop`/`vanity apply`/`import-keys` all require a live server (they mutate a process Tor owns); if no server is detected, exit `69` (`EX_UNAVAILABLE`) with one line on stderr printed through the i18n key `cli.tor.no_server`, whose English value is exactly `Error: no running server detected — start the server first`. The English text is the contract of the `en` locale (a test runs the command with `--lang en` and compares it byte for byte); every other locale translates the key like any other error, so the localization rule of "Output Streams & Exit Codes" holds without an exemption. `tor status`/`tor validate` MAY fall back to reading on-disk state (`{data_dir}/tor/site/hostname`, `{config_dir}/tor/torrc`) directly when no server is running, since those two are read-only.
-
-### Control Method Contracts
-
-**Params and results are JSON-RPC objects with the field names below, matching the CLI flag names. Unknown fields are rejected with `BAD_REQUEST`. The error codes are the `error.data.code` of the JSON-RPC error.**
-
-| Method | Params | Result | Error codes |
-|--------|--------|--------|-------------|
-| `tor.status` | none | `running` (bool), `pid` (int, omitted when not running), `version` (string), `onion_address` (string, omitted until published), `bootstrap_percent` (0–100), `circuit_established` (bool), `vanity` (object, see "Progress" below; `{ "state": "idle" }` when no search) | — |
-| `tor.validate` | none | `valid` (bool), `errors` (array of `{ "field", "message" }`, empty when valid) | `SERVER_ERROR` |
-| `tor.restart` | none | `restarted` (true), `onion_address` | `SERVER_ERROR` (Tor failed to come back; the previous process state is reported in `message`) |
-| `tor.regenerate` | `confirm` (bool, required `true`) | `onion_address` (the new address), `previous_address` | `VALIDATION_FAILED` (`confirm` not `true`), `SERVER_ERROR` |
-| `tor.vanity.start` | `prefix` (string, required), `workers` (int, optional) | `state` (`running`), `prefix`, `workers` | `VALIDATION_FAILED` (bad or too-long prefix, workers out of range), `CONFLICT` (a search is already running; `details.prefix` names it) |
-| `tor.vanity.stop` | none | `stopped` (bool — `false` when no search was running), `candidates` (array of found addresses kept on disk) | — |
-| `tor.vanity.apply` | `address` (string, optional prefix of one candidate), `confirm` (bool, required `true`) | `onion_address` (the applied address) | `VALIDATION_FAILED` (`confirm` not `true`), `VALIDATION_FAILED` with `details.field` `address` (no candidate matches it; the answer is never `404`, so it cannot be mistaken for the concealed rejection below), `CONFLICT` (ambiguous prefix; `details.candidates` lists them), `SERVER_ERROR` (hostname mismatch after restart) |
-| `tor.import_keys` | `path` (string, absolute path to a key directory readable by the app user, required), `confirm` (bool, required `true`) | `onion_address` (the imported address) | `VALIDATION_FAILED` (`confirm` not `true`, path not absolute, key files missing or malformed), `SERVER_ERROR` |
-
-- **`confirm`** is the server-side half of the destructive-action confirmation: the command prompts the operator (or honors `--yes`), then sends `confirm: true`. A request without it never mutates anything
-- **Secret key material never appears** in any request or result; only addresses and file paths do
-
-### Vanity Address Generation
-
-`tor vanity start` brute-forces v3 onion keypairs in-process until one derives an address beginning with the requested prefix — the same approach as `mkp224o`, with no external tool dependency: each worker generates a random ed25519 keypair, derives the v3 onion address per rend-spec-v3 (`base32(pubkey ‖ checksum ‖ 0x03)` where `checksum = SHA3-256(".onion checksum" ‖ pubkey ‖ 0x03)[0:2]`), compares the prefix, and repeats until a worker finds a match. A vanity key is an ordinary random ed25519 keypair merely *selected* by its address — the search does not weaken key security.
-
-**Parameters** — CLI flags on `tor vanity start`, identical names as the `tor.vanity.start` params:
-
-| Parameter | Default | Rules |
-|-----------|--------|-------|
-| `prefix` | required | 1–6 chars, base32 charset `a-z2-7` only (`0`, `1`, `8`, `9`, and uppercase cannot appear in an onion address); an invalid or too-long prefix is rejected with a clear error before any worker starts |
-| `workers` | logical CPUs − 1 (min 1) | 1 to logical CPUs; the default leaves one core free for serving traffic |
-
-- **One search at a time** — starting while another search is running fails (`CONFLICT`; the command exits 1 with the running search's prefix)
-- **7+ characters are external-only** — expected work scales as 32^len (1–4 chars: seconds–minutes · 5: minutes–hours · 6: hours–days on CPU), so the built-in search refuses prefixes over 6 chars and tells the operator to generate with an external GPU-capable tool (e.g. `mkp224o`) and bring the keys in via `tor import-keys`
-- The search runs as a background job inside the server process; the current .onion address stays live and untouched while it runs. A running search does NOT survive a server restart; found candidates on disk do
-- `tor vanity stop` cancels the running search (no-op message if none is running); candidates already written to disk are kept
-- **Progress**: `tor status` (and the `tor.status` method) includes the search whenever one is running or a candidate is waiting — `state` (`idle`/`running`/`found`), `prefix`, `workers`, total `attempts`, `rate` (attempts/sec), `elapsed_seconds`, and `candidates` (found addresses). Attempt counts are approximate (per-worker counters, sampled)
-
-**Storage — candidate keys:**
-
-| Data | Location | Permissions |
-|------|----------|-------------|
-| Candidate directory | `{data_dir}/tor/vanity/{address}/` | `0700`, written atomically (temp dir + rename) |
-| Secret key | `{data_dir}/tor/vanity/{address}/hs_ed25519_secret_key` | `0600` |
-| Public key | `{data_dir}/tor/vanity/{address}/hs_ed25519_public_key` | `0600` |
-| Hostname | `{data_dir}/tor/vanity/{address}/hostname` | `0600` |
-
-Files are written in Tor's own on-disk formats (the secret key as the 64-byte expanded key behind the `== ed25519v1-secret: type0 ==` header) — byte-for-byte the same layout Tor persists in `{data_dir}/tor/site/` and the same layout `mkp224o` emits, so a found candidate dir, an external `mkp224o` output dir, and the live site dir are interchangeable. The search never writes into `{data_dir}/tor/site/`, and secret key material is never logged — only the found address is.
-
-**Handoff — `tor vanity apply <address>`.** The candidate directory IS the handoff format; apply is a file swap, never a re-derivation:
-
-1. Resolve the argument against `{data_dir}/tor/vanity/` — a unique prefix of one candidate is accepted; with exactly one candidate on disk the argument MAY be omitted; zero or ambiguous matches exit 1 listing the candidates
-2. Confirm — same destructive-action confirmation as `tor regenerate` (the current address stops working permanently)
-3. Stop Tor (per Tor Restart Triggers), delete the old keys in `{data_dir}/tor/site/`, move the candidate's three files in
-4. Start Tor and verify the published hostname equals the candidate address — on mismatch, fail loudly (exit 1, ERROR log) rather than silently serving an unexpected address
-5. Remove the now-empty candidate directory; any other candidates are kept
-
-`tor import-keys <path>` reuses exactly this swap path — an imported key directory is treated like a found candidate.
-
-## Behavior
-
-| Scenario | Behavior |
-|----------|----------|
-| First run (tor found) | Tor starts, generates .onion address, keys saved to `{data_dir}/tor/site/` |
-| Subsequent runs | Tor starts, loads existing keys, same .onion address |
-| Tor binary not found | Log INFO, continue without Tor (not an error) |
-| Regenerate address | Old keys deleted from `{data_dir}/tor/site/`, new .onion generated |
-| Import keys | Keys replaced in `{data_dir}/tor/site/`, Tor restarts with new address |
-| Network issues | Tor retries connection automatically |
-
-## CLI
-
-The `--status` command includes Tor status:
-
-```
-$ myapp --status
-
-Server Status: Running
-  Port: 8080
-  Mode: production
-  Uptime: 2 days 5 hours
-
-Tor Hidden Service: Connected
-  Address: abcd1234...wxyz.onion
-```
-
-### Status Fields
-
-| Field | Description |
-|-------|-------------|
-| Server Status | Running, stopped, or starting |
-| Port | Bind port |
-| Mode | production, development, or debug |
-| Uptime | Human-readable uptime |
-| Tor | Connected/disabled and onion address |
-
----
-
-## PART 27.2: I2P Eepsite (REQUIRED in the build — runtime activation by `i2p.enabled`)
-
-> **Trust chain integration:** an `.b32.i2p` request is trusted for FQDN resolution exactly like a `.onion` request — the eepsite host is served by the app's own I2P provider, so no reverse-proxy header or IP check applies. See **PART 12 → overlay HTTP semantics** for request detection, `build_url` / `get_url_vars` behavior, and the privacy rules (no HTTPS upgrade, no HSTS, no cert).
-
-### Overview
-
-**I2P support is always built in (code, image and tests); its ACTIVATION is controlled by `i2p.enabled`: an explicit opt-in on bare metal and in a VM (off by default), ON by default in an application container.** A container image is isolated and always ships `i2pd` (the image contract), so there is nothing to protect by asking; a host may already run its own router or SAM bridge, so the operator opts in there. Tor (PART 27.1) has its own `tor.enabled` (default `true`), which starts the hidden service whenever the `tor` binary is found. The eepsite is created **only** when `i2p.enabled` is true (set in the configuration, or by a first-run `I2P_ENABLED=true`, which only seeds `i2p.enabled`, or the computed default of `true` inside a container) **and** a provider is available.
-
-**I2P provides one capability here:**
-1. **Eepsite** — server-side `.b32.i2p` hosting over the I2P network.
-
-**I2P is NOT used for:**
-- Outbound anonymized requests (that is Tor's job — see PART 27.1 "Outbound Network").
-- I2P floodfill / router relay functionality.
-- SOCKS/HTTP client proxying through I2P.
-
-**Two providers (i2pd preferred, SAM fallback).** When enabled, `start_dedicated_i2p` selects a provider in this order:
-1. **Model A — i2pd (preferred).** If an `i2pd` binary resolves, the app spawns and manages a **dedicated i2pd process** (its own `i2pd.conf`, SAM on a private loopback port, every other i2pd service disabled) and drives it through the SAME SAMv3 code path as Model B. The app owns the destination key; i2pd is only the router. See "I2P Provider Contract".
-2. **Model B — external SAM bridge.** Else, if a SAMv3 bridge is reachable (the address the operator sets in `i2p.sam_address`, typically `127.0.0.1:7656` — an already-running i2pd or Java I2P router), the app talks raw SAMv3 over TCP (no new dependency): it creates a `STREAM` session from a persisted destination and issues `STREAM FORWARD` so the router forwards incoming eepsite connections to the app's backend port.
-3. **Neither available → log a warning and skip** (mirrors Tor's "binary not found → disabled, not an error").
-
-**Key Architecture Points:**
-- **Opt-in outside application containers, on by default in an application container** — when disabled there is no eepsite, no port, no `i2pd.conf` and no SAM session.
-- **Server binary owns the provider** — Model A: full i2pd process lifecycle; Model B: the SAM session lifecycle.
-- **Dedicated backend port** — the eepsite maps `.b32.i2p:{virtual_port}` → `127.0.0.1:{i2p_backend_port}`, a random-unused loopback port. SAM `STREAM FORWARD` takes only the backend `PORT`: the router forwards every incoming stream to it whatever destination port the client names, so `virtual_port` only fixes the port shown in the address and URL (default 80, the port a client uses by convention). **Unlike Tor, there is no PROXY-protocol header** (SAM/i2pd do not prepend one), so the backend is a **plain loopback listener**, separate from the clearnet port.
-- **Destination identity persists** — the key lives under `{data_dir}/i2p/site/` (one SAM `PRIV` line, written by the app for both models); the `.b32.i2p` address survives restarts. `i2pd.conf` is derived state, regenerated each run.
-- **Server enforces permissions** — creates all dirs/files with correct owner/group/perms (0700 dirs, 0600 keys).
-
-### Configuration
-
-**`i2p.enabled` is off by default outside an application container, and on by default inside an application container.** A system container (Incus, LXC, LXD, systemd-nspawn: a full init) is not an application container and behaves like a VM here: `i2p.enabled` is off by default. (The built-in default is computed from container detection, PART 8: `true` in an application container, `false` elsewhere; the image sets no `I2P_ENABLED` variable, so an operator's explicit setting is never confused with the default.) No provider is contacted and no port is allocated unless `i2p.enabled` is true. The value is a boolean in the truthy/falsy forms of PART 5 ("Boolean Handling"). The canonical config path is `i2p.enabled` (the init-only `I2P_ENABLED` only seeds it on the first run); `features.i2p.*` names the active state only as response fields in health output and is never a config key. Precedence: an explicit `i2p.enabled` in the merged configuration (which a first-run `I2P_ENABLED` may have written), then the computed default. `I2P_ENABLED` is never read after the first run.
-
-```yaml
-i2p:
-  # Truthy/falsy (true, false, yes, no, on, off, 1, 0). The built-in default is computed: true in a container,
-  # false on bare metal and in a VM (opt-in). No image variable sets it. The eepsite is created only when this is true.
-  enabled: false
-
-  # Publish the .b32.i2p address in /api/autodiscover (default false: advertised only on the operator's explicit say-so)
-  expose: false
-
-  # Path to the i2pd binary (auto-detected if empty). When an i2pd binary is
-  # present the app spawns/manages a dedicated i2pd process (Model A). If no
-  # i2pd binary is found, the app falls back to an external SAM bridge (Model B).
-  binary: ""
-
-  # SAM bridge address for Model B (external I2P router), e.g. "127.0.0.1:7656". Empty (the default)
-  # means no external router is ever used; set it only to opt in to an existing router. Used only
-  # when no i2pd binary is available.
-  sam_address: ""
-```
-
-**Notes:**
-- **Never inferred from the binary** — outside a container it needs an explicit config/flag/env; in a container the built-in default is on (computed from container detection, never an image variable).
-- Model A uses the external `i2pd` binary (not embedded), keeping a single static binary with no extra crate.
-- Model B needs no dependency — SAMv3 is spoken over a `tokio::net::TcpStream`.
-- **I2P directories are NOT configurable** — always derived: config `{config_dir}/i2p/`, data `{data_dir}/i2p/`, log `{log_dir}/i2pd.log` (Model A only).
-
-### Provider Model
-
-```
-1. I2P enabled? (i2p.enabled)
-   └─ NO  → skip entirely (no port, no config, no session)
-   └─ YES → continue
-
-2. Resolve provider:
-   ├─ Find i2pd binary (cfg.binary → common locations → $PATH)
-   │    └─ FOUND → Model A (spawn i2pd + i2pd.conf, SAM on a private port)
-   ├─ Else probe SAM (cfg.sam_address, only when the operator set it)
-   │    └─ REACHABLE → Model B (external SAM bridge)
-   └─ NEITHER → log WARN, disable I2P, continue (not an error)
-
-3. Allocate dedicated backend port (only now that a provider is confirmed)
-4. Load/persist destination key under {data_dir}/i2p/site/
-5. Model A: write {config_dir}/i2p/i2pd.conf, start i2pd, wait for its SAM port
-   Both models: SESSION CREATE (control socket), then STREAM FORWARD SILENT=true (second socket)
-   Model B: use cfg.SAMAddress (the router is already running; nothing to spawn)
-6. Derive/read .b32.i2p address
-```
-
-**Note:** Unlike Tor, the eepsite backend is a plain loopback listener — I2P provides no per-connection PROXY-protocol header, so the proxy-protocol parser is NOT used for I2P.
-
-### I2P Provider Contract
-
-**Both providers are driven through ONE protocol path: SAMv3. Model A is "spawn a private i2pd, then talk SAM to it"; Model B is "talk SAM to the router that is already running". The app owns the destination key in both cases.**
-
-| Topic | Rule |
-|-------|------|
-| **Model A router config** | The app writes `{config_dir}/i2p/i2pd.conf` on every start (derived state) and passes it with `--conf`. Every i2pd service the app does not use is disabled, so a default i2pd cannot open 7070/4444/4447/7654 or collide with a system i2pd. `--tunconf` points at an EMPTY `{config_dir}/i2p/tunnels.conf` and `--tunnelsdir` at an EMPTY `{config_dir}/i2p/tunnels.d/`, so no tunnel from any other location is ever loaded. There is no server tunnel: the eepsite is a SAM session |
-| **Model A SAM port** | A random-unused loopback port allocated after the provider is confirmed (same detection as the backend port); never `7656`. Never persisted |
-| **Model B SAM** | `i2p.sam_address`. The router's SAM bridge must be enabled by its operator (`[sam] enabled = true` in i2pd, "SAM application bridge" in Java I2P). SAM 3.1 or newer is required (`HELLO VERSION MIN=3.1 MAX=3.3`) |
-| **One socket per job** | Every SAM socket needs its own `HELLO`. The session control socket carries `SESSION CREATE` only; `STREAM FORWARD` is sent on a SECOND, new socket. SAM ends the session when its control socket closes and stops forwarding when the forward socket closes, so both stay open for the life of the eepsite |
-| **`SILENT=true` is mandatory** | Without it SAM writes the connecting peer's destination as the first line of every forwarded connection, which corrupts the HTTP request. Command: `STREAM FORWARD ID={id} PORT={i2p_backend_port} HOST=127.0.0.1 SILENT=true`. The reply `STREAM STATUS RESULT=OK` is sent either way |
-| **Key file** | `{data_dir}/i2p/site/site-keys.dat` holds ONE line: the SAM `PRIV` value (I2P base64 of destination + private keys), WITHOUT the `PRIV=` label of the SAM reply and without a trailing newline. Written by the app (0600) for both models. If missing: `DEST GENERATE SIGNATURE_TYPE={signature_type}`, then write temp file + fsync + rename BEFORE `SESSION CREATE`, so a crash never loses a published identity. If present but unparsable: fail with an error naming the file; NEVER regenerate silently |
-| **I2P base64** | Alphabet `A-Za-z0-9-~` (`-` and `~` replace `+` and `/`), `=` padding. Standard base64 decoders MUST NOT be used |
-| **Address derivation** | Decode `PRIV`. The destination is its first `387 + certlen` bytes, where `certlen` is the big-endian uint16 at byte offsets 385-386 (Ed25519 + X25519 key certificates give 391). Address = lowercase base32 without padding of `SHA-256(destination)` + `.b32.i2p` (52 characters + suffix). Computed locally, no router round trip |
-| **Session options** | `SESSION CREATE STYLE=STREAM ID={id} DESTINATION={PRIV} (the stored bare base64 value, never the `PRIV=` label: a labelled value makes SAM answer `INVALID_KEY`) i2cp.leaseSetEncType=4 inbound.length=.. outbound.length=.. inbound.quantity=.. outbound.quantity=..`. `ID` is unique per start (`site-{pid}`); `DUPLICATED_ID` retries once with a new suffix |
-| **Reply timing** | `SESSION STATUS` arrives only AFTER the router has built tunnels (seconds, or minutes on a first start that must reseed). Wait up to the fixed I2P bootstrap timeout (300 s); NEVER abandon the socket and retry while a build is in progress. The first start of a fresh i2pd data directory may need more than 300 s: the timeout is fixed, so the session is recreated once and the restart policy below applies |
-| **Secrets in logs** | `PRIV` is a private key. SAM command lines are never logged or put in error text; errors name the command word only (`SESSION CREATE`) |
-| **Backend listener** | The plain loopback listener on `i2p_backend_port` MUST be accepting before `STREAM FORWARD` is sent. SAM must connect to it within 3 s per incoming stream, so the accept loop never blocks |
-| **No client identity** | With `SILENT=true` every stream arrives from `127.0.0.1`. The dedicated I2P listener is therefore treated as ONE client for rate limiting and bans (a separate global I2P bucket); per-IP rules MUST NOT ban `127.0.0.1` on this listener. Any `X-I2P-*` request header is stripped at the edge and never logged |
-| **Host header** | The request `Host` is the eepsite's `.b32.i2p` or any `.i2p` alias the visitor used; the I2P listener accepts all of them and builds URLs from the app's own `.b32.i2p` |
-
-**Model A `i2pd.conf` (generated; `{sam_port}` and `{log_dir}` filled in):**
-
-```ini
-daemon = false
-ipv4 = true
-ipv6 = false
-notransit = true
-floodfill = false
-log = file
-logfile = {log_dir}/i2pd.log
-loglevel = warn
-
-[http]
-enabled = false
-[httpproxy]
-enabled = false
-[socksproxy]
-enabled = false
-[sam]
-enabled = true
-address = 127.0.0.1
-port = {sam_port}
-[bob]
-enabled = false
-[i2cp]
-enabled = false
-[i2pcontrol]
-enabled = false
-[upnp]
-enabled = false
-```
-
-`notransit = true` and `floodfill = false` keep the router a pure client (no relay or floodfill duty, as already required above). Launch: `i2pd --conf {config_dir}/i2p/i2pd.conf --tunconf {config_dir}/i2p/tunnels.conf --tunnelsdir {config_dir}/i2p/tunnels.d --datadir {data_dir}/i2p --pidfile {data_dir}/i2p/i2pd.pid`. Option names are not probed ahead of time: i2pd logs an option it does not know and ignores it, and the check that matters is step 2 of the startup sequence below (the SAM port answers `HELLO`).
-
-**Startup sequence (each step bounded; any failure = WARN + I2P disabled, server keeps running):**
-
-| # | Step | Bound |
-|---|------|-------|
-| 1 | Model A only: reap a stale i2pd (pid file names a live `i2pd` process we started: terminate it), write `i2pd.conf`, spawn i2pd | - |
-| 2 | Model A only: wait for the SAM port to accept a TCP connection and answer `HELLO`; abort at once if the child exits | 60 s |
-| 3 | Open the control socket: `HELLO`, load or create the key, compute the address | 10 s |
-| 4 | `SESSION CREATE` (status `building`) | the fixed bootstrap timeout (300 s) |
-| 5 | Open the forward socket: `HELLO`, `STREAM FORWARD ... SILENT=true` (status `running`) | 10 s |
-
-**Status values** (CLI `--status` and the health field `features.i2p.state`; `features.i2p.status` is the normalized mapping in PART 13, where `error` becomes `unavailable`): `disabled`, `no_provider`, `starting` (steps 1-3), `building` (step 4), `running`, `error`.
-
-**Error handling:**
-
-| Failure | Detection | Action |
-|---------|-----------|--------|
-| No i2pd and SAM unreachable | Provider resolution | `no_provider`, INFO/WARN, continue (not an error) |
-| `HELLO` returns `NOVERSION` | Step 3 | `error`: router too old, SAM 3.1+ required |
-| SAM port never opens (Model A) | Step 2 timeout | Stop i2pd, WARN with the i2pd.log path; the manager restarts the i2pd child up to 3 times with 30 s, 60 s and 120 s backoff, then leaves I2P `unavailable` until the scheduled `i2p_health` task (every 10 minutes) restarts it |
-| i2pd exits during startup | Child exit | Fail at once with exit status; check ports and `{data_dir}/i2p` ownership |
-| `SESSION STATUS RESULT=DUPLICATED_DEST` | Step 4 | `error`: another session already uses this key (a second instance or an old session still alive); do not retry in a tight loop, back off 60 s |
-| `RESULT=INVALID_KEY` | Step 4 | `error`: key file corrupt; the operator regenerates the address (never automatic) |
-| Step 4 timeout | the fixed bootstrap timeout (300 s) | Close the socket, WARN `I2P tunnels not ready`; recreate the SAM session once, then follow the restart policy of the row above |
-| Control or forward socket closes | Read error / EOF | Session lost: `error`, recreate both sockets with backoff (5 s -> 300 s) using the SAME key |
-
-**Shutdown (Model A):** close the forward socket, then the control socket (this destroys the session), then terminate i2pd: SIGTERM where the platform has it (kill on Windows), wait up to 10 s, then kill. On Linux the child is started with a parent-death signal so a crashed server does not leave i2pd running; the pid file is the backstop for every platform. Model B only closes its two sockets and never touches the router.
-
-**Test checklist (REQUIRED):** `site-keys.dat` created before `SESSION CREATE` and reused on the next start (same address); I2P base64 round trip with `-` and `~`; address matches a known destination vector; forwarded stream carries NO leading destination line (`SILENT=true`); forward uses a second socket; `DUPLICATED_ID` retry; `INVALID_KEY` does not regenerate; i2pd never opens 7070/4444/4447/7654 (Model A); slow `SESSION CREATE` (60 s) succeeds; server SIGKILL leaves no i2pd process; `PRIV` never appears in logs.
-
-### I2P Process Management
-
-**When Model A is selected, the application MUST start its OWN dedicated i2pd process. NEVER reconfigure a system i2pd.** When Model B is selected, the app connects to an existing router's SAM bridge and does not manage the router.
-
-```
-Find i2pd binary:
-   ├─ Check config `i2p.binary` path
-   ├─ Check common locations:
-   │   ├─ Linux: /usr/bin/i2pd, /usr/sbin/i2pd, /usr/local/bin/i2pd
-   │   ├─ macOS: /usr/local/bin/i2pd, /opt/homebrew/bin/i2pd
-   │   └─ BSD: /usr/local/bin/i2pd
-   ├─ Check PATH for `i2pd`
-   └─ NOT FOUND: fall back to SAM (Model B); if SAM unreachable, disable I2P
-```
-
-**Why a dedicated i2pd process (Model A)?** Same rationale as Tor: isolation from any system I2P router, app-owned lifecycle (i2pd starts/stops with the server), and full control over the SAM session and forward definition (there is no i2pd server tunnel: `tunnels.conf` and `tunnels.d/` stay empty) and key location.
-
-### Implementation
-
-No new dependency for the wire protocol. Model A uses `tokio::process::Command` to run i2pd; Model B speaks SAMv3 over a `tokio::net::TcpStream`. The `.b32.i2p` address is computed as `base32(sha256(destination)) + ".b32.i2p"` (the `sha2` + `base32` crates).
-
-```rust
-// Fixed I2P values: constants, never settings ("Fixed Values")
-const I2P_VIRTUAL_PORT: u16 = 80;
-const I2P_INBOUND_LENGTH: u8 = 3;
-const I2P_OUTBOUND_LENGTH: u8 = 3;
-const I2P_INBOUND_QUANTITY: u8 = 5;
-const I2P_OUTBOUND_QUANTITY: u8 = 5;
-const I2P_SIGNATURE_TYPE: u8 = 7;
-const I2P_BOOTSTRAP_TIMEOUT: u64 = 300;
-
-/// I2P-related configuration from server config (no enabled key: a provider decides).
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-pub struct I2PConfig {
-    /// i2p.enabled: computed default (true in an application container, false elsewhere)
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// i2p.expose: publish the .b32.i2p address on every public surface ("Autodiscover"); false unless the operator sets it, like tor.expose
-    #[serde(default)]
-    pub expose: bool,
-
-    /// i2pd binary path (empty = auto-detect). Model A when found.
-    #[serde(default)]
-    pub binary: String,
-
-    /// SAM bridge address for Model B (used only when no i2pd binary is found).
-    #[serde(default = "default_sam_address")]
-    pub sam_address: String,
-}
-
-fn default_sam_address() -> String { String::new() }
-
-impl Default for I2PConfig {
-    /// Returns the base configuration: disabled until the loader applies the computed default.
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            expose: false,
-            binary: String::new(),
-            sam_address: default_sam_address(),
-        }
-    }
-}
-
-/// Creates the eepsite when I2P is enabled AND a provider is available. It
-/// resolves the provider FIRST (i2pd binary, else a reachable SAM bridge); if
-/// neither is available it returns an error and NO backend port is allocated.
-/// Only after a provider is confirmed does it allocate a DEDICATED plain
-/// loopback listener the eepsite forwards to.
-pub async fn start_dedicated_i2p(
-    cfg: &I2PConfig,
-    config_dir: &Path,
-    data_dir: &Path,
-    log_dir: &Path,
-) -> Result<I2PService, AppError> {
-    if !cfg.enabled {
-        // Guard only: I2PManager::start returns Ok(()) before calling this when disabled,
-        // and a disabled I2P is never logged
-        return Err(AppError::Internal("no i2p provider".into()));
-    }
-    // Resolve provider FIRST. No provider → return before allocating a port.
-    let (provider, i2pd_binary) = match resolve_i2pd_binary(cfg) {
-        Ok(bin) => (I2PProvider::I2pd, Some(bin)),
-        Err(_) if sam_reachable(&cfg.sam_address).await => (I2PProvider::Sam, None),
-        Err(_) => {
-            return Err(AppError::Internal(format!(
-                "i2p enabled but no provider available (no i2pd binary, SAM {} unreachable)",
-                cfg.sam_address
-            )));
-        }
-    };
-    ensure_i2p_dirs(config_dir, data_dir)?;
-    // Allocate the dedicated plain loopback port only now that a provider is
-    // confirmed (same random-unused detection as the server's own port).
-    let i2p_backend_port = get_random_available_port();
-    // Model A → spawn i2pd with its own i2pd.conf (private SAM port); both models
-    // then run the same SAM session + STREAM FORWARD. The app persists the
-    // destination under {data_dir}/i2p/site/ and derives the .b32.i2p from it.
-    build_i2p_service(cfg, provider, i2pd_binary, config_dir, data_dir, log_dir, i2p_backend_port).await
-}
-
-/// Derives the .b32.i2p address: base32(sha256(destination)) without padding,
-/// lowercased, plus the ".b32.i2p" suffix.
-pub fn b32_address(dest_binary: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let sum = Sha256::digest(dest_binary);
-    let enc = base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &sum);
-    format!("{}.b32.i2p", enc.to_lowercase())
-}
-```
-
-**i2pd.conf (Model A)** is derived state, regenerated on every startup. The destination identity persists in `site-keys.dat` (written by the app), NOT in `i2pd.conf`. Full content and rules: "I2P Provider Contract".
-
-```ini
-daemon = false
-ipv4 = true
-ipv6 = false
-notransit = true
-floodfill = false
-log = file
-logfile = {log_dir}/i2pd.log
-loglevel = warn
-
-[http]
-enabled = false
-[httpproxy]
-enabled = false
-[socksproxy]
-enabled = false
-[sam]
-enabled = true
-address = 127.0.0.1
-port = {sam_port}
-[bob]
-enabled = false
-[i2cp]
-enabled = false
-[i2pcontrol]
-enabled = false
-[upnp]
-enabled = false
-```
-
-**SAM session (both models)** — raw SAMv3 over TCP, no dependency; one socket per job, `HELLO` on each:
-
-```
-control socket:  HELLO VERSION MIN=3.1 MAX=3.3
-                 DEST GENERATE SIGNATURE_TYPE=7            (only if no persisted key; persist PRIV first)
-                 SESSION CREATE STYLE=STREAM ID=site-{pid} DESTINATION=<PRIV> i2cp.leaseSetEncType=4 ...
-forward socket:  HELLO VERSION MIN=3.1 MAX=3.3
-                 STREAM FORWARD ID=site-{pid} PORT={i2p_backend_port} HOST=127.0.0.1 SILENT=true
-```
-
-Address: I2P-base64-decode `PRIV`, take the first `387 + certlen` bytes (`certlen` = big-endian uint16 at offsets 385-386), then `b32Address` (lowercase base32 of SHA-256, no padding, `.b32.i2p`). Key point: `b32Address` takes the decoded destination bytes, never the base64 text.
-
-**`I2PManager`** mirrors `TorManager` (`start` / `update_config` / `regenerate_address` / `close` / `eepsite_address`); it stores NO backend port — the dedicated port is allocated inside `start_dedicated_i2p` only when I2P is enabled AND a provider is available. `monitor_i2p` runs a 30s health ticker and restarts the provider if it dies. `ensure_i2p_dirs` creates `{config_dir}/i2p/`, `{data_dir}/i2p/`, `{data_dir}/i2p/site/` (0700) before any file is written.
-
-#### Storage Locations
-
-| Data | Location | Notes |
-|------|----------|-------|
-| I2P config directory | `{config_dir}/i2p/` | Server creates with 0700 |
-| I2P router config | `{config_dir}/i2p/i2pd.conf` | Server generates with 0600 (Model A) |
-| Empty tunnel definitions | `{config_dir}/i2p/tunnels.conf`, `{config_dir}/i2p/tunnels.d/` | Server creates empty (0600 / 0700) so no other tunnel is ever loaded (Model A) |
-| I2P data directory | `{data_dir}/i2p/` | Server creates with 0700 (Model A) |
-| Reseed trust certificates | The packaged directory: first existing of `/usr/share/i2pd/certificates`, `/var/lib/i2pd/certificates`, `/usr/local/share/i2pd/certificates` | The generated `i2pd.conf` points `certsdir` at it (read-only: the app never copies or edits those files, so package updates apply); when none exists, reseed cannot verify and the I2P check reports `unavailable` with the reason in the log (Model A) |
-| Destination key | `{data_dir}/i2p/site/site-keys.dat` | App creates with 0600; one line, SAM `PRIV` in I2P base64 (both models) |
-| Public address | `{data_dir}/i2p/site/hostname` | App writes with 0644; ONLY the public `.b32.i2p` address derived from the destination (both models), never private material |
-| i2pd PID | `{data_dir}/i2p/i2pd.pid` | Model A only |
-| i2pd log file | `{log_dir}/i2pd.log` | Model A only |
-
-**Model B** owns no i2pd files — only `{data_dir}/i2p/site/site-keys.dat` (the persisted destination) and the public `{data_dir}/i2p/site/hostname` are written by the app. Model A additionally owns `i2pd.conf`, `tunnels.conf`/`tunnels.d/` (empty), `i2pd.pid` and `i2pd.log`.
-
-### Admin Panel
-
-**I2P is opt-in — this page includes an Enable toggle (`i2p.enabled`)** like the Tor page (`tor.enabled`). Applies only when the project implements the server admin feature (PART 28).
-
-#### /server/{admin_path}/network/i2p (WebUI)
-
-##### Status Section (Read-Only)
-
-| Element | Type | Description |
-|---------|------|-------------|
-| I2P Status | Indicator | ● Running / ○ Disabled / ○ No Provider / ⚠ Error |
-| Provider | Read-only text | `i2pd` (Model A) / `sam` (Model B) / none |
-| Binary Path | Read-only text | Detected i2pd binary (Model A) |
-| SAM Address | Read-only text | SAM bridge (Model B) |
-| .b32.i2p Address | Read-only text | Full address with copy button |
-| Uptime | Read-only text | Time since the eepsite started |
-
-##### Configuration Settings (with Validation)
-
-| Setting | Type | Default | Validation | Description |
-|---------|------|---------|------------|-------------|
-| `enabled` | Boolean | `false` | - | **Opt-in** — enable the I2P eepsite |
-| `binary` | String | `""` | path or empty | i2pd binary (empty = auto-detect) |
-| `sam_address` | String | `""` | `host:port` or empty | SAM bridge (Model B); empty = never use an external router |
-
-`validate_i2p_config` enforces the ranges above (mirrors `validate_tor_config`).
-
-##### API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/{api_version}/server/{admin_path}/network/i2p` | GET | Get I2P status, config, and .b32.i2p address |
-| `/api/{api_version}/server/{admin_path}/network/i2p` | PATCH | Update I2P settings (validates) |
-| `/api/{api_version}/server/{admin_path}/network/i2p/validate` | POST | Validate config without saving |
-| `/api/{api_version}/server/{admin_path}/network/i2p/regenerate` | POST | Regenerate .b32.i2p address |
-| `/api/{api_version}/server/{admin_path}/network/i2p/restart` | POST | Restart the I2P provider |
-
-##### Response Format
-
-**GET `/api/{api_version}/server/{admin_path}/network/i2p`**
-
-```json
-{
-  "ok": true,
-  "data": {
-    "status": {
-      "state": "running",
-      "provider": "i2pd",
-      "binary_path": "/usr/bin/i2pd",
-      "sam_address": "127.0.0.1:7656",
-      "eepsite_address": "examplei2paddressbase32fordemoabcdefghijklmnopqrstuv.b32.i2p",
-      "uptime_seconds": 192600
-    },
-    "config": {
-      "enabled": true,
-      "binary": "",
-      "sam_address": "127.0.0.1:7656"
-    }
-  }
-}
-```
-
-### Behavior
-
-| Scenario | Behavior |
-|----------|----------|
-| I2P disabled (the default outside an application container; in an application container the default is enabled) | No provider contacted, no port, no config — eepsite off |
-| Enabled, i2pd found | Model A: i2pd spawned with its own `i2pd.conf`, SAM session + `STREAM FORWARD`, `.b32.i2p` derived from `site-keys.dat` |
-| Enabled, no i2pd, SAM reachable | Model B: SAM session + STREAM FORWARD to backend port |
-| Enabled, no provider | Log WARN, continue without I2P (not an error) |
-| Subsequent runs | Same `.b32.i2p` (destination key persists in `{data_dir}/i2p/site/`) |
-| Regenerate address | Old key deleted, new destination generated, provider restarts |
-
-### CLI
-
-When I2P is enabled and running, the `--status` output includes an eepsite line beside the Tor line (read locally from `{data_dir}/i2p/site/hostname`, so it shows on the operator's own terminal even when `i2p.expose` is false; the health field `features.i2p.hostname` stays empty then):
-
-```
-$ myapp --status
-
-Server Status: Running
-  Port: 8080
-  Mode: production
-
-Tor Hidden Service: Connected
-  Address: abcd1234...wxyz.onion
-
-I2P Eepsite: running (i2pd)
-  Address: examplei2p...uv.b32.i2p
-```
-
-| Field | Description |
-|-------|-------------|
-| I2P Eepsite | The lifecycle `state` verbatim: `disabled`, `no_provider`, `starting`, `building`, `running` (followed by the provider in parentheses, for example `running (i2pd)`) or `error`. Expected output for each state: `I2P Eepsite: disabled`, `I2P Eepsite: no_provider`, `I2P Eepsite: starting`, `I2P Eepsite: building`, `I2P Eepsite: running (i2pd)` followed by its `Address:` line, and `I2P Eepsite: error`. The parentheses are display only: `state` stays `running` and the provider is the separate `features.i2p.provider` value |
-| Address | Full `.b32.i2p` address |
+**HYBRID has no Tor hidden service and no I2P eepsite.** Its web UI controls live instances and listens on private addresses by default, so it is never published as an overlay service. There are no `tor.*` or `i2p.*` settings, tasks, routes, health fields or image packages.
 
 ---
 
@@ -48216,7 +45560,6 @@ HYBRID has no application-level Normal User account type (identity is the OS per
 /server/{admin_path}/info               # Server information
 /server/{admin_path}/metrics            # Metrics dashboard
 /server/{admin_path}/network/           # Network settings
-/server/{admin_path}/network/tor        # Tor configuration
 /server/{admin_path}/network/geoip      # GeoIP settings
 /server/{admin_path}/security/          # Security settings
 /server/{admin_path}/security/auth      # Authentication config (sessions, MFA)
@@ -48566,7 +45909,6 @@ pub fn register_admin_routes(cfg: &Config) -> axum::Router<Arc<AppState>> {
 │   Firewall   │  │                                                     │ │
 │              │  │                                                     │ │
 │  Network ▼   │  │                                                     │ │
-│   Tor        │  │                                                     │ │
 │   GeoIP      │  │                                                     │ │
 │              │  └─────────────────────────────────────────────────────┘ │
 │  System Users│                                                          │
@@ -48613,7 +45955,6 @@ pub fn register_admin_routes(cfg: &Config) -> axum::Router<Arc<AppState>> {
    └── Firewall
 
 🌐 Network
-   ├── Tor
    ├── GeoIP
    └── Blocklists
 
@@ -48741,7 +46082,7 @@ pub fn register_admin_routes(cfg: &Config) -> axum::Router<Arc<AppState>> {
 **What Setup Wizard Provides:**
 - Custom admin username (display/audit identity; instead of the default)
 - Customize app name/branding
-- Review HTTPS/certificate configuration if customization is needed - Note: Tor starts when `tor.enabled` is true (the default) and the binary is found (its status and address are on the Tor settings page, `network/tor`)
+- Review HTTPS/certificate configuration if customization is needed
 - Receive API token for programmatic access
 
 ### Setup Flow
@@ -48815,7 +46156,7 @@ On first run, a one-time setup token is generated and displayed once only to an 
 
 **The existing operator token (`server.token`, PART 11) maps to — authenticates as — the main server admin account.** It is NOT a separate credential: when the project implements server admin, a request authenticated with `server.token` IS the main server admin, with that account's identity in audit logs and that account's permissions. `server.token` (stored in `secrets.yml` only, per PART 11 — never in the database) is the ONE credential for the ONE main server admin account — for both the web login form and `Authorization: Bearer` API access.
 
-**Frontend persistence:** `GET /server/auth/login` only renders the login form. The user enters the existing `server.token` and submits the explicit login `POST`; a valid token creates one `admin_sessions` row and sets the `admin_session` cookie (`HttpOnly`, `Secure` except on an I2P request, `SameSite=Strict`, `Path=/`, `Max-Age=30 days`). Later frontend page loads and refreshes reuse this server-side session and do not request, generate, rotate, or replace `server.token`; the API continues to accept that same persistent config token as `Authorization: Bearer`. The raw token is never stored in JavaScript-readable browser storage. Session idle/absolute expiry only ends the browser session; it does not expire the token in `secrets.yml`.
+**Frontend persistence:** `GET /server/auth/login` only renders the login form. The user enters the existing `server.token` and submits the explicit login `POST`; a valid token creates one `admin_sessions` row and sets the `admin_session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, `Max-Age=30 days`). Later frontend page loads and refreshes reuse this server-side session and do not request, generate, rotate, or replace `server.token`; the API continues to accept that same persistent config token as `Authorization: Bearer`. The raw token is never stored in JavaScript-readable browser storage. Session idle/absolute expiry only ends the browser session; it does not expire the token in `secrets.yml`.
 
 ## Single Server Admin
 
@@ -49130,8 +46471,6 @@ The web pages render the same values from the same service calls; a field never 
 | `/server/{admin_path}/security/ratelimit` | GET | Rate Limiting | Configure rate limits |
 | `/server/{admin_path}/security/firewall` | GET | Firewall | The overview of the active protections (rate limits, blocklists, GeoIP), read-only, with a link to the Allowlist page, which holds the list and its form |
 | `/server/{admin_path}/security/allowlist` | GET | Allowlist | Trusted IPs (bypass blocklist/ratelimit/geoip) |
-| `/server/{admin_path}/network/tor` | GET | Tor | The Tor settings (`tor.enabled`, `tor.use_network`), .onion address, status |
-| `/server/{admin_path}/network/i2p` | GET | I2P | View .b32.i2p address, provider status and tunnel settings |
 | `/server/{admin_path}/network/geoip` | GET | GeoIP | Country blocking, database updates |
 | `/server/{admin_path}/network/blocklists` | GET | Blocklists | IP/domain blocklists |
 | `/server/{admin_path}/system-users` | GET | System Users | Read-only view of `system_users` (username, uid, token status, last_used_at, rotated_at) |
@@ -49182,7 +46521,7 @@ GET routes under the admin session that answer with a file, not an HTML page. Th
 
 #### Admin web actions (HTML, no JavaScript)
 
-**Every row is a form `POST` from an admin session** (cookie `admin_session`, CSRF token, `application/x-www-form-urlencoded` unless the row says `multipart/form-data`), answers `303` back to the page (a preview row, the first step of the TOTP and passkey flows and the TOTP code step answer `200` with the page instead, so no secret travels in a URL; the backup restore row answers `202` with a rendered "Restoring" page, "Restore while serving"), and calls the same service as the paired API route. A settings form is a `POST` to the same path as its `GET` page and submits the setting keys of that page's Settings table verbatim as field names; a toggle is a checkbox preceded by a hidden `0` field of the same name. A destructive row (one that deletes data that cannot be recreated: a delete, purge, restore or reset) carries a typed `confirm` field; a revoke of a token, invitation or session is not destructive in that sense (a new one can be issued), so its row has no fields beyond CSRF. A password confirmation field is named `confirm_password` in every form and API body; when present it must equal the password it confirms (`422` otherwise), and an API body does not require it. Sections whose feature contract has its own web-action table (Setup, Tor and I2P, Updates, compliance, profile security) keep those rows there; together they are the action registry, and a form with no row in any of them must not be mounted.
+**Every row is a form `POST` from an admin session** (cookie `admin_session`, CSRF token, `application/x-www-form-urlencoded` unless the row says `multipart/form-data`), answers `303` back to the page (a preview row, the first step of the TOTP and passkey flows and the TOTP code step answer `200` with the page instead, so no secret travels in a URL; the backup restore row answers `202` with a rendered "Restoring" page, "Restore while serving"), and calls the same service as the paired API route. A settings form is a `POST` to the same path as its `GET` page and submits the setting keys of that page's Settings table verbatim as field names; a toggle is a checkbox preceded by a hidden `0` field of the same name. A destructive row (one that deletes data that cannot be recreated: a delete, purge, restore or reset) carries a typed `confirm` field; a revoke of a token, invitation or session is not destructive in that sense (a new one can be issued), so its row has no fields beyond CSRF. A password confirmation field is named `confirm_password` in every form and API body; when present it must equal the password it confirms (`422` otherwise), and an API body does not require it. Sections whose feature contract has its own web-action table (Setup, Updates, compliance, profile security) keep those rows there; together they are the action registry, and a form with no row in any of them must not be mounted.
 
 | Web action | Form fields | Paired API route |
 |------------|-------------|------------------|
@@ -49192,7 +46531,7 @@ GET routes under the admin session that answer with a file, not an HTML page. Th
 | `POST /server/{admin_path}/branding` | the branding fields, plus the optional file parts `logo_file`, `favicon_file` and `og_image_file` that make it `multipart/form-data` (each at most 256 KiB, "Image size limit"; an uploaded file is stored in `{data_dir}/assets/` and its name written to the key) | `PATCH /api/{api_version}/server/{admin_path}/branding` (JSON; images as URL, `data:` URI or asset file name, stored as given) |
 | `POST /server/{admin_path}/network` | `address`, `port`, `proxy.trusted` (a textarea, one address or CIDR per line, blank lines ignored) and `proxy.ip_header` | `PATCH /api/{api_version}/server/{admin_path}/network` with `{ "trusted_proxies": { "additional": [...], "client_ip_header": "..." } }` |
 | `POST /server/{admin_path}/privacy` | the `privacy.*` fields | `PATCH /api/{api_version}/server/{admin_path}/privacy` |
-| `POST /server/{admin_path}/network/geoip` | `deny_countries`, `allow_countries` (country codes separated by spaces, commas or new lines), `unknown_behavior`, `tor_behavior`, `content_restrictions`, `presets` (one `name: CODE,CODE` line per preset) and the optional `preset_name` with `preset_source` | `PATCH /api/{api_version}/server/{admin_path}/network/geoip` |
+| `POST /server/{admin_path}/network/geoip` | `deny_countries`, `allow_countries` (country codes separated by spaces, commas or new lines), `unknown_behavior`, `content_restrictions`, `presets` (one `name: CODE,CODE` line per preset) and the optional `preset_name` with `preset_source` | `PATCH /api/{api_version}/server/{admin_path}/network/geoip` |
 | `POST /server/{admin_path}/network/geoip/update` | none | `POST /api/{api_version}/server/{admin_path}/network/geoip/update` |
 | `POST /server/{admin_path}/network/blocklists` | the blocklist settings | `PATCH /api/{api_version}/server/{admin_path}/network/blocklists` |
 | `POST /server/{admin_path}/network/blocklists/update` | none (all sources) | `POST /api/{api_version}/server/{admin_path}/network/blocklists/update` |
@@ -49568,18 +46907,6 @@ The paired API routes are inventoried in this table:
 
 **URL settings API contract.** The keys of the table above (`url_detection.learning`, `.min_samples`, `.sample_window`, `.log_changes` and `.live_reload`) are the complete set of the page and of `GET` and `PATCH /api/{api_version}/server/{admin_path}/url/settings`; the two readonly rows are returned by `GET` as `detected_domains` and `inferred_wildcard`, and are never writable. JSON nests as in the YAML tree, a partial body leaves omitted keys unchanged, an unknown or readonly key answers `400`, an invalid value `422` naming the key, and every response uses the standard envelope `{ "ok": true, "data": { "settings": { ... } } }`. A save refreshes the URL resolver without a restart and records one `config.updated` event naming the changed keys.
 
-#### Tor Section (`/server/{admin_path}/network/tor`)
-
-The Tor page and every Tor page, action and API route are ALWAYS registered (unconditional rows for the route registry and the drift test): whether a Tor binary is installed is runtime state, never a mount condition. Without one the page shows "Tor is not installed" with the status `Stopped`, and every Tor action answers `409 TOR_UNAVAILABLE` and changes nothing. The editable rows below are the complete set the Tor page and the Tor API edit; every other `tor.*` key is configuration-file only.
-
-| Setting | Control | Default | Restart | Description |
-|---------|---------|---------|---------|-------------|
-| `tor.enabled` | Toggle | `true` | No | Start the hidden service when the `tor` binary is found (only the Tor process restarts) |
-| `tor.use_network` | Toggle | `false` | No | Send outbound requests through Tor |
-| `tor.onion_address` | Readonly | - | - | `.onion` address in the authenticated admin view; public surfaces show it only when `tor.expose` is `true` |
-| `tor.status` | Readonly | - | - | Running/Stopped |
-| `[Copy Address]` | Button | - | - | Copy onion to clipboard |
-
 #### GeoIP Section (`/server/{admin_path}/network/geoip`)
 
 | Setting | Control | Default | Restart | Description |
@@ -49588,7 +46915,6 @@ The Tor page and every Tor page, action and API route are ALWAYS registered (unc
 | `geoip.allow_countries` | Tags | (empty) | No | Allow ONLY these countries (overrides deny) |
 | `geoip.content_restrictions` | Rules | (empty) | No | Operator-defined country-to-content restrictions |
 | `geoip.unknown_behavior` | Select | allow | No | Allow or block requests with unknown location |
-| `geoip.tor_behavior` | Select | allow | No | Allow or block Tor requests |
 | Update schedule | Readonly | - | - | Shown from the `geoip_update` scheduler task; it is changed on the Scheduler page, never here |
 | Database status | Readonly | - | - | Last update, size |
 
@@ -50165,12 +47491,12 @@ Setup writes every choice to the file that supplies that key, which on a fresh i
 | `/api/{api_version}/server/{admin_path}/status` | GET | Server status (detailed) |
 | `/api/{api_version}/server/{admin_path}/stats` | GET | Statistics |
 | `/api/{api_version}/server/{admin_path}/restart` | POST | Restart server: body `{ "confirm": "RESTART" }` (the same typed word as the web form; anything else is `422`); answers `202` with the standard envelope `{ "ok": true, "data": { "restarting": true } }` and then exits for the service manager to restart it (exit `75`, "Restart support"); without a supervising service manager it answers `409 NO_SUPERVISOR` and does not exit; audit `server.restart_requested` |
-| `/api/{api_version}/server/{admin_path}/network` | GET | Network overview: listeners (address, port, protocol), TLS state, trusted proxies, Tor and I2P status (the page's data) |
+| `/api/{api_version}/server/{admin_path}/network` | GET | Network overview: listeners (address, port, protocol), TLS state, trusted proxies (the page's data) |
 | `/api/{api_version}/server/{admin_path}/network` | PATCH | Update the editable network settings: `address`, `port` and `trusted_proxies`. `trusted_proxies` is a JSON object with the two editable keys `additional` (an array of IP or CIDR strings; it replaces the whole list; at most 256 entries, each normalized; the always-trusted ranges are never listed) and `client_ip_header` (`auto` or one HTTP header name, 1–64 token characters); either key may be omitted and an omitted key is unchanged, an invalid entry answers `422` naming its index. A trusted-proxy change applies at once; a changed `address` or `port` answers `200` with `restart_required: true`. The page form is `POST /server/{admin_path}/network` |
 | `/api/{api_version}/server/{admin_path}/privacy` | GET | The `privacy.*` settings the page edits (consent text, `privacy.data.sold`, retention, cookie categories) |
 | `/api/{api_version}/server/{admin_path}/privacy` | PATCH | Update those settings (validated; an invalid value is rejected with `422 VALIDATION_FAILED`); the page form is `POST /server/{admin_path}/privacy` with the same fields |
-| `/api/{api_version}/server/{admin_path}/network/geoip` | GET | The GeoIP policy, with exactly the keys of the `geoip.*` Settings table and no others (`deny_countries`, `allow_countries`, `unknown_behavior`, `tor_behavior`, `content_restrictions`, `presets`), and the state of each database (`file`, `database_type`, `build_epoch`, `size`). There is no `action` field: `unknown_behavior` and `tor_behavior` carry that choice |
-| `/api/{api_version}/server/{admin_path}/network/geoip` | PATCH | Update the GeoIP policy; the writable fields are exactly the six above and an omitted field is unchanged (an unknown field answers `400`, an invalid value `422`). `deny_countries` and `allow_countries` are arrays of uppercase ISO 3166-1 alpha-2 codes; `unknown_behavior` and `tor_behavior` are `allow` or `block`; `presets` replaces the whole map (`name` matches `[a-z0-9_-]{1,64}`, at most 250 codes each). Selecting a preset only pre-fills a form and is not an API call; the page form is `POST /server/{admin_path}/network/geoip`, which also takes `preset_name` and `preset_source` (`deny` or `allow`) to save the submitted selection as one preset in the same request |
+| `/api/{api_version}/server/{admin_path}/network/geoip` | GET | The GeoIP policy, with exactly the keys of the `geoip.*` Settings table and no others (`deny_countries`, `allow_countries`, `unknown_behavior`, `content_restrictions`, `presets`), and the state of each database (`file`, `database_type`, `build_epoch`, `size`). There is no `action` field: `unknown_behavior` carry that choice |
+| `/api/{api_version}/server/{admin_path}/network/geoip` | PATCH | Update the GeoIP policy; the writable fields are exactly the six above and an omitted field is unchanged (an unknown field answers `400`, an invalid value `422`). `deny_countries` and `allow_countries` are arrays of uppercase ISO 3166-1 alpha-2 codes; `unknown_behavior` are `allow` or `block`; `presets` replaces the whole map (`name` matches `[a-z0-9_-]{1,64}`, at most 250 codes each). Selecting a preset only pre-fills a form and is not an API call; the page form is `POST /server/{admin_path}/network/geoip`, which also takes `preset_name` and `preset_source` (`deny` or `allow`) to save the submitted selection as one preset in the same request |
 | `/api/{api_version}/server/{admin_path}/network/geoip/update` | POST | Refresh the databases now (`202`, runs the `geoip_update` task once); the page form is `POST /server/{admin_path}/network/geoip/update` |
 | `/api/{api_version}/server/{admin_path}/security/reports` | GET | List security reports: the standard pagination envelope (`page` default 1, `limit` default 250, 1–250, out of range `422`; the response carries `data` and `pagination`), newest first, filter `status`; each item holds the metadata only, never the encrypted body |
 | `/api/{api_version}/server/{admin_path}/security/reports/{tracking_id}` | GET | One report: metadata, status, researcher comment, disclosure date and the decrypted body (the decrypting action is audited) |
@@ -50222,51 +47548,6 @@ Setup writes every choice to the file that supplies that key, which on a fresh i
 `GET /api/{api_version}/server/{admin_path}/ssl` returns writable settings `enabled`, `letsencrypt.enabled`, `letsencrypt.email`, `letsencrypt.challenge`, `letsencrypt.dns_provider` (the canonical key; the lego provider name, meaningful only for the `dns-01` challenge; its `dns_credentials` are never readable or writable here: they have their own write-only resource `ssl/dns-credentials` below, and live in `secrets.yml`), and `letsencrypt.domains` (a list of valid host names, at most 100, no duplicates; `[]` means the resolved FQDN plus every `DOMAIN` value), plus read-only `certificate_source`, `expires_at`, `last_attempt_at`, and sanitized `last_error_code`. The read-only fields are derived, not configured: `certificate_source` is `app` (certificate under `{config_dir}/ssl/letsencrypt/{fqdn}/`), `system` (`/etc/letsencrypt`), `user` (local certificate files) or `none`, read from the active certificate path; `expires_at` is the active certificate's `NotAfter` in RFC 3339 (`null` when none); `last_attempt_at` (UTC) and `last_error_code` (the ACME error class, `null` after a success) are server-written values kept like `validated_at` in PART 15, never in YAML, set by every issuance or renewal attempt. It never returns private keys, DNS credentials, or certificate PEM. `PATCH` accepts only the writable fields; omitted fields are unchanged, unknown/read-only/secret fields return `400`, invalid domains/provider/challenge return `422`, and saving validates the complete merged configuration before atomic persistence. A change of `enabled` (the TLS listener) returns `202 { "saved": true, "restart_required": true }`; other changes return `200 { "saved": true, "restart_required": false }`. A failed save leaves active settings unchanged.
 
 SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` and the domains; read-only certificate fields); `ssl.cert`, `ssl.key` and `ssl.min_version` are file-managed and NOT writable through this API (a `PATCH` naming one is `400`). Rate-limit `GET` returns the current `rate_limit` values (the one canonical path; the keys of the Security settings table are full keys); ``PATCH` accepts only declared numeric limits and windows, validates positive bounded values (counts 1 to 1,000,000, windows 1 to 86,400 seconds) before atomic persistence. Both PATCH handlers reject unknown fields, return the updated redacted resource, and use the canonical error envelope with `422` validation (`400` for a body that is not valid JSON), `401`, `403`, `404` and `500` outcomes as applicable.
-
-### Admin - Tor (`/api/{api_version}/server/{admin_path}/network/tor/`)
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/{api_version}/server/{admin_path}/network/tor` | GET | Get Tor status |
-| `/api/{api_version}/server/{admin_path}/network/tor` | PATCH | Update Tor settings |
-| `/api/{api_version}/server/{admin_path}/network/tor/regenerate` | POST | Regenerate .onion address |
-| `/api/{api_version}/server/{admin_path}/network/tor/validate` | POST | Validate the settings without saving them |
-| `/api/{api_version}/server/{admin_path}/network/tor/restart` | POST | Restart the Tor process |
-| `/api/{api_version}/server/{admin_path}/network/tor/vanity` | GET | Get vanity generation status |
-| `/api/{api_version}/server/{admin_path}/network/tor/vanity` | POST | Start vanity generation |
-| `/api/{api_version}/server/{admin_path}/network/tor/vanity` | DELETE | Cancel vanity generation |
-| `/api/{api_version}/server/{admin_path}/network/tor/vanity/apply` | POST | Apply vanity address |
-| `/api/{api_version}/server/{admin_path}/network/tor/import` | POST | Import external keys |
-
-**Tor and I2P web actions (HTML, no JavaScript).** Each row is a CSRF-protected form `POST` from an admin session, `303` back to the page, calling the same service as the paired API route. The Tor page and the I2P page are ALWAYS registered (Tor and I2P are built into every server, and whether a binary or provider is installed is runtime state, never a mount condition): without a Tor binary the Tor page shows "Tor is not installed", without an I2P provider the I2P page shows "no I2P provider"
-
-| Web action | Form fields | Paired API route |
-|------------|-------------|------------------|
-| `POST /server/{admin_path}/network/tor` | the Tor settings fields | `PATCH /api/{api_version}/server/{admin_path}/network/tor` |
-| `POST /server/{admin_path}/network/tor/regenerate` | `confirm` (the typed word `REGENERATE`) | `POST /api/{api_version}/server/{admin_path}/network/tor/regenerate` |
-| `POST /server/{admin_path}/network/tor/vanity` | `prefix` | `POST /api/{api_version}/server/{admin_path}/network/tor/vanity` |
-| `POST /server/{admin_path}/network/tor/vanity/cancel` | none | `DELETE /api/{api_version}/server/{admin_path}/network/tor/vanity` |
-| `POST /server/{admin_path}/network/tor/vanity/apply` | `address` (a hidden field of the per-candidate form: one form per stored candidate of the status `candidates` list, so the admin chooses which candidate to apply) | `POST /api/{api_version}/server/{admin_path}/network/tor/vanity/apply` |
-| `POST /server/{admin_path}/network/tor/import` | the key files (`multipart/form-data`) | `POST /api/{api_version}/server/{admin_path}/network/tor/import` |
-| `POST /server/{admin_path}/network/tor/validate` | the Tor settings fields (checked, nothing saved) | `POST /api/{api_version}/server/{admin_path}/network/tor/validate` |
-| `POST /server/{admin_path}/network/tor/restart` | none | `POST /api/{api_version}/server/{admin_path}/network/tor/restart` |
-| `POST /server/{admin_path}/network/i2p` | the I2P settings fields including the `enabled` toggle | `PATCH /api/{api_version}/server/{admin_path}/network/i2p` |
-| `POST /server/{admin_path}/network/i2p/regenerate` | `confirm` (the typed word `REGENERATE`) | `POST /api/{api_version}/server/{admin_path}/network/i2p/regenerate` |
-| `POST /server/{admin_path}/network/i2p/restart` | none | `POST /api/{api_version}/server/{admin_path}/network/i2p/restart` |
-| `POST /server/{admin_path}/network/i2p/validate` | the I2P settings fields (checked, nothing saved) | `POST /api/{api_version}/server/{admin_path}/network/i2p/validate` |
-
-
-### Admin - I2P (`/api/{api_version}/server/{admin_path}/network/i2p/`)
-
-**NO TOGGLE:** all endpoints return `enabled: false` / `provider: none` while no I2P provider is found.
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/{api_version}/server/{admin_path}/network/i2p` | GET | Get I2P status, config, and .b32.i2p address |
-| `/api/{api_version}/server/{admin_path}/network/i2p` | PATCH | Update I2P settings (validates) |
-| `/api/{api_version}/server/{admin_path}/network/i2p/validate` | POST | Validate config without saving |
-| `/api/{api_version}/server/{admin_path}/network/i2p/regenerate` | POST | Regenerate .b32.i2p address |
-| `/api/{api_version}/server/{admin_path}/network/i2p/restart` | POST | Restart the I2P provider |
 
 ### Admin - Web (`/api/{api_version}/server/{admin_path}/web/`)
 
@@ -50441,8 +47722,6 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 - [ ] A staged update carries the version selector `{project_name}.new.version`, deleted at the swap, on failure and before a new staging
 - [ ] The previous stable tag is found for every stable form (`1.2.3`, `v1.2.3`, `V1.2.3`), beta excluded; GitLab schedules carry `SCHEDULE_TARGET` (`binary` or `image`)
 - [ ] A client built without GUI support maps a detected GUI to the TUI and answers `gui_unavailable` for `display.mode: gui`
-- [ ] The Tor page edits exactly `tor.enabled` and `tor.use_network`; `security.mfa.methods` is a list of `totp` and `passkey`
-- [ ] On Tor and I2P hosts an external clearnet link in an operator body renders as plain text
 
 ## Quality Checklist
 
@@ -50459,7 +47738,7 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Browser E2E suite (PART 23) exists and covers every IDEA.md feature with project-scoped scenarios across all three tiers (SSR, no-JS, full-JS) — run on demand for beta testing, never part of the commit gate
 - [ ] New behavior includes tests where practical
 - [ ] If a GUI surface is in scope: smoke test exercised under both X11 and Wayland forwarding, and the documented X11 (Xorg/XWayland) and Wayland forwarding sample commands both work against a real session (PART 6 → "X11 and Wayland Forwarding")
-- [ ] Health/status endpoint returns correct component states with the database, scheduler, and (if enabled) SSL/Tor components stopped or degraded, not just in the fully-healthy case
+- [ ] Health/status endpoint returns correct component states with the database, scheduler, and (if enabled) SSL components stopped or degraded, not just in the fully-healthy case
 
 ## Startup Banner Checklist (Server, Client)
 
@@ -50482,7 +47761,6 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Dependency/license/security checks remain enabled
 - [ ] Global `server.token` auth verified against protected routes (see Implementation Checklist)
 - [ ] SSL/TLS certificate acquisition and renewal flow tested end-to-end if SSL/Let's Encrypt is enabled (PART 14 → "SSL/TLS & Let's Encrypt")
-- [ ] Tor hidden service (if the `tor` binary is present) logs with `SafeLogging` enabled and never leaks the .onion private key or control-port cookie
 - [ ] Rate limiting, blocklists, and IP/country blocking (when operator rules are configured) were exercised against a real request, not just unit-tested in isolation
 - [ ] Backup files, if they contain database dumps or secrets, are encrypted at rest or excluded from unencrypted transport
 
