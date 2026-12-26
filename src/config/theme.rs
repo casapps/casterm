@@ -157,7 +157,6 @@ impl ThemeCatalog {
         "material_theme",
         "meliora",
         "midnight_haze",
-        "monokai",
         "nordic",
         "oceanic_next",
         "omni",

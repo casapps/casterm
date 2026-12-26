@@ -55,7 +55,6 @@ CASTERM bundles the following third-party theme files. The source URLs below are
 | `meliora.toml` | [Upstream project](https://github.com/ramojus/mellifluous.nvim) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `midnight_haze.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `modus_operandi.toml` | [Upstream project](https://protesilaos.com/emacs/modus-themes) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
-| `monokai.toml` | [Upstream project](https://www.monokai.pro/) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `noctis_lux.toml` | [Upstream project](https://github.com/liviuschera/noctis) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `nord.toml` | [Upstream project](https://www.nordtheme.com/) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `nord_light.toml` | [Upstream project](https://www.nordtheme.com/) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
@@ -97,9 +96,12 @@ CASTERM bundles the following third-party theme files. The source URLs below are
 | `xterm.toml` | Source not recorded | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 | `zenburn.toml` | [Upstream project](https://github.com/jnurmine/Zenburn) | Unverified; import revision and retrieval date not recorded | CASTERM TOML palette; exact changes not recorded |
 
-## Excluded Theme
+## Excluded Themes
 
 `citylights.toml` was removed from the bundle after its upstream publisher
 identified the theme as CC BY-NC-ND 4.0. That license does not permit
 distribution of modified material. See the [publisher's theme listing](https://marketplace.visualstudio.com/items?itemName=Yummygum.city-lights-theme)
 and the [CC BY-NC-ND 4.0 terms](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.en).
+
+`monokai.toml` was removed because the [official Monokai license](https://monokai.pro/license)
+identifies the theme extensions as proprietary and prohibits redistribution.
