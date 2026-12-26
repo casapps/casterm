@@ -2529,17 +2529,17 @@ Before proceeding, confirm you understand:
 | Type | Path |
 |------|------|
 | Binary | `~/.local/bin/{project_name}` |
-| Config | `~/.config/{internal_org}/{internal_name}/` |
-| Config File | `~/.config/{internal_org}/{internal_name}/server.yml` |
-| Data | `~/.local/share/{internal_org}/{internal_name}/` |
-| Cache | `~/.cache/{internal_org}/{internal_name}/` |
-| Logs | `~/.local/log/{internal_org}/{internal_name}/` |
-| Log File | `~/.local/log/{internal_org}/{internal_name}/server.log` |
+| Config | `~/.config/{internal_org}/{internal_name}/server/` |
+| Config File | `~/.config/{internal_org}/{internal_name}/server/server.yml` |
+| Data | `~/.local/share/{internal_org}/{internal_name}/server/` |
+| Cache | `~/.cache/{internal_org}/{internal_name}/server/` |
+| Logs | `~/.local/log/{internal_org}/{internal_name}/server/` |
+| Log File | `~/.local/log/{internal_org}/{internal_name}/server/server.log` |
 | Backup | System backup dir when writable (PART 8 → `GetBackupDir`), else `~/.local/share/Backups/{internal_org}/{internal_name}/` |
-| PID File | `~/.local/share/{internal_org}/{internal_name}/{internal_name}.pid` |
-| SSL | `~/.config/{internal_org}/{internal_name}/ssl/` (letsencrypt/, local/) |
-| Security | `~/.local/share/{internal_org}/{internal_name}/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/db/` (server.db) |
+| PID File | `~/.local/share/{internal_org}/{internal_name}/server/{internal_name}.pid` |
+| SSL | `~/.config/{internal_org}/{internal_name}/server/ssl/` (letsencrypt/, local/) |
+| Security | `~/.local/share/{internal_org}/{internal_name}/server/security/` (geoip/, blocklists/, cve/, trivy/) |
+| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/server/db/` (server.db) |
 
 ---
 
@@ -2568,17 +2568,17 @@ Before proceeding, confirm you understand:
 | Type | Path |
 |------|------|
 | Binary | `~/bin/{project_name}` or `/usr/local/bin/{project_name}` |
-| Config | `~/Library/Application Support/{internal_org}/{internal_name}/` |
-| Config File | `~/Library/Application Support/{internal_org}/{internal_name}/server.yml` |
-| Data | `~/Library/Application Support/{internal_org}/{internal_name}/` |
-| Cache | `~/Library/Caches/{internal_org}/{internal_name}/` |
-| Logs | `~/Library/Logs/{internal_org}/{internal_name}/` |
-| Log File | `~/Library/Logs/{internal_org}/{internal_name}/server.log` |
+| Config | `~/Library/Application Support/{internal_org}/{internal_name}/server/` |
+| Config File | `~/Library/Application Support/{internal_org}/{internal_name}/server/server.yml` |
+| Data | `~/Library/Application Support/{internal_org}/{internal_name}/server/` |
+| Cache | `~/Library/Caches/{internal_org}/{internal_name}/server/` |
+| Logs | `~/Library/Logs/{internal_org}/{internal_name}/server/` |
+| Log File | `~/Library/Logs/{internal_org}/{internal_name}/server/server.log` |
 | Backup | System backup dir when writable (PART 8 → `GetBackupDir`), else `~/Library/Backups/{internal_org}/{internal_name}/` |
-| PID File | `~/Library/Application Support/{internal_org}/{internal_name}/{internal_name}.pid` |
-| SSL | `~/Library/Application Support/{internal_org}/{internal_name}/ssl/` (letsencrypt/, local/) |
-| Security | `~/Library/Application Support/{internal_org}/{internal_name}/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `~/Library/Application Support/{internal_org}/{internal_name}/db/` (server.db) |
+| PID File | `~/Library/Application Support/{internal_org}/{internal_name}/server/{internal_name}.pid` |
+| SSL | `~/Library/Application Support/{internal_org}/{internal_name}/server/ssl/` (letsencrypt/, local/) |
+| Security | `~/Library/Application Support/{internal_org}/{internal_name}/server/security/` (geoip/, blocklists/, cve/, trivy/) |
+| SQLite DB | `~/Library/Application Support/{internal_org}/{internal_name}/server/db/` (server.db) |
 | Service | `~/Library/LaunchAgents/{plist_name}.plist` |
 
 ---
@@ -2608,17 +2608,17 @@ Before proceeding, confirm you understand:
 | Type | Path |
 |------|------|
 | Binary | `~/.local/bin/{project_name}` |
-| Config | `~/.config/{internal_org}/{internal_name}/` |
-| Config File | `~/.config/{internal_org}/{internal_name}/server.yml` |
-| Data | `~/.local/share/{internal_org}/{internal_name}/` |
-| Cache | `~/.cache/{internal_org}/{internal_name}/` |
-| Logs | `~/.local/log/{internal_org}/{internal_name}/` |
-| Log File | `~/.local/log/{internal_org}/{internal_name}/server.log` |
+| Config | `~/.config/{internal_org}/{internal_name}/server/` |
+| Config File | `~/.config/{internal_org}/{internal_name}/server/server.yml` |
+| Data | `~/.local/share/{internal_org}/{internal_name}/server/` |
+| Cache | `~/.cache/{internal_org}/{internal_name}/server/` |
+| Logs | `~/.local/log/{internal_org}/{internal_name}/server/` |
+| Log File | `~/.local/log/{internal_org}/{internal_name}/server/server.log` |
 | Backup | System backup dir when writable (PART 8 → `GetBackupDir`), else `~/.local/share/Backups/{internal_org}/{internal_name}/` |
-| PID File | `~/.local/share/{internal_org}/{internal_name}/{internal_name}.pid` |
-| SSL | `~/.config/{internal_org}/{internal_name}/ssl/` (letsencrypt/, local/) |
-| Security | `~/.local/share/{internal_org}/{internal_name}/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/db/` (server.db) |
+| PID File | `~/.local/share/{internal_org}/{internal_name}/server/{internal_name}.pid` |
+| SSL | `~/.config/{internal_org}/{internal_name}/server/ssl/` (letsencrypt/, local/) |
+| Security | `~/.local/share/{internal_org}/{internal_name}/server/security/` (geoip/, blocklists/, cve/, trivy/) |
+| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/server/db/` (server.db) |
 
 ---
 
@@ -2646,16 +2646,16 @@ Before proceeding, confirm you understand:
 | Type | Path |
 |------|------|
 | Binary | `%LocalAppData%\{internal_org}\{internal_name}\{project_name}.exe` |
-| Config | `%AppData%\{internal_org}\{internal_name}\` |
-| Config File | `%AppData%\{internal_org}\{internal_name}\server.yml` |
-| Data | `%LocalAppData%\{internal_org}\{internal_name}\` |
-| Cache | `%LocalAppData%\{internal_org}\{internal_name}\cache\` |
-| Logs | `%LocalAppData%\{internal_org}\{internal_name}\logs\` |
-| Log File | `%LocalAppData%\{internal_org}\{internal_name}\logs\server.log` |
+| Config | `%AppData%\{internal_org}\{internal_name}\server\` |
+| Config File | `%AppData%\{internal_org}\{internal_name}\server\server.yml` |
+| Data | `%LocalAppData%\{internal_org}\{internal_name}\server\` |
+| Cache | `%LocalAppData%\{internal_org}\{internal_name}\server\cache\` |
+| Logs | `%LocalAppData%\{internal_org}\{internal_name}\server\logs\` |
+| Log File | `%LocalAppData%\{internal_org}\{internal_name}\server\logs\server.log` |
 | Backup | `%LocalAppData%\Backups\{internal_org}\{internal_name}\` |
-| SSL | `%AppData%\{internal_org}\{internal_name}\ssl\` (letsencrypt\, local\) |
-| Security | `%LocalAppData%\{internal_org}\{internal_name}\security\` (geoip\, blocklists\, cve\, trivy\) |
-| SQLite DB | `%LocalAppData%\{internal_org}\{internal_name}\db\` (server.db) |
+| SSL | `%AppData%\{internal_org}\{internal_name}\server\ssl\` (letsencrypt\, local\) |
+| Security | `%LocalAppData%\{internal_org}\{internal_name}\server\security\` (geoip\, blocklists\, cve\, trivy\) |
+| SQLite DB | `%LocalAppData%\{internal_org}\{internal_name}\server\db\` (server.db) |
 
 ---
 
@@ -2688,10 +2688,38 @@ volumes:
 
 ---
 
+## Server and CLI Directories
+
+**The server and the CLI (CLI, TUI, GUI and the signed-in web UI) never share a configuration file, data directory, cache or log.** Server means whatever serves `{internal_name}_server.sock` and the web UI, whichever process that is.
+
+In every path of this specification, `{config_dir}`, `{data_dir}`, `{cache_dir}` and `{log_dir}` are the directories of the side the text is about. For the server, `--server system` uses the privileged tables above (Docker: the Docker table), and `--server user` and `--server agent` use a `server/` folder inside the user's directories (the User tables above). CLI-side paths are written `{cli_config_dir}`, `{cli_data_dir}`, `{cli_log_dir}` and `{socket_dir}`. The CLI side always uses the user's directories, root and Administrator included, and never writes a system path.
+
+| Name | Linux and BSD | macOS | Windows |
+|------|---------------|-------|---------|
+| `{cli_config_dir}` | `~/.config/{internal_org}/{internal_name}/` | `~/Library/Application Support/{internal_org}/{internal_name}/` | `%AppData%\{internal_org}\{internal_name}\` |
+| `{cli_data_dir}` | `~/.local/share/{internal_org}/{internal_name}/cli/` | `~/Library/Application Support/{internal_org}/{internal_name}/cli/` | `%LocalAppData%\{internal_org}\{internal_name}\cli\` |
+| CLI cache | `~/.cache/{internal_org}/{internal_name}/` | `~/Library/Caches/{internal_org}/{internal_name}/` | `%LocalAppData%\{internal_org}\{internal_name}\cache\` |
+| `{cli_log_dir}` | `~/.local/log/{internal_org}/{internal_name}/` | `~/Library/Logs/{internal_org}/{internal_name}/` | `%LocalAppData%\{internal_org}\{internal_name}\logs\` |
+| `{socket_dir}` | `~/.local/share/{internal_org}/{internal_name}/sockets/` | `~/Library/Application Support/{internal_org}/{internal_name}/sockets/` | named pipes; its files: `%LocalAppData%\{internal_org}\{internal_name}\sockets\` |
+
+| Side | Holds |
+|------|-------|
+| Server | `server.yml`, `server.d/`, `secrets.yml`, `ssl/`, `agent.yml`, `agent.token`, `db/`, `security/`, the token store, the PID file, `server.log`, `access.log`, `error.log`, `audit.log`, `security.log` |
+| CLI | `cli.yml`, `user.token`, `cli.log`, workspaces and recovery files |
+
+- `{socket_dir}` is used by both sides: the user-scope server socket and registry, and the client sockets
+- **Global CLI configuration (optional, read only):** `/etc/{internal_org}/cli/{internal_name}.yml` (macOS `/Library/Application Support/{internal_org}/cli/{internal_name}.yml`, BSD `/usr/local/etc/{internal_org}/cli/{internal_name}.yml`, Windows `%ProgramData%\{internal_org}\cli\{internal_name}.yml`), mode `0644`, written by an administrator. It takes the keys of "cli.yml Key Reference". The CLI never creates or writes it; a missing or unreadable file is skipped silently. It is outside the server's `{config_dir}`, which is private
+- CLI precedence, lowest first: built-in default, global file, the user's `cli.yml`, environment variable, flag
+- The server reaches a user's CLI files only through that user's relay, or as that user in user scope
+- **Existing installs:** at the first start of a user-scope server, before anything is read, server-side files still in the user's top-level directories are moved into `server/` (never over an existing file, never a CLI file)
+
+---
+
 # CHECKPOINT 3: PATH VERIFICATION
 
 Before proceeding, confirm you understand:
 - [ ] Each OS has specific paths for privileged and non-privileged users
+- [ ] Server and CLI directories are separate ("Server and CLI Directories")
 - [ ] Config file is ALWAYS `server.yml` (not .yaml)
 - [ ] Docker uses simplified paths (/config, /data)
 - [ ] All non-Docker filesystem paths follow the {internal_org}/{internal_name} pattern (Docker uses `{project_name}` under `/config` and `/data`)
@@ -3604,7 +3632,7 @@ Two kinds of socket, with two jobs:
 | Scope | When | `{internal_name}_server.sock` | Holder | Covers |
 |---|---|---|---|---|
 | **System** | The system service is running | Linux, macOS, BSD: `/var/run/{internal_org}/{internal_name}/{internal_name}_server.sock`; Windows: `\\.\pipe\{internal_name}-server` | The system service (root or Administrator) | Every user's instances |
-| **User** | No system service answers | `{data_dir}/sockets/{internal_name}_server.sock` of that user (directory 0700, socket 0600); Windows: `\\.\pipe\{internal_name}-{username}-server`, DACL for that user and SYSTEM | The user's first long-running instance (or user-level service) | That user's instances |
+| **User** | No system service answers | `{socket_dir}/{internal_name}_server.sock` of that user (directory 0700, socket 0600); Windows: `\\.\pipe\{internal_name}-{username}-server`, DACL for that user and SYSTEM | The user's first long-running instance (or user-level service) | That user's instances |
 
 | Rule | Detail |
 |---|---|
@@ -3645,7 +3673,7 @@ Two kinds of socket, with two jobs:
 
 | Rule | Detail |
 |---|---|
-| Stored | The registry is a file: `--server system`: `/var/lib/{internal_org}/{internal_name}/sockets.json` (root, 0600; macOS, BSD and Windows: the system data directory); user scope: `{data_dir}/sockets/registry.json` (0600) |
+| Stored | The registry is a file: `--server system`: `/var/lib/{internal_org}/{internal_name}/sockets.json` (root, 0600; macOS, BSD and Windows: the system data directory); user scope: `{socket_dir}/registry.json` (0600) |
 | Record | User (from the peer credential), `name`, `surface`, `title`, `pid`, `version`, `protocol`, the boot ID, started time and state |
 | Writing | On every register, deregister and title change, before the reply: temporary file, `fsync`, rename, `fsync` of the directory |
 | Start | The holder removes a stale `{internal_name}_server.sock` only after nothing answers it, loads the registry and marks every record `unconfirmed`. It opens no path named in a record |
@@ -3659,7 +3687,7 @@ Two kinds of socket, with two jobs:
 
 | Rule | Detail |
 |---|---|
-| Path | `{data_dir}/sockets/client/{name}.sock` of the user who runs it (directories 0700, socket 0600); `{name}` is the socket's name (`Default`, for example). Any name is free, `server` and `admin` included: user sockets live in `client/`, apart from the server's own `{internal_name}_server.sock`, which only records them. It matches the `name` rule of "`{internal_name}_server.sock` Security", keeps the case the user gave, is unique per user without regard to case, and is the default name IDEA.md declares, or a random lowercase hex ID, when none is given. Windows: `\\.\pipe\{internal_name}-{username}-client-{name}`, DACL for that user and SYSTEM |
+| Path | `{socket_dir}/client/{name}.sock` of the user who runs it (directories 0700, socket 0600); `{name}` is the socket's name (`Default`, for example). Any name is free, `server` and `admin` included: user sockets live in `client/`, apart from the server's own `{internal_name}_server.sock`, which only records them. It matches the `name` rule of "`{internal_name}_server.sock` Security", keeps the case the user gave, is unique per user without regard to case, and is the default name IDEA.md declares, or a random lowercase hex ID, when none is given. Windows: `\\.\pipe\{internal_name}-{username}-client-{name}`, DACL for that user and SYSTEM |
 | Access | Accepts its owner only, checked by peer credential. Root and the service are refused like anyone else |
 | Methods | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`, `instance.close`, plus the project's own, each under its own prefix; output arrives as `instance.output` notifications |
 
@@ -3693,7 +3721,7 @@ To reach that user's sockets the holder starts a **relay**: the same binary, run
 | Command (on the remote machine) | Does |
 |---|---|
 | `{project_name} --server agent` | Runs the agent in the foreground |
-| `{project_name} --server agent enroll URL --token-file -` | Writes `agent.yml` and `agent.token` (0600) in the user's config directory; the token comes on standard input, never as an argument |
+| `{project_name} --server agent enroll URL --token-file -` | Writes `agent.yml` and `agent.token` (0600) in the server's user-scope `{config_dir}`; the token comes on standard input, never as an argument |
 | `{project_name} --server agent status` | The central server and account, whether connected, and the local sockets |
 | `{project_name} --server agent remove` | Deletes the enrollment and its token |
 | `{project_name} --server agent --service --install` | Installs a USER service: systemd user unit, macOS LaunchAgent, Windows task at logon. Never a system service |
@@ -4771,7 +4799,7 @@ impl CreateResourceRequest {
 | User Type | Path |
 |-----------|------|
 | Root | `/etc/{internal_org}/{internal_name}/server.yml` |
-| Regular | `~/.config/{internal_org}/{internal_name}/server.yml` |
+| Regular | `~/.config/{internal_org}/{internal_name}/server/server.yml` |
 
 ### Migration
 
@@ -4955,7 +4983,7 @@ metrics:
 | `log.compress` | `false` | Compress rotated files of every log kind with gzip (only useful when `log.keep` is not `none`); `log.audit.compress` is the only per-kind override (when it is `true` or `false` it wins for the audit log; the other kinds always follow `log.compress`) |
 | `log.access.rotate` | `monthly` | Rotation policy of the access log, overriding `log.rotate` |
 | `log.server.type` | `text` | Server log format |
-| `log.error.type` | `text` | Error log format |
+| `log.error.type` | `nginx` | Error log format: `nginx`, `text` or `json` |
 | `log.audit.enabled` | `true` | Write the audit log |
 | `log.audit.type` | `json` | Audit log format |
 | `log.audit.rotate` | `daily` | Rotation policy of the audit log |
@@ -6442,7 +6470,7 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 
 ### Logging & Log Rotation (Non-Server Modes)
 
-GUI/TUI/CLI modes write `app.log` and `error.log` to the platform log directory (see the PART 3 per-OS path tables). Rotation is built in — no external logrotate needed. **Server mode uses the same `rotate`/`keep` schema, writing `server.log` instead (see `log:` under Configuration above) — the two share one rotation/retention implementation.**
+The CLI side writes one log, `{cli_log_dir}/cli.log`; errors go into it with their level. It is configured by the `log.*` keys of "cli.yml Key Reference". Rotation is built in. **The server uses the same rotate/keep schema for its own logs (`log:` under Configuration above), in the server's `{log_dir}`.**
 
 #### Rotation Options
 
@@ -6468,43 +6496,8 @@ GUI/TUI/CLI modes write `app.log` and `error.log` to the platform log directory 
 | `Nm` | Keep logs for N months |
 | `forever` | Keep forever (no automatic deletion) |
 
-#### Configuration
-
-```yaml
-log:
-  # Global log level: debug, info, warn, error
-  level: warn
-  # Rotation policy for every log
-  rotate: weekly,50MB
-  # Rotated files to keep
-  keep: none
-
-  # Each log type (log.app, log.error) has these options:
-  #   file: name of log file
-  #   type: output format (text, json)
-  #   rotate: rotation policy of that log, overriding log.rotate
-  #   compress: compress rotated logs (only useful when keep is not none)
-
-  app:
-    file: app.log
-    type: text
-    compress: false
-
-  error:
-    file: error.log
-    type: text
-    compress: false
-```
-
-#### Defaults
-
-| Log Type | Rotation | Keep |
-|----------|----------|------|
-| app.log | weekly,50MB | none |
-| error.log | weekly,50MB | none |
-
 - `weekly,50MB` = rotate on weekly OR 50MB, whichever comes first
-- `keep: none` = do not retain old logs (default) — deleted immediately after rotation
+- `keep: none` = do not retain old logs (default), deleted immediately after rotation
 
 ### Standard CLI Flags
 
@@ -8931,12 +8924,12 @@ Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this binary can retur
 
 | Flag | Type | Default (Linux root) | Default (Linux user) |
 |------|------|----------------------|----------------------|
-| `--config` | Directory | `/etc/{internal_org}/{internal_name}/` | `~/.config/{internal_org}/{internal_name}/` |
-| `--data` | Directory | `/var/lib/{internal_org}/{internal_name}/` | `~/.local/share/{internal_org}/{internal_name}/` |
-| `--cache` | Directory | `/var/cache/{internal_org}/{internal_name}/` | `~/.cache/{internal_org}/{internal_name}/` |
-| `--log` | Directory | `/var/log/{internal_org}/{internal_name}/` | `~/.local/log/{internal_org}/{internal_name}/` |
+| `--config` | Directory | `/etc/{internal_org}/{internal_name}/` | `~/.config/{internal_org}/{internal_name}/server/` |
+| `--data` | Directory | `/var/lib/{internal_org}/{internal_name}/` | `~/.local/share/{internal_org}/{internal_name}/server/` |
+| `--cache` | Directory | `/var/cache/{internal_org}/{internal_name}/` | `~/.cache/{internal_org}/{internal_name}/server/` |
+| `--log` | Directory | `/var/log/{internal_org}/{internal_name}/` | `~/.local/log/{internal_org}/{internal_name}/server/` |
 | `--backup` | Directory | `/mnt/Backups/{internal_org}/{internal_name}/` (if writable, else `{data_dir}/backup/`) | `/mnt/Backups/{internal_org}/{internal_name}/` if writable, else `~/.local/share/Backups/{internal_org}/{internal_name}/` |
-| `--pid` | File | `/var/run/{internal_org}/{internal_name}/{internal_name}.pid` | `~/.local/share/{internal_org}/{internal_name}/{internal_name}.pid` |
+| `--pid` | File | `/var/run/{internal_org}/{internal_name}/{internal_name}.pid` | `~/.local/share/{internal_org}/{internal_name}/server/{internal_name}.pid` |
 
 **Note:** `--backup` prefers the system backup dir if writable. Fallback is mode-aware: system mode (started as root) falls back to `{data_dir}/backup/` — never a `$HOME`-derived path; user mode falls back to the user dir. See `get_backup_dir()` in PART 5.
 
@@ -9356,7 +9349,7 @@ PHASE 5: Server startup (actual server start)
 7. Resolve ALL paths ONCE and cache them (CLI flags → env vars → the `data.dir`, `log.dir`, `cache.dir` and `backup.dir` keys of the merged `server.yml`/`server.d/` view, read by the early peek, which opens the file only after `enforcePrivate` has run on `{config_dir}/server.yml`, `{config_dir}/server.d/` and every drop-in in it (`{config_dir}` comes from the flags, the environment and the context defaults, never from the file; a wrong mode is fixed, and a path that is neither private nor fixable stops the start with exit `78`, "Private path enforcement"), and nothing else of the file → context-based defaults):
    ├─ Mode (system vs user) = EUID at start; locked for process lifetime
    ├─ {config_dir}  (/etc/... or ~/.config/...)
-   ├─ {data_dir}    (/var/lib/... or ~/.local/share/...)
+   ├─ {data_dir}    (/var/lib/... or ~/.local/share/.../server/)
    ├─ {cache_dir}   (/var/cache/... or ~/.cache/...)
    ├─ {log_dir}     (/var/log/... or ~/.local/log/...)
    ├─ {backup_dir}  (see PART 5 get_backup_dir - /mnt/Backups/... if writable, else {data_dir}/backup/ in system mode)
@@ -9404,10 +9397,10 @@ PHASE 5: Server startup (actual server start)
    j. Verify, as the service user, that {backup_dir} accepts a write (create and remove a probe file). A failure logs ONE error naming the path, its owner and mode and the service user, and the server still starts; the backup task then reports backup.failed with the same detail. It NEVER falls back silently to another directory, because existing backups would be orphaned
 
 9. IF `--server user` (the default, root included) - setup user directories:
-   ├─ Create {config_dir} (~/.config/{internal_org}/{internal_name}/)
-   ├─ Create {data_dir} (~/.local/share/{internal_org}/{internal_name}/) with the subdirectories of step 8b
-   ├─ Create {cache_dir} (~/.cache/{internal_org}/{internal_name}/) and {cache_dir}/tmp/
-   ├─ Create {log_dir} (~/.local/log/{internal_org}/{internal_name}/)
+   ├─ Create {config_dir} (~/.config/{internal_org}/{internal_name}/server/)
+   ├─ Create {data_dir} (~/.local/share/{internal_org}/{internal_name}/server/) with the subdirectories of step 8b
+   ├─ Create {cache_dir} (~/.cache/{internal_org}/{internal_name}/server/) and {cache_dir}/tmp/
+   ├─ Create {log_dir} (~/.local/log/{internal_org}/{internal_name}/server/)
    ├─ Create {backup_dir} (system backup dir if writable, else ~/.local/share/Backups/{internal_org}/{internal_name}/ — PART 8 GetBackupDir)
    ├─ Set permissions on EVERY start, recursively except {backup_dir} (only the directory itself): 0700 dirs and 0600 files (user-only access); nothing is group- or world-writable
    ├─ Daemonize (manual start only; skipped for `--service start` and containers): when `--daemon` was not given, read ONLY `server.daemonize` from the merged config view (same peek rules as step 8e: read-only, a missing or unparsable value means false) and, when daemonizing, re-execute as in step 8e2 and exit the parent before step 10
@@ -10655,7 +10648,7 @@ CREATE INDEX IF NOT EXISTS idx_api_tokens_active   ON api_tokens(revoked_at) WHE
 | **Operator (admin) token** `adm_` (`server.token`) | `secrets.yml` (auto-generated on first run) | Global — all resources | Operator actions: delete any resource, enforce TOS, revoke tokens |
 | **Owner primary token** `own_` | Created with an anonymous owner, on first resource creation or explicit issuance | Every resource belonging to that owner | Never expires; manages linked tokens and owner-scoped settings |
 | **Linked owner token** `own_` | Created explicitly by the owner on `/server/preferences/tokens` | The same owner's resources, within its `read` or `read-write` scope | Automation; can be individually revoked or expired, cannot manage tokens or restore an owner session |
-| **System user token** (`sys_`) | Generated on a user's first run, written to `{user_config_dir}/user.token` | One OS user's context only | Per-user web/API access; never operator scope |
+| **System user token** (`sys_`) | Generated on a user's first run, written to `{cli_config_dir}/user.token` | One OS user's context only | Per-user web/API access; never operator scope |
 
 Clients send any of them as (the prefix tells which kind):
 ```
@@ -10675,7 +10668,7 @@ Authorization: Bearer own_xxxxxxxxxxxxxxxxxxxx   (owner)
 |--------|--------|----------|-------|-------|
 | `adm_` | Server admin | The OPERATOR token `server.token`, kept in `secrets.yml` (never in the database) | Printed once, to the console, at first start ("First-start disclosure") | The operator token IS the admin token, and the system owner's primary token ("Operator token as owner"): this project has no admin accounts, so it is the only `adm_` token. It works without the database, so it also authorizes `/debug/*`, `--maintenance` confirmations and secret rotation |
 | `own_` | Owner (primary or linked) | `api_tokens` table, resolved through `owner_id` | Recoverable only through an explicit reveal action; masked by default | A primary owns the identity and never expires; linked tokens share its owner and obey their own scope and expiry |
-| `sys_` | System user | `system_users` table (hash only); raw token in `{user_config_dir}/user.token` | Once, at the user's first run | One OS user's context only, never operator scope ("Per-System-User Tokens") |
+| `sys_` | System user | `system_users` table (hash only); raw token in `{cli_config_dir}/user.token` | Once, at the user's first run | One OS user's context only, never operator scope ("Per-System-User Tokens") |
 | `mtr_` | Metrics scraper | `metrics.{prometheus,grafana}.token` or `metrics.loki.token.pull` in `secrets.yml` | Read from the file | `GET /server/metrics` and `GET /server/metrics/{service}` for the token's matching service only |
 
 **Not bearer credentials:** `sec_{16 hex}` report tracking ids (an identifier, not a secret), the rotating `{security_id}`, the contact `form_token` and `review_token`, the `owner_token` cookie (it carries an owner token and is only a transport), and one-shot link tokens in emailed links ("Auth Token Presentation").
@@ -10768,11 +10761,11 @@ Restore accepts only an active primary token (an owner's `own_` primary, or `ser
 | Aspect | Rule |
 |---|---|
 | Format | `sys_` + 32 random base62 characters (distinct from the `adm_` operator and `own_` owner tokens) |
-| Generation | On a user's first run of any persona, generate the token and write it raw to `{user_config_dir}/user.token` (0600, owned by that user) |
+| Generation | On a user's first run of any persona, generate the token and write it raw to `{cli_config_dir}/user.token` (0600, owned by that user) |
 | Server-side storage | Only `SHA-256(token)` is stored, in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`) — the raw token is never stored server-side and never logged. In System Service Mode the hash and status that authenticate a session are kept by the broker in its own root-owned 0600 file, and `system_users` mirrors them for records and the admin view |
 | Enrollment | `token.set` on `{internal_name}_server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "`{internal_name}_server.sock` Security") — the server process never reads user home directories |
 | Web login | The user presents the token (Bearer header, or login form → session cookie); hash lookup maps it to its `system_users` row and the web session is scoped to that OS user's instances, preferences, and resources |
-| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately; the session's relay sends `token.set` and rewrites `user.token`, since the web server cannot write the store) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `{internal_name}_server.sock`, rewrites the `{user_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
+| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately; the session's relay sends `token.set` and rewrites `user.token`, since the web server cannot write the store) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `{internal_name}_server.sock`, rewrites the `{cli_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
 | Scope | Never operator-scope — a `sys_` token grants access to its own user's context only; `server.token` remains the sole operator credential |
 | Per-user records | Every project table that holds a system user's records carries `username TEXT NOT NULL REFERENCES system_users(username) ON DELETE CASCADE` and an index on it (the database connection enforces foreign keys). The rule is mechanical: `data export --user` and `data delete --user` find those tables from the schema's foreign keys, so no table is ever listed, in IDEA.md or anywhere else. The one exception is a table that must be kept for a legal or contractual reason: IDEA.md declares it (name and reason), it carries `username` without the foreign key, and `data delete` replaces the value with the anonymized id |
 | Relation to accounts | There is no application-level account system in HYBRID (PART 2) — system user accounts ARE the accounts, and `sys_` tokens are the only per-user credential. In System Service Mode the shared listener resolves every request's `sys_` token to its system user before touching any socket (PART 4 → "System Service Mode") |
@@ -12051,7 +12044,7 @@ pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
 
 Everything a user can do with their instances (list, switch, create, close, and the project's own actions) works in all three and in the web UI. A command that needs a running instance which does not exist exits `69` with the reason on stderr.
 
-Per-user interface preferences live in `cli.yml` in that user's config directory (0600), created on first use with the defaults below. It never holds a server address or a token.
+Per-user interface preferences live in `cli.yml` in that user's config directory (0600), created on first use with the defaults below. It never holds a server address or a token. An administrator can set defaults for all users in the read-only global file ("Server and CLI Directories").
 
 ### Modes
 
@@ -13177,12 +13170,14 @@ When launched with no arguments in an interactive terminal:
 | `tui.theme` | `dark` | - | - | `dark`, `light` or `system`; `system` follows the terminal's background by the `COLORFGBG` rule ("System Theme Detection") and an invalid value uses `dark`; the one theme key, there is no `theme.mode` |
 | `display.mode` | `auto` | - | - | `auto`, `gui` or `tui`; config only, no flag ("CLI Display Mode Hierarchy") |
 | `log.level` | `warn` | - | - | `debug`, `info`, `warn` or `error` |
-| `log.file` | `""` | - | - | Log file; empty is `{log_dir}/cli.log` |
+| `log.file` | `""` | - | - | Log file; empty is `{cli_log_dir}/cli.log` |
 | `log.rotate` | `weekly,50MB` | - | - | Rotation policy, the server's default for every non-access log |
 | `log.keep` | `none` | - | - | Rotated files kept |
+| `log.compress` | `false` | - | - | Compress rotated files (only useful when `log.keep` is not `none`) |
 | `debug` | `false` | `--debug` | `{PROJECT_NAME}_DEBUG` | Debug output |
 | `defaults.lang` | `auto` | `--lang` | - | Output language; `auto` detects it from `LANG` |
 | `defaults.{flag}` | per flag | the project flag of that name | - | The default of a project-specific flag (`defaults.public`, `defaults.expire`, `defaults.limit`); a project adds one row per flag |
+| `web.pref.{key}` | per key | - | - | A preference of the signed-in web UI that no flag covers (PART 16 "Client-Side Preferences") |
 
 **Rules for this table:**
 - A key without a flag has no flag, and a key without an environment variable has none: the environment table in "cli.yml Configuration" is the complete list.
@@ -13229,12 +13224,14 @@ display:
 log:
   # debug, info, warn, error (match server default)
   level: warn
-  # Log file path (empty = {log_dir}/cli.log); an absolute path may be outside {log_dir} when its parent exists and is writable
+  # Log file path (empty = {cli_log_dir}/cli.log); an absolute path may be outside {cli_log_dir} when its parent exists and is writable
   file: ""
   # Rotation (the server's default for every non-access log, PART 17)
   rotate: weekly,50MB
   # Rotated files to keep (the server's default)
   keep: none
+  # Compress rotated files (only useful when keep is not none)
+  compress: false
 
 # Debug
 # Enable debug mode (same as --debug)
@@ -16478,7 +16475,7 @@ CREATE TABLE IF NOT EXISTS security_pgp_key_metadata (
 |-----|---------|----------------|-------------------|
 | `access.log` | HTTP requests | `apache` | `apache`, `nginx`, `json`, `custom` (the format string and variables below) |
 | `server.log` | Application events | `text` | `text`, `json` |
-| `error.log` | Error messages | `text` | `text`, `json` |
+| `error.log` | Web server and application errors | `nginx` | `nginx`, `text`, `json` |
 | `audit.log` | Security events | `json` | `json` only (must be machine-parseable) |
 | `security.log` | Security/auth events | `fail2ban` | `fail2ban`, `syslog`, `cef`, `json`, `text` |
 | `debug.log` | Debug (dev mode) | `text` | `text`, `json` |
@@ -16519,6 +16516,11 @@ Successful health-check requests are excluded from EVERY request log output (`ac
 | `json` | Structured JSON | `{"ip":"127.0.0.1","time":"2024-10-10T13:55:36Z","method":"GET","path":"/api/{api_version}/server/healthz","status":200,"size":2326,"ua":"curl/7.64.1","request_id":"7b0c5a1e-2f4d-4c8a-9a51-3d6f1e8b2c47"}` |
 
 **Request ID in every access entry.** Every access format carries the request ID of "Request ID Handling" (the `X-Request-ID` value): the `apache` and `nginx` formats append it as one final double-quoted field (a parser of the standard format that ignores trailing fields keeps working), `json` has the key `request_id`, and `custom` has `{request_id}`; a `custom` format that does not contain `{request_id}` has ` request_id={request_id}` appended by the server, so no access entry is ever without it.
+
+**Error Log Format (`nginx`, default):** the nginx `error_log` line, so tools that read nginx error logs read it unchanged. The `client` to `request_id` fields are present only for errors raised by a request.
+```
+2024/10/10 13:55:36 [error] {pid}#0: upstream timeout, client: 192.168.1.100, server: {fqdn}, request: "GET /api/{api_version}/server/healthz HTTP/1.1", host: "{fqdn}", request_id: "7b0c5a1e-2f4d-4c8a-9a51-3d6f1e8b2c47"
+```
 
 **Security Log Formats:**
 | Format | Description | Use Case |
@@ -16650,8 +16652,8 @@ log:
     type: text
 
   error:
-    # Format: text, json
-    type: text
+    # Format: nginx, text, json
+    type: nginx
 
   audit:
     enabled: true
@@ -26872,6 +26874,8 @@ async function clearClientData() {
 | `ccpa_opt_out` | `true` | unset |
 | `{project_name}_build` | running build stamp `{project_version}-{short_commit}` | set on first HTML response — drives the PART 9 version-change purge |
 
+**Signed-in web sessions use `cli.yml`, not preference cookies.** After token login the web UI is another GUI of that user: it reads and writes the same `{cli_config_dir}/cli.yml` as CLI, TUI and GUI, through the user's relay (directly in user scope). `theme` is `tui.theme` (`auto` is `system`), `lang` is `defaults.lang`, and each `{project_name}_pref_{key}` is `defaults.{flag}` when a flag of that name exists, else `web.pref.{key}`. Save and Import write those keys, the consent gate (rule 18) does not apply to them, and the server stores no copy. The cookie rules below apply to pages shown before login, to `cookie_consent` and `ccpa_opt_out`, and to browser-only state such as window layout.
+
 **This page must be editable, not read-only:** every cookie above except `{project_name}_build` needs a control on `/server/preferences` that the visitor can act on directly — a theme selector, a language selector, cookie-consent category toggles (reachable here, not only from the first-visit banner), a CCPA opt-out toggle, and a control for every app-specific `{project_name}_pref_*` setting below. Rendering the current values as plain text with no way to change them turns a preferences page into a status page — the entire point of this page is letting the guest change these settings in place. The page layout, buttons and save behavior are fixed by rules 13–17 of the sync contract below. `{project_name}_build` is the one exemption from the control requirement: it is an automatic, device-local cache-purge stamp set by the server on the first HTML response — it has no control, is never exported or imported, and is removed only by Reset.
 
 **App-specific guest preferences:** the table above is the base set every project needs; a project adds its own guest-scoped preferences as further cookies of the same kind, recorded in IDEA.md `## Business logic` → `### Product scope & non-goals` and never as new rows in this `AI.md` table (a project whose table lacks its `{project_name}_pref_*` cookies is correct, not incomplete): settings a visitor can adjust without an account (default view mode, results-per-page, sort order, syntax-highlighting theme, unit system, etc.). Name them `{project_name}_pref_{key}`, document each one (exact name, allowed values, default, export/import behavior) in IDEA.md `## Business logic` → `### Product scope & non-goals` — `AI.md` is read-only, so the base table above is never edited, and hold them to the same rules as `theme`/`lang`: cookie-only, read per request, never persisted server-side. They belong in this guest-scoped cookie set precisely because no login is involved — once a setting must be tied to an identity (available cross-device without an export code, or gated per-user), it belongs in the authenticated per-account preferences table instead (the optional Multi-User `user_preferences` table, if implemented), never here.
@@ -31792,7 +31796,7 @@ curl -H "Accept: application/xml" https://jokes.example.com/api/v1/joke</code></
 |--------|---------|---------|
 | `#overview` | What this is | One short paragraph: this application is an MCP server over Streamable HTTP (remote only); every API operation the project defines, authenticated create, read, update and delete included, is available to an assistant as a tool, except the cookie-bound preferences routes, token management and issuance, and the setup routes (never tools); every request carries a token, and the token decides which ones it sees |
 | `#endpoint` | Endpoint | The full MCP URL resolved for this request (PART 8 → "Resolution Order", never hardcoded) with the two aliases (`/api/mcp`, `/mcp`) and a copy control; the URL text uses CSS `user-select: all` so it works without JS |
-| `#authentication` | Authentication | Requests authenticate with `Authorization: Bearer {token}` — the same tokens as the REST API, no MCP-specific token. A token is required for every MCP request and there is no anonymous MCP access (the REST API itself works without one). Use the signed-in user's own `sys_` token (`{user_config_dir}/user.token`) for that OS user's context, or an owner primary/linked token for the owner's resources within its scope. Never hand the operator token (`server.token`) to an MCP client. |
+| `#authentication` | Authentication | Requests authenticate with `Authorization: Bearer {token}` — the same tokens as the REST API, no MCP-specific token. A token is required for every MCP request and there is no anonymous MCP access (the REST API itself works without one). Use the signed-in user's own `sys_` token (`{cli_config_dir}/user.token`) for that OS user's context, or an owner primary/linked token for the owner's resources within its scope. Never hand the operator token (`server.token`) to an MCP client. |
 | `#connect` | Connect a client | Copy-paste snippets using the resolved URL and the project name: a Claude Code command (`claude mcp add --transport http {project_name} {url} --header "Authorization: Bearer $MCP_TOKEN"`), a generic JSON client config (`mcpServers` with `type`, `url`, `headers`), and a `curl` `tools/list` request that verifies the connection (the endpoint has no `initialize` handshake: the request carries the Bearer token, `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method: tools/list`, built exactly as "MCP Endpoint" defines). The token is the only value the page cannot know, so it appears as the shell variable `$MCP_TOKEN` — no other placeholders |
 | `#tools` | Tools | The live tool list a standard, non-operator token sees (name and description from the same registry that backs `tools/list`) — never hand-written. When the operator token sees more tools, say so |
 | `#limits` | Behavior and limits | `POST` only; no sessions; the same rate limits and audit as the API; `Origin` validated; the supported MCP protocol versions |
