@@ -302,6 +302,8 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-30; PART 3
 
 Every rule in this document is mandatory unless `SPEC.md` explicitly overrides it for `{project_name}` (`IDEA.md` never overrides a rule; it states the WHAT). "Guideline," "suggestion," and "best practice" language elsewhere in this file does not weaken a rule marked CRITICAL — those are hard requirements.
 
+**If a requirement is clear but seems suboptimal, follow it and flag the concern for review. If it remains ambiguous or contradictory after reading its owning PART and applicable IDEA.md/SPEC.md sections, follow "If the Spec Seems Wrong": stop the affected work, tell the user what conflicts and ask how to proceed. Never invent an interpretation or silently deviate.**
+
 ### CRITICAL: Align the Form, Keep the Function
 
 **Bringing a project in line with this spec changes HOW a feature is built, never WHAT it does.**
@@ -372,10 +374,10 @@ All paths in this document are relative to `{project_dir}` (the git repository r
 
 This specification defines **one Rust application** with a single set of shared core business logic and multiple presentation/operation layers:
 
-- A native **GUI/TUI/CLI** application surface (per PART 2's Application Model and PART 4's Runtime Mode Selection), and
-- A **full server** — frontend (web UI) and backend (JSON API) together, never referred to as an "API server" or "API-only service" — that this same binary can run.
+- Native **CLI/TUI** surfaces in the default static binary and a separate optional **GUI** artifact when IDEA.md declares GUI (per PART 2's Application Model and PART 4's Runtime Mode Selection), and
+- A **full server** — frontend (web UI) and backend (JSON API) together, never referred to as an "API server" or "API-only service" — that both artifacts can run.
 
-Single-process, single binary. Where APPLICATION-style specifications state the app "does not host any [remote services]," that statement does NOT apply to HYBRID projects: a HYBRID binary explicitly DOES host a full server (see PART 2). What still holds unmodified: there is exactly one binary, one build, one release artifact per platform — never a split "client binary" + "server binary" pair unless `IDEA.md` explicitly says otherwise.
+One product uses one shared core and runs as one process. The default static binary contains the CLI/TUI surfaces declared in IDEA.md and the full server. When IDEA.md declares a GUI, the optional GUI artifact is a separate build of the same product and also contains the full server; it is not a split client/server product. Both artifacts use the same CI pipeline.
 
 ### CRITICAL: No Host Toolchain or Binary Execution
 
@@ -399,13 +401,13 @@ This project's source code is **exclusively Rust** — application, library, ser
 - No C, C++, Objective-C, Swift, Go, Python, JavaScript, TypeScript, or shell-script source files contribute to the produced binary. The one exception is the web UI's browser assets (`app.js`, the service worker and the declared feature scripts): they are embedded as data and run in the browser, never as part of the binary
 - `build.rs`, `xtask/`, and any task automation are written in Rust — not Make, not Bash, not Python
 - Small `docker/rootfs/usr/local/bin/entrypoint.sh` and `docker/` shell helpers are tolerated because they orchestrate the container, not the application; they MUST NOT contain application or server logic
-- Third-party crates that internally vendor C code (e.g., compression, crypto, SQLite, GUI) are allowed only when (a) no pure-Rust equivalent is viable, (b) the C code is statically linked into the final binary, (c) it does NOT require a system C lib at runtime (no `*-sys`-style dynamic linkage to system-installed `.so`/`.dylib`/`.dll`), and (d) the dependency is documented in `IDEA.md` and `LICENSE.md`. `aws-lc-rs` (the `rustls` crypto provider) is pre-granted this exception (small, audited, ubiquitous); `ring` is deprecated by `rustls`, has no ML-KEM and is not used (`cargo tree -i ring` prints nothing) — still requires LICENSE.md attribution but no per-project IDEA.md write-up. Larger vendored-C dependencies (e.g. `rusqlite` with `bundled`) remain a per-project IDEA.md exception
+- Third-party crates that internally vendor C code (e.g., compression, crypto, SQLite, GUI) are allowed only when (a) no pure-Rust equivalent is viable, (b) the C code is statically linked into the final binary, (c) it does NOT require a system C lib at runtime (no `*-sys`-style dynamic linkage to system-installed `.so`/`.dylib`/`.dll`), and (d) the dependency is documented in `IDEA.md` and `LICENSE.md`. `aws-lc-rs` (the `rustls` crypto provider) and SQLx bundled SQLite (the required local SQLite driver in PART 6 → "SQLite Driver") are pre-granted exceptions; both still require LICENSE.md attribution and neither needs a per-project IDEA.md exception. `ring` is deprecated by `rustls`, has no ML-KEM and is not used (`cargo tree -i ring` prints nothing) — still requires LICENSE.md attribution but no per-project IDEA.md write-up. Other vendored-C dependencies remain per-project IDEA.md exceptions
 - **Prefer pure-Rust crates whenever a viable one exists** — this is what makes the single-static-binary rule and cross-platform GUI/server (Windows / macOS / Linux / BSD) achievable in practice; every `*-sys` crate dragged in becomes a portability and build-system tax. See PART 6 → "Pure-Rust Library Stack" for the recommended crate-by-capability list
 - Never introduce a build that requires a system C/C++ toolchain on the user's machine — the project Docker image is the only required build environment
 
 ### CRITICAL: Single Static Binary
 
-The deliverable for each supported target is **one statically linked binary** that runs without external runtime dependencies beyond the kernel and (where applicable) display server sockets — and that single binary contains the full server (frontend + backend) as well as the GUI/TUI/CLI application layers.
+The required deliverable for each supported target is **one statically linked default binary** that runs without external runtime dependencies beyond the kernel and contains the full server (frontend + backend) and the declared CLI/TUI application layers. When IDEA.md declares a GUI, the separate GUI artifact in "GUI Build Separation" is an additional build of the same product and also contains the full server.
 
 **Required build outputs per target:**
 
@@ -430,7 +432,7 @@ The deliverable for each supported target is **one statically linked binary** th
 
 ### CRITICAL: Self-Contained Assets (with a Scoped Runtime-Data Exception)
 
-Core application assets — UI templates, static web assets, fonts, icons, themes, JSON schemas, i18n locale files, default config — are embedded at build time via `include_bytes!`, `include_str!`, or `rust-embed`. A new install on an air-gapped machine MUST work end-to-end (native UI AND server mode) with only the binary present: no CDN or network fetch is required to render a page, start the server, or use the CLI/TUI/GUI. The `assets/` directory in the repo is a build-time source tree for embedding, not a runtime install target.
+Core application assets — UI templates, static web assets, fonts, icons, themes, JSON schemas, i18n locale files, default config — are embedded at build time via `include_bytes!`, `include_str!`, or `rust-embed`. A new install on an air-gapped machine MUST work end-to-end (native UI AND server mode) with the default static binary present, plus the separate GUI artifact when IDEA.md declares GUI: no CDN or network fetch is required to render a page, start the server, or use the CLI/TUI/GUI. The `assets/` directory in the repo is a build-time source tree for embedding, not a runtime install target.
 
 **Scoped exception — operational security/threat-intelligence data:** GeoIP databases, IP/domain blocklists, CVE feeds, and vulnerability-scanner databases (e.g., Trivy DB) are explicitly NOT embedded and NOT required for first-run functionality. They are externally sourced, frequently changing datasets downloaded on first run and kept current by the built-in scheduler (see PART 17 and PART 18). This is not a violation of the self-contained-assets rule: GeoIP remains always active, but country lookup is unavailable until its dataset is fetched; other threat-intelligence checks report unavailable or degraded until their data is available. The air-gapped guarantee applies to *core product function*, not to live threat intelligence. Document any such exception in `IDEA.md` under a "Runtime Data Sources" note.
 
@@ -1395,14 +1397,14 @@ For linked or copied code dependencies, follow "Licensing Policy"; AGPL integrat
 
 # PART 2: APPLICATION & SERVER MODEL
 
-This is the most important reconciliation in the HYBRID specification: the project is not "an app that happens to also serve HTTP," and it is not "a server that happens to also have a CLI." It is one Rust binary, one set of shared core logic, with two coexisting operational personas.
+This is the most important reconciliation in the HYBRID specification: the project is not "an app that happens to also serve HTTP," and it is not "a server that happens to also have a CLI." It is one Rust product with one set of shared core logic and two coexisting operational personas. The default static binary contains CLI/TUI plus the server; a declared GUI is a separate artifact of the same product.
 
 ## Product Model
 
-`{project_name}` ships as a single statically linked Rust binary that is simultaneously:
+`{project_name}` ships with a default statically linked Rust binary that contains the declared CLI/TUI surfaces and can run the full server. When IDEA.md declares a GUI, a separate GUI artifact built from the same code can run the same full server:
 
-1. **A native application** — GUI, TUI, and/or CLI presentation layers over the project's core logic, exactly as described by the application model (this section) and selected at runtime per PART 4's Runtime Mode Selection rules; and
-2. **A full server** — frontend (web UI) and backend (JSON API under `/api/{api_version}/...`) together, sharing the same config, auth, database, and business logic as the native application. Never call this persona "an API server" or "an API" in isolation — it is "the server," and it always includes both the web frontend and the API backend (PART 0 § Full Web Application Architecture).
+1. **A native application** — the declared CLI/TUI presentation layers in the default static binary, plus the GUI in the separate optional GUI artifact when IDEA.md declares it; all use the project's shared core logic and PART 4's Runtime Mode Selection rules; and
+2. **A full server** — frontend (web UI) and backend (JSON API under `/api/{api_version}/...`) together, sharing the same config, auth, database, and business logic as the native application. Both artifacts can run this server. Never call this persona "an API server" or "an API" in isolation — it is "the server," and it always includes both the web frontend and the API backend (PART 0 § Full Web Application Architecture).
 
 Both personas may make outbound network calls to remote services they consume (as an application would); the server persona additionally *hosts* — it accepts inbound connections and serves both browsers and API clients.
 
@@ -1414,7 +1416,7 @@ Both personas may make outbound network calls to remote services they consume (a
 
 ## How the Two Personas Coexist
 
-They are the same binary and the same compiled `internal`/`src` package tree — not a client binary and a server binary shipped separately. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
+They use the same compiled `internal`/`src` package tree — not separate client and server products. The default static artifact contains CLI/TUI plus the full server; the optional GUI artifact contains the GUI plus that same server. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
 - **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `{internal_name}_server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
 - **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system|agent}` chooses the server (PART 4 → "`--server {user|system|agent}`").
@@ -1514,7 +1516,7 @@ Distribution artifact names follow the schema:
 
 **Other rules:** local (in-tree) primary binary name is `{project_name}` with no platform/arch suffix during development. Helper binaries use `{project_name}-{tool}` in-tree and `{project_name}-{tool}-{platform}-{arch}{.ext}` for distribution. Release checksums are published as combined `sha256.txt` / `sha512.txt` manifests covering every other published asset, not one file per artifact; neither manifest includes itself or the other manifest (see PART 24 → "Release Integrity").
 
-**Single-binary rule:** the default user experience is "download one file, run it" — whether that run resolves to a desktop app or a running server (PART 4). The primary binary MUST be self-sufficient (PART 0 → "Self-Contained Assets"). Helper binaries are not a substitute for putting features into the primary binary; if a feature can live behind a CLI subcommand of the primary binary or the dedicated client, it MUST.
+**Single-binary rule:** the default user experience is "download one file, run it" — whether that run resolves to a CLI/TUI application or a running server (PART 4). The default static binary MUST be self-sufficient (PART 0 → "Self-Contained Assets"). When IDEA.md declares GUI, its separate GUI artifact is an additional self-contained build of the same product. Helper binaries are not a substitute for putting features into the default binary or declared GUI artifact; if a feature can live behind a CLI subcommand of the default binary or the dedicated client, it MUST.
 
 ## GUI/TUI/CLI Capability Rule
 
@@ -1704,7 +1706,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 
 **The root project directory is**: `./` (relative paths shown below - can be located anywhere on your system)
 
-**The binary is a single static Rust build that is both a native application (GUI/TUI/CLI) and a full server (frontend+backend). `src/` therefore holds native-app entry points and server modules side by side — they compile into ONE binary, never separate crates shipped independently.**
+**The default static Rust build contains the declared CLI/TUI surfaces and the full server (frontend+backend). When IDEA.md declares GUI, a separate GUI artifact is built from the same source tree and contains the GUI and full server. `src/` holds native-app entry points and server modules side by side; this is one product with a shared core, never separate client and server products.**
 
 ```
 ./                          # Root project directory (git top-level)
@@ -1791,7 +1793,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 ├── .cargo/
 │   ├── config.toml         # static-linking rustflags per target
 │   └── release-paths.toml   # release-only source path remapping
-├── src/                     # All source files — native-app UI and server modules coexist in one binary
+├── src/                     # Shared source tree for default static and optional GUI artifacts
 │   ├── main.rs               # single entrypoint: dispatches to gui/tui/cli/server per PART 4 mode selection
 │   ├── app/                  # shared application/domain logic used by every mode
 │   ├── ui/                   # native-app front ends
@@ -2217,7 +2219,7 @@ edition = "2024"
 
 | Database | Library | Driver Name | Config Aliases | Notes |
 |----------|---------|-------------|----------------|-------|
-| **SQLite** | `sqlx` with `sqlite` feature | `sqlite` | `sqlite`, `sqlite2`, `sqlite3` | Pure Rust via bundled SQLite |
+| **SQLite** | `sqlx` with `sqlite` feature | `sqlite` | `sqlite`, `sqlite2`, `sqlite3` | Statically bundled SQLite C; no system SQLite required (the PART 0 exception) |
 | **libSQL** | Hrana over HTTP (`reqwest`) | `libsql` | `libsql`, `turso` | Remote only (Turso/sqld) |
 
 **Driver Name vs Config Aliases:** The "Driver Name" column shows what the connection config expects. The "Config Aliases" column shows what users can put in config files - these get normalized to the actual driver name internally. Users should use the friendly aliases (`sqlite`, `libsql`) in configs.
@@ -2260,7 +2262,7 @@ The cache backends are exactly the `cache.type` values (`none`, `memory`, `valke
 
 ### SQLite Driver
 
-**MUST use `sqlx` with `sqlite` feature. NEVER use `libsqlite3-sys` requiring system SQLite.**
+**MUST use `sqlx` with the `sqlite` feature. Its bundled SQLite C is the pre-granted PART 0 exception and must be attributed in `LICENSE.md`. NEVER use a system SQLite library or a different SQLite driver.**
 
 | Driver | System Dep Required | Use |
 |--------|---------------------|-----|
@@ -2268,7 +2270,7 @@ The cache backends are exactly the `cache.type` values (`none`, `memory`, `valke
 | raw `libsqlite3-sys` | YES | **NEVER USE** |
 
 **Why `sqlx` with bundled SQLite?**
-- Pure Rust-compatible implementation - no system SQLite needed
+- The SQLite C library is statically bundled; no system SQLite is needed at build or runtime
 - Works for static binaries
 - Cross-compilation works without toolchain setup
 - Same SQLite functionality, with async support
@@ -2774,10 +2776,11 @@ Before proceeding, confirm you understand:
 **Override priority is:**
 A service manager always runs headless ("Headless"); nothing overrides that. Otherwise:
 
-1. `display.mode` in `cli.yml` (`auto`, `gui` or `tui`; the global file, then the user's; "CLI Display Mode Hierarchy")
-2. automatic detection using the priority above
+1. An explicit `--server {user|system|agent}` selects the server persona
+2. `display.mode` in `cli.yml` (`auto`, `gui` or `tui`; the global file, then the user's; "CLI Display Mode Hierarchy")
+3. automatic detection using the priority above
 
-There is no UI flag, subcommand or environment variable ("Automatic Mode Detection"), and `server.yml` has no UI setting. A command, piped output or a machine-readable flag gives CLI by detection.
+There are no GUI/TUI-specific flags, subcommands or environment variables; `--server` is the explicit server-persona selector. `--mode`, `MODE` and `server.mode` select only `production`, `development` or `debug`, never a UI or server persona. A command, piped output or a machine-readable flag gives CLI by detection when server selection does not apply.
 
 ## Smart Detect Rules
 
@@ -2843,6 +2846,8 @@ CLI is the **required** fallback and the default for non-interactive work.
 
 ## Reference Detection Logic
 
+Server-persona selection has three inputs: an explicit `--server {user|system|agent}` CLI flag, launch by a detected service manager, or headless detection (no TTY, no display and no command). There is no server-persona environment variable or config key. The separate application mode uses `--mode` / `MODE` or `server.mode` and only selects `production`, `development` or `debug`; it never selects the server persona.
+
 ```rust
 pub enum UiMode {
     Gui,
@@ -2852,9 +2857,9 @@ pub enum UiMode {
     Server
 }
 
-pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
-    // A service manager always runs headless; display.mode never overrides it
-    if env.explicit_server_mode() || caps.launched_by_service_manager {
+pub fn detect_ui_mode(explicit_server_flag: bool, env: &Env, caps: &Capabilities) -> UiMode {
+    // The flag value comes only from a parsed --server CLI option.
+    if explicit_server_flag || caps.launched_by_service_manager {
         return UiMode::Server;
     }
 
@@ -3087,6 +3092,8 @@ ON --service --disable:
 ```
 
 ## Service Help Output
+
+The output blocks in this section are the English default-locale renderings. At runtime, every human-readable heading, description, status label and explanatory phrase in service, maintenance, shell and update help is resolved through the `cli.*` translation keys in PART 31. Command syntax, flags, subcommands, paths, configuration keys and exit codes stay literal.
 
 ```bash
 $ {project_name} --service --help
@@ -3734,7 +3741,38 @@ Two kinds of socket, with two jobs:
 | Access | Accepts its owner only, checked by peer credential. Root and the service are refused like anyone else |
 | Methods | `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`, `instance.close`, plus the project's own, each under its own prefix; output arrives as `instance.output` notifications |
 
-Every socket speaks JSON-RPC 2.0, one message per line (UTF-8, newline-delimited; at most 1 MiB a message on `{name}.sock`). It is not HTTP and is separate from the web API.
+Every socket speaks JSON-RPC 2.0 protocol version `1`, one object per line (UTF-8, newline-delimited; at most 1 MiB per message on `{name}.sock`). Batch arrays are rejected. Request IDs are non-empty strings, `params` is always an object, and every method validates a closed field list. This is not HTTP and is separate from the web API.
+
+#### Instance Socket Protocol, Version 1
+
+The local socket and the Agent Channel use the same versioned method schemas. A TUI/CLI surface and its relay use the local socket; an agent forwards the same messages as WebSocket text frames. The browser's server API remains HTTP and never speaks this socket protocol directly.
+
+| Method | Parameters | Result or notification | Lifecycle |
+|---|---|---|---|
+| `instance.attach` | `{ "name": string, "rows": integer, "cols": integer }`; dimensions are `1`–`1000` | `{ "stream_id": string, "rows": integer, "cols": integer }` | Creates an attachment to a live instance. Each attachment has its own stream ID; output is sent to every attached stream, and input from attached streams is processed in receive order |
+| `instance.input` | `{ "name": string, "stream_id": string, "data": string }`; `data` is standard base64 for up to 48 KiB of raw terminal bytes | `{ "accepted_bytes": integer }` | Writes decoded bytes to the instance PTY; empty data is a no-op |
+| `instance.resize` | `{ "name": string, "stream_id": string, "rows": integer, "cols": integer }`; dimensions are `1`–`1000` | `{ "rows": integer, "cols": integer }` | Resizes the instance PTY and reports its effective size |
+| `instance.detach` | `{ "name": string, "stream_id": string }` | `{ "detached": true }` | Ends only that attachment; the instance keeps running. A dropped local or WebSocket connection detaches its streams |
+| `instance.close` | `{ "name": string }` | `{ "closed": true }` | Ends the instance and all its streams; the socket registration is removed after the instance exits |
+| `instance.output` | Notification params: `{ "name": string, "stream_id": string, "sequence": integer, "data": string, "eof": boolean }` | Notification, no JSON-RPC response | `data` is standard base64 raw PTY output of at most 48 KiB decoded per notification, `sequence` starts at 1 and increases by one per stream, and the final notification has `eof: true` and empty `data`; it includes `exit_code` when the process exited |
+
+An unknown instance returns JSON-RPC error `-32001`; an unknown or detached stream returns `-32002`; invalid params use `-32602`. Standard JSON-RPC errors retain their standard codes. The 48 KiB decoded input limit keeps the base64 JSON message below the 1 MiB frame limit.
+
+**TUI/CLI example:** attach to `Build` at 80 columns by 24 rows, send the terminal bytes `hello\r\n`, receive output, then detach without stopping the process:
+
+```json
+{"jsonrpc":"2.0","id":"1","method":"instance.attach","params":{"name":"Build","rows":24,"cols":80}}
+{"jsonrpc":"2.0","id":"1","result":{"stream_id":"stream-01","rows":24,"cols":80}}
+{"jsonrpc":"2.0","id":"2","method":"instance.input","params":{"name":"Build","stream_id":"stream-01","data":"aGVsbG8NCg=="}}
+{"jsonrpc":"2.0","id":"2","result":{"accepted_bytes":7}}
+{"jsonrpc":"2.0","method":"instance.output","params":{"name":"Build","stream_id":"stream-01","sequence":1,"data":"SGVsbG8NCg==","eof":false}}
+{"jsonrpc":"2.0","id":"3","method":"instance.resize","params":{"name":"Build","stream_id":"stream-01","rows":40,"cols":120}}
+{"jsonrpc":"2.0","id":"3","result":{"rows":40,"cols":120}}
+{"jsonrpc":"2.0","id":"4","method":"instance.detach","params":{"name":"Build","stream_id":"stream-01"}}
+{"jsonrpc":"2.0","id":"4","result":{"detached":true}}
+```
+
+**GUI example:** GUI actions that are not terminal bytes use the project's IDEA-defined, namespaced JSON-RPC methods on the same socket; `instance.input` is reserved for PTY bytes. A web-only API call remains an HTTP request to `/api/{api_version}/...`.
 
 ### Web UI and the Per-User Relay
 
@@ -3786,10 +3824,22 @@ The channel carries the JSON-RPC messages of the local sockets, one per WebSocke
 | Step | Message |
 |---|---|
 | Open | `GET /api/{api_version}/agents/channel` with the agent token; the central server asks its broker to resolve it |
-| Hello | The agent sends `agent.hello` with `protocol`, `name`, `version` and `os`; an unsupported `protocol` closes the channel with its number named |
-| Inventory | `socket.list`, then a `socket.changed` notification on every change |
-| Work | The central server sends `instance.*` and project methods with the socket `name`; `instance.attach` answers a `stream` id that `instance.input` and `instance.output` carry |
+| Hello | The agent sends JSON-RPC `agent.hello` with `{ "protocol": 1, "name": string, "version": string, "os": string }`; the server answers `{ "accepted": true, "protocol": 1 }`. An unsupported protocol closes the channel and names the received version |
+| Inventory | `socket.list` returns `{ "sockets": [{ "name", "surface", "pid", "title", "version", "protocol", "boot_id", "started_at", "state" }] }`; fields and state values match the socket registry record, scoped to the token's user. Each change sends `socket.changed` with the same complete snapshot in its `params.sockets` field |
+| Work | The central server sends the version 1 `instance.*` and IDEA-defined project methods with `name` in `params`; attach, input, resize, detach, close and output use the schemas in "Instance Socket Protocol, Version 1" |
 | Keepalive | A ping every 30 seconds; the agent reconnects forever (1 s, doubling to 30 s) |
+
+**Agent Channel example:** the agent identifies protocol 1, the central server asks for the socket inventory, and then attaches to a terminal. The `id` on each response matches its request; output is a notification with no `id`.
+
+```json
+{"jsonrpc":"2.0","id":"hello-1","method":"agent.hello","params":{"protocol":1,"name":"build-node","version":"1.2.3","os":"linux/amd64"}}
+{"jsonrpc":"2.0","id":"hello-1","result":{"accepted":true,"protocol":1}}
+{"jsonrpc":"2.0","id":"list-1","method":"socket.list","params":{}}
+{"jsonrpc":"2.0","id":"list-1","result":{"sockets":[{"name":"Build","surface":"tui","pid":412,"title":"Build","version":"1.2.3","protocol":1,"boot_id":"boot-7","started_at":"2026-12-27T14:00:00Z","state":"live"}]}}
+{"jsonrpc":"2.0","id":"attach-1","method":"instance.attach","params":{"name":"Build","rows":24,"cols":80}}
+{"jsonrpc":"2.0","id":"attach-1","result":{"stream_id":"stream-01","rows":24,"cols":80}}
+{"jsonrpc":"2.0","method":"instance.output","params":{"name":"Build","stream_id":"stream-01","sequence":1,"data":"SGVsbG8NCg==","eof":false}}
+```
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
@@ -6613,7 +6663,7 @@ Before proceeding, confirm you understand:
 
 This is the recommended starting point for satisfying common application and server needs with crates that do **not** drag in `*-sys` C dependencies. Pure-Rust crates are what make a single static binary that works on Windows, macOS, Linux, and BSD achievable; every C-linked crate becomes a portability tax across that target matrix.
 
-**Rule:** when a capability below is needed, prefer the pure-Rust option. Only deviate when (a) the pure-Rust option is not viable for the project's actual requirements, AND (b) the deviation is documented per the Rust-Only Application rule (PART 0 → "Rust-Only Application"). Note: PART 0 pre-grants the vendored-C exception for `aws-lc-rs` only — it requires LICENSE.md attribution but no per-project IDEA.md write-up. All other deviations (e.g., `rusqlite + bundled`, `zstd` / `zstd-safe`) require both an IDEA.md exception and LICENSE.md attribution.
+**Rule:** when a capability below is needed, prefer the pure-Rust option. Only deviate when (a) the pure-Rust option is not viable for the project's actual requirements, AND (b) the deviation is documented per the Rust-Only Application rule (PART 0 → "Rust-Only Application"). PART 0 pre-grants `aws-lc-rs` and the SQLx bundled SQLite driver required by "SQLite Driver"; both still require LICENSE.md attribution, but neither needs a per-project IDEA.md exception. Every other vendored-C deviation requires an IDEA.md exception and LICENSE.md attribution.
 
 | Capability | Preferred (pure Rust) | Avoid (drags in C) |
 |------------|-----------------------|--------------------|
@@ -6622,7 +6672,7 @@ This is the recommended starting point for satisfying common application and ser
 | HTTP/web server framework | `axum`, `actix-web` | frameworks that pull `openssl-sys` for TLS |
 | Crypto | `RustCrypto/*` (`sha2`, `aes-gcm`, `ed25519-dalek`, …); `aws-lc-rs` is acceptable (asm + C, statically linked, widely audited); `ring` is deprecated by `rustls` and is not used | system OpenSSL via `openssl-sys` |
 | WebAuthn / passkeys | `webauthn-rs` 0.6 or newer (its crypto is the pure-Rust RustCrypto `crypto-glue`) | `webauthn-rs` 0.5 and older (`webauthn-rs-core` pulls `openssl-sys`, which links `libssl` and `libcrypto` dynamically into the musl binary); vendored OpenSSL is not an accepted exception |
-| Compression | `flate2` with `rust_backend` feature, `miniz_oxide`, `zune-inflate`; for zstd decode, `ruzstd` (pure Rust). For zstd encode there is no pure-Rust option today — `zstd` / `zstd-safe` (vendors C) requires an IDEA.md exception per PART 0 → "Rust-Only Application", same as `rusqlite + bundled` | `flate2` default backend with `libz-sys`, system zlib |
+| Compression | `flate2` with `rust_backend` feature, `miniz_oxide`, `zune-inflate`; for zstd decode, `ruzstd` (pure Rust). For zstd encode there is no pure-Rust option today — `zstd` / `zstd-safe` (vendors C) requires an IDEA.md exception per PART 0 → "Rust-Only Application" | `flate2` default backend with `libz-sys`, system zlib |
 | Serialization | `serde` + `serde_json` / `toml` / `ron` / `postcard` / `bincode` | — |
 | Async runtime | `tokio` (pure Rust), `smol`, `async-std` | — |
 | CLI parsing | `clap` (no system deps), `argh`, `lexopt` | — |
@@ -6643,7 +6693,7 @@ This is the recommended starting point for satisfying common application and ser
 | File / save / open dialogs | `rfd` configured with the pure-Rust XDG portal backend on Linux | GTK-based `rfd` backend, `tinyfiledialogs-sys` |
 | Theme detection | Linux / BSD: the freedesktop settings portal (`org.freedesktop.appearance` `color-scheme`) read through `zbus` 6.9 or newer; Windows: the registry through `windows-sys`; macOS: `defaults read -g AppleInterfaceStyle` | `dark-light`, `mundy` (both pull `zbus` 5, RUSTSEC-2026-0724), system polling that links GUI C libs |
 | Secrets storage | `secret-service` 6 or newer (Linux/BSD freedesktop Secret Service via D-Bus, on `zbus` 6.9 or newer), `security-framework` (Apple), `windows`/`windows-sys` (Windows) | `libsecret`, `libgnome-keyring`, `kwallet`, `keytar` |
-| Local SQL | accept `rusqlite` with the `bundled` feature (statically vendors SQLite C, IDEA.md exception); evaluate `limbo` once stable for a fully Rust SQLite-compatible engine | `libsqlite3-sys` linking system SQLite |
+| Local SQL | `sqlx` with the `sqlite` feature, as required by "SQLite Driver"; its statically bundled SQLite C is the PART 0 exception and is attributed in `LICENSE.md` | Other SQLite drivers and `libsqlite3-sys` linking system SQLite |
 | Remote SQL | `libsql` (Turso) client, `sqlx` with a pure-Rust driver | drivers pulling C client libraries |
 | Networking primitives | `tokio` / `async-std` / std `net` types | — |
 | Process / IPC | `interprocess` (cross-platform Unix-socket / named-pipe abstraction in pure Rust) | C-linked IPC bindings |
@@ -6725,7 +6775,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [target.aarch64-pc-windows-gnullvm]
 rustflags = ["-C", "target-feature=+crt-static"]
 ```
-- The final artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary") — this applies equally when the binary is a server: the server binary embeds its own frontend assets, templates, and static files, it never ships a companion asset directory
+- The default artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary") — this applies equally when it runs as a server: it embeds its own frontend assets, templates, and static files, and never ships a companion asset directory. When IDEA.md declares a GUI, the separate GUI artifact also embeds its required assets and follows "GUI Build Separation"
 - Keep the static-link rustflags in `.cargo/release-paths.toml`, which only release commands load, and name `--target` on every one of them; never put `+crt-static` in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`, because a command without `--target` (`cargo test`, `cargo clippy`, a coverage run) would apply it to proc-macros and build scripts on the musl image host, which cannot build them statically. Do not set `RUSTFLAGS` because it overrides configured rustflags. The image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
 - All runtime assets are embedded at compile time; the repo's `assets/` directory is build-time input only (PART 0 → "Self-Contained Assets")
 - A static-binary self-check runs as part of CI (`ldd` on Linux musl artifacts must show "not a dynamic executable" or only kernel-vDSO; `otool -L` on macOS must show only Apple-provided frameworks; `dumpbin /dependents` on Windows GNU/static-CRT builds must show no MinGW runtime DLLs)
@@ -11813,7 +11863,7 @@ pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
 
 ## CLI, TUI and GUI
 
-**CLI, TUI and GUI are the one `{project_name}` binary. There is no separate client binary, no `src/client/`, and no connection to a server URL.** They always run as the invoking user and reach other instances only over the local sockets (PART 4 → "Instance Registry & Sockets"): no HTTP, no token, no web API. The web UI is their extension in a browser.
+**CLI/TUI run in the default static `{project_name}` binary; GUI runs in the separate optional GUI artifact when IDEA.md declares it.** There is no separate client/server product, no `src/client/`, and no connection to a server URL. They always run as the invoking user and reach other instances only over the local sockets (PART 4 → "Instance Registry & Sockets"): no HTTP, no token, no web API. The web UI is their extension in a browser.
 
 | Surface | Starts when |
 |---|---|
@@ -12948,6 +12998,7 @@ When launched with no arguments in an interactive terminal:
 | `tui.unicode` | `true` | - | - | `false` draws ASCII only |
 | `tui.theme` | `dark` | - | - | `dark`, `light` or `system`; `system` follows the terminal's background by the `COLORFGBG` rule ("System Theme Detection") and an invalid value uses `dark`; the one theme key, there is no `theme.mode` |
 | `display.mode` | `auto` | - | - | `auto`, `gui` or `tui`; config only, no flag ("CLI Display Mode Hierarchy") |
+| `multiplexer.restore_sessions` | `always` | - | - | Include only when IDEA.md declares persisted terminal or multiplexer session restore; `always` restores, `ask` prompts once, and `none` or a falsey value disables it |
 | `log.level` | `warn` | - | - | `debug`, `info`, `warn` or `error` |
 | `log.file` | `""` | - | - | Log file; empty is `{cli_log_dir}/cli.log` |
 | `log.rotate` | `weekly,50MB` | - | - | Rotation policy, the server's default for every non-access log |
@@ -13005,6 +13056,11 @@ tui:
 display:
   # auto, gui, tui
   mode: auto
+
+# Only when IDEA.md declares persisted terminal or multiplexer session restore
+multiplexer:
+  # always, ask, none (or a falsey value to disable)
+  restore_sessions: always
 
 # Logging
 log:
@@ -23067,7 +23123,7 @@ Startup (for configured FQDN)
 
 ## Single-Binary Embedding
 
-**This is not an optional add-on frontend bolted onto an API — the frontend below IS part of the single static server binary.** There is no separate deploy step, no separate web server, no separate build artifact to ship: every template, stylesheet, script, image, font, and manifest file described in this PART is embedded into the same binary as the server (via `rust-embed`, see "Embedding Templates" below) and served by the same process that answers `/api/*`. One binary, one process, one deployment — frontend and server are inseparable at build and runtime.
+**This is not an optional add-on frontend bolted onto an API — the frontend below is embedded into the default static server binary and the separate GUI artifact when IDEA.md declares GUI.** There is no separate frontend deployment or web server: every template, stylesheet, script, image, font, and manifest file described in this PART is embedded into the same binary as the server (via `rust-embed`, see "Embedding Templates" below) and served by the same process that answers `/api/*`. One binary, one process, one deployment — frontend and server are inseparable at build and runtime.
 
 ## Optional-Feature Gating
 
@@ -23443,7 +23499,7 @@ fi
 |------|--------|
 | **Written literally** | A media query cannot read a custom property, so the four widths are written literally, always as `min-width` in `px`, in this order inside a file (`sm` before `md` before `lg` before `xl`). The name appears in a comment on the line above each query (`/* md */`), never on the same line, and in the tests |
 | **Container queries first for components** | A component adapts to the width of its container, not of the viewport: the card or section that holds it declares `container-type: inline-size` and the component answers with `@container`. Named container widths: `cq-sm` 20 rem, `cq-md` 30 rem, `cq-lg` 40 rem, `cq-xl` 60 rem. A tile grid in a narrow card and in a wide card therefore both look right without a page rule |
-| **Page layout uses viewport queries** | Only page-level layout (the header drawer, the number of columns of the page grid, the container width) answers to `sm`, `md`, `lg` and `xl`; everything inside a card answers to its container |
+| **Page layout uses viewport queries** | Page-level layout (the header drawer, page-grid columns and container width) answers to `sm`, `md`, `lg` and `xl`; components inside a card answer to their container. The one viewport-size exception is the `-sm` interactive-control rule in "Size Scale": it stays at the 44 px `md` touch target below `md` and uses `--size-sm` from `md` up |
 | **Tested at the edges** | The layout tests run at 320 px and at both sides of every name (639 and 640, 767 and 768, 1023 and 1024, 1279 and 1280) plus 1920 px, in both themes |
 
 ### Size Scale (sm, md, lg, xl)
@@ -24336,6 +24392,7 @@ The `.btn-sm`, `.btn-lg`, `.btn-xl` sizes, the busy state and the print and forc
 | `<dialog>` open, backdrop click, confirm | "Modals" |
 | Service worker registration and the update banner | "Update and Restart Behavior (Frontend)" |
 | Install prompt and offline indicator | Progressive enhancement |
+| Client watchdog | Boot timer, one service-worker/cache recovery attempt and the translated recovery panel ("Client watchdog") |
 | Navigation overflow (`.nav-collapsed`) | The drawer itself is CSS |
 | Consent banner enhancement | Optional: submits the banner and preferences forms in the background (the same POST, CSRF field included) and opens the preferences `<dialog>`; every form works without it, and the server alone sets `cookie_consent` ("Cookie Consent") |
 | Theme switch without a reload | An optional enhancement of the theme form: it sends the SAME form POST in the background and sets the class from the server's answer ("Theme Toggle"); the no-JS path is the form itself |
@@ -29374,7 +29431,7 @@ widgets with the hex values from `dark_palette()`/`light_palette()`.
 | **Windows** | Registry `AppsUseLightTheme` | 0 = dark, 1 = light |
 | **Terminal** | Parse the final semicolon-delimited decimal `COLORFGBG` field as the background index: `0`–`6` means dark, `7`–`15` means light; missing, malformed, or out-of-range values fall back to dark | Terminal-specific |
 
-**See PART 2 for the native GUI/TUI/CLI surfaces of this same binary.**
+**See PART 2 for the native GUI/TUI/CLI surfaces of this same product:** CLI/TUI in the default static binary and GUI in the separate artifact when IDEA.md declares it.
 
 For terminal theme selection, an explicit `tui.theme: dark` or `light` wins. `tui.theme: system` uses the `COLORFGBG` rule above; invalid or missing values use dark. The CLI accepts `dark`, `light`, or `system` for `tui.theme`; there is no separate `theme.mode` key.
 
@@ -38810,15 +38867,16 @@ Before running any `rm -rf`:
 
 ## Single Pipeline, Dual Artifact Class
 
-This binary is one deliverable with two consumption modes (PART 2 → "Application & Server Model"): a native per-platform application artifact (GUI/TUI/CLI) and a server artifact that runs the same binary in server mode. Both classes are produced, tested, and released from the **same** CI pipeline — there is no separate "server CI" and "app CI". Concretely:
+This product has a default static application/server binary and, when IDEA.md declares a GUI, a separate GUI artifact; both use the same core and the same server persona (PART 2 → "Application & Server Model"). The server-mode Docker image is built from the default static artifact. All artifacts are produced, tested, and released from the **same** CI pipeline — there is no separate "server CI" and "app CI". Concretely:
 
 | Artifact class | Produced by | Where |
 |---|---|---|
-| Native per-platform binaries (7-target matrix: linux/darwin/windows × amd64/arm64 + freebsd/amd64 — `aarch64-unknown-freebsd` is Rust Tier 3 with no prebuilt std, so there is no FreeBSD ARM64 leg; the build image ships no Apple SDK but stubs `CoreFoundation`, `Foundation`, `IOKit`, `OpenDirectory`, `Security`, `SystemConfiguration` and `libobjc` under its `SDKROOT`, so darwin links the crates this document names; another framework or symbol fails at the link step and is added to the image's stubs or the crate is not used) | `cargo --config .cargo/release-paths.toml zigbuild --release --target $TARGET` | `release.yml` / `beta.yml` / `devel.yml` build job |
+| Default static binaries (7-target matrix: linux/darwin/windows × amd64/arm64 + freebsd/amd64 — `aarch64-unknown-freebsd` is Rust Tier 3 with no prebuilt std, so there is no FreeBSD ARM64 leg; the build image ships no Apple SDK but stubs `CoreFoundation`, `Foundation`, `IOKit`, `OpenDirectory`, `Security`, `SystemConfiguration` and `libobjc` under its `SDKROOT`, so darwin links the crates this document names; another framework or symbol fails at the link step and is added to the image's stubs or the crate is not used) | `cargo --config .cargo/release-paths.toml zigbuild --release --target $TARGET` | `release.yml` / `beta.yml` / `devel.yml` build job |
+| Optional GUI binaries (when IDEA.md declares GUI; Linux, macOS and Windows) | `cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target $TARGET` | The same release build job |
 | Server-mode Docker image | `docker buildx build` against `docker/Dockerfile` | `docker.yml` |
 | Database migration check | Run migrations against a throwaway DB container before the image is tagged/pushed; fail the job on migration error (PART 10 → "Database") | `docker.yml` or a dedicated `migrate-check` job gating `build-standard` |
 
-The release job MUST NOT publish the Docker image (server-mode artifact) unless the corresponding platform binaries (native-app artifacts) from the same commit/tag have already passed `test` and `build`. A commit that breaks server-mode startup or migrations is exactly as release-blocking as one that breaks the CLI/GUI build — never gate one artifact class and skip the other.
+The release job MUST NOT publish the Docker image (server-mode artifact) unless the default static binaries from the same commit/tag have passed `test` and `build`; when IDEA.md declares GUI, the GUI binaries must pass those same gates. A commit that breaks server-mode startup or migrations is exactly as release-blocking as one that breaks the CLI/TUI or declared GUI build.
 
 ## CI/CD Rules
 
@@ -43189,10 +43247,10 @@ Before proceeding, confirm you understand:
 - Features
 - Installation
 - Usage
-- GUI/TUI/CLI mode behavior (GUI section MUST cover both X11 and Wayland)
+- Mode behavior for the surfaces declared in IDEA.md; include a GUI section only when GUI is declared, and that section MUST cover both X11 and Wayland
 - Configuration
 - Development (MUST document the Docker-based workflow — no host cargo invocations)
-- Testing (MUST show Docker-wrapped commands; GUI tests show X11 and Wayland forwarding)
+- Testing (MUST show Docker-wrapped commands; GUI tests show X11 and Wayland forwarding when GUI is declared)
 - License
 
 ### Badges
@@ -43272,9 +43330,9 @@ See "ReadTheDocs Documentation" below for the full `mkdocs.yml`/`.readthedocs.ya
 
 1. **The source and binary licenses**: the `# 1. Source Code` (MIT, with the project's copyright line) and `# 2. Built Binaries` (GPL-3.0-or-later) parts of "Licensing Policy"
 2. **Third-party dependency attributions** — for every direct and transitive crate in `Cargo.lock` whose license requires attribution (MIT, BSD-2/3-Clause, Apache-2.0, ISC, MPL-2.0, Zlib, BSL-1.0, LGPL, GPL, Unicode-DFS-2016, etc. — i.e., everything except true public domain). Public-domain / CC0-1.0 crates SHOULD still be listed for transparency
-3. **Verbatim NOTICE / COPYING / LICENSE preservation** — preserve upstream notice files verbatim whenever the upstream license requires it. Two common triggers: (a) crates that vendor C code (e.g., `aws-lc-rs`, `rusqlite` with `bundled`) — preserve the upstream C project's NOTICE / COPYING / LICENSE alongside the crate's own license; (b) Apache-2.0 dependencies that ship a NOTICE file — preserve verbatim
+3. **Verbatim NOTICE / COPYING / LICENSE preservation** — preserve upstream notice files verbatim whenever the upstream license requires it. Two common triggers: (a) crates that vendor C code (e.g., `aws-lc-rs`, SQLx's bundled SQLite) — preserve the upstream C project's NOTICE / COPYING / LICENSE alongside the crate's own license; (b) Apache-2.0 dependencies that ship a NOTICE file — preserve verbatim
 4. **Embedded asset notices** — fonts, icons, theme data, sample data, locale catalogs etc. that are embedded in the binary; each shipped asset's license/attribution as required by its source
-5. **Generation banner** — a header comment recording which tool generated the third-party section and from which `Cargo.lock` revision, so reviewers can tell at a glance whether the file is current
+5. **Generation banner** — a header comment recording the generator and the SHA-256 digest of the exact `Cargo.lock` bytes used, so reviewers and CI can tell whether the file is current. A lockfile content digest is deterministic and does not depend on a repository commit or date
 
 **Rule:** `LICENSE.md` is generated, not hand-written, for the third-party section (see "License Compliance" below). The source and binary license parts and the upstream NOTICE preservation pieces are hand-written and MUST be merged with the generated section, not overwritten by it.
 
@@ -43375,14 +43433,14 @@ The `license` field uses an SPDX expression. Do not set `license-file`; `LICENSE
 (verbatim NOTICE / COPYING from any vendored C dependency)
 
 <!-- GENERATED: third-party crate attributions -->
-<!-- Generated by cargo-about from Cargo.lock — do not edit by hand -->
+<!-- Generated by cargo-about; Cargo.lock sha256: {64 lowercase hex characters} — do not edit by hand -->
 
 # Third-Party Crate Attributions
 
 (cargo-about output here)
 ```
 
-The generated region is regenerated on every dependency change. The hand-written region is preserved across regenerations. The header line names the lock file and nothing else that varies: it carries no commit hash (a commit cannot contain its own hash) and no date, so a regeneration without a dependency change is byte-identical and the drift check compares the whole region. The tool writes the header itself (`about.hbs` emits it as its first line).
+The generated region is regenerated on every dependency change. The hand-written region is preserved across regenerations. `cargo-about` renders the crate attribution body from `Cargo.lock`; the generation command then stamps the SHA-256 digest of the exact lockfile bytes into the header. The digest changes only when those bytes change. It carries no repository commit hash or date, so regeneration without a dependency change is byte-identical and the drift check compares the whole region, including the digest. `about.hbs` emits the fixed generator/header prefix; the Rust generation command supplies the digest.
 
 ### User-Visible Attribution Surface
 
@@ -48008,12 +48066,12 @@ All gates run inside the project Docker image — never on the host.
 A compliant Rust project following this specification:
 - is driven by `IDEA.md` project variables while `AI.md` stays read-only
 - preserves the governance/documentation discipline of this specification
-- ships one statically linked binary per target that is simultaneously the full server (web frontend, REST API, GraphQL API) and the CLI and TUI, with the GUI as the separate `gui` artifact — never described as merely an "API server"
+- ships one default statically linked binary per target that contains the full server (web frontend, REST API, GraphQL API) and the declared CLI/TUI surfaces, plus the separate GUI artifact when IDEA.md declares GUI — never described as merely an "API server"
 - ships the optional server admin panel (PART 28) only when IDEA.md declares it, and is complete when it does
 - registers every running instance on the per-user socket registry and offers web instance switching scoped to the authenticated system user (PARTs 2, 4, 8, 15)
 - in system service mode, serves every system user from a single root-started listener (single/dual port) that routes to per-user instances through per-user relays — never per-user port binds (PART 4 → "System Service Mode")
 - ships exclusively Rust source code (small Docker shell helpers excepted)
-- produces one statically linked binary per target with all assets (frontend, locales, schemas, default config) embedded
+- produces one default statically linked binary per target with all assets (frontend, locales, schemas, default config) embedded, plus the separate GUI artifact when IDEA.md declares GUI
 - runs end-to-end from the binary alone on an air-gapped machine, aside from explicitly opt-in outbound features (updates, GeoIP, Let's Encrypt)
 - builds, tests, and runs only inside the project's Docker image — never on the host
 - enforces global `server.token` authentication on protected routes
@@ -48228,7 +48286,7 @@ maintainer_email: jane@example.com
 - Cache: `~/.cache/casjay/notes/`
 
 **License exceptions:**
-- `rusqlite` with `bundled` feature for the local notes database. Pure-Rust alternative (`limbo`) is not yet stable for production; statically vendored SQLite C is acceptable per PART 0 → "Rust-Only Application" exception path. The binary stays GPL-3.0-or-later.
+- `sqlx` with the `sqlite` feature for the local notes database. The driver uses statically bundled SQLite C under the pre-granted PART 0 exception; the binary stays GPL-3.0-or-later.
 ```
 
 **Example 2: Feeds (TUI + CLI, consumes a remote API)**
@@ -48297,7 +48355,7 @@ maintainer_email: jane@example.com
 - Cache (article bodies, images): `~/.cache/casjay/feeds/`
 
 **License exceptions:**
-- `rusqlite` with `bundled` feature for the local feeds database. Same rationale as the Notes example. The binary stays GPL-3.0-or-later.
+- `sqlx` with the `sqlite` feature for the local feeds database. Same rationale as the Notes example. The binary stays GPL-3.0-or-later.
 ```
 
 **Example 3: dotctl (CLI only, manages dotfiles)**

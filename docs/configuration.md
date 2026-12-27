@@ -1,41 +1,72 @@
 # Configuration
 
-CASTERM's server reads `server.yml` from the config directory. Pass `--config`
-with a directory or a YAML file path to select another location. `CONFIG_DIR`
-selects the default directory when `--config` is absent.
+CASTERM currently has separate configuration loaders for interactive terminal
+settings and the HTTP server. Their files and supported keys are different;
+`cli.yml` values do not configure the server.
 
-```yaml
-server:
-  address: 127.0.0.1
-  port: 64000
-```
+## Interactive application
 
-On first start, CASTERM creates `server.yml` with mode `0600`. Outside an
-application container, the address defaults to `127.0.0.1`; an unset port is
-selected from `64000` through `64999` and saved. In an application container,
-the default is `[::]:80`.
+The per-user configuration file is `cli.yml` under the platform configuration
+directory `casapps/casterm`. On Linux this is normally
+`~/.config/casapps/casterm/cli.yml`. An administrator may provide a system
+file at `/etc/casapps/cli/casterm.yml`; per-user values override it. A
+`--config FILE` argument selects the user file path. When the file does not
+exist, CASTERM creates a private file with defaults.
 
-If `server.yml` is absent and `server.yaml` exists, startup renames the latter
-to `server.yml`. If `server.d/` is absent and the legacy `yaml.d/` exists,
-startup renames it to `server.d/`. When that directory rename fails, CASTERM
-reads `yaml.d/` for the current run and warns. If both directories exist,
-`server.d/` is used and `yaml.d/` is ignored with a warning.
+The current top-level sections are:
 
-Optional files in `server.d/` override the base file. Files ending in `.yml`
-or `.yaml` are loaded in byte-wise filename order. Maps merge recursively;
-scalar values replace earlier values. Empty values and `null` do not override
-an earlier value. Invalid or unreadable drop-ins are skipped with a warning.
+| Section | Purpose |
+|---|---|
+| `output` | CLI output format, color, emoji, pager, verbosity |
+| `tui` | TUI availability, mouse and Unicode preferences, theme |
+| `display` | Interactive surface selection |
+| `debug` | Debug posture |
+| `defaults` | Default language and startup choices |
+| `shell` | Shell path, arguments, and login behavior |
+| `theme`, `font`, `cursor` | Terminal appearance |
+| `behavior` | Scrollback, bells, paste confirmation, close behavior, URL detection |
+| `multiplexer` | Prefix key, mouse, layout, and pane naming behavior |
+| `status_bar` | Status bar visibility and position |
+| `keybindings` | Keyboard mappings |
+| `connections` | SSH and serial connection defaults |
+| `file_browser` | Local file browser settings |
+| `log` | Logging settings (`logging` is accepted as an alias) |
+| `updates` | Update-check settings |
 
-`--port` overrides `PORT`, which overrides the configured port. `--address`
-overrides `LISTEN`, which overrides the configured address. Invalid overrides
-are ignored with a warning. Ports must be between 1 and 65535.
+The generated configuration is the authoritative reference for defaults in
+that build. Invalid values are normalized to safe defaults with a warning.
 
-The first start creates `secrets.yml` with the operator token at
-`server.token`. The token is printed once for the operator to save. The
-secrets file is created with mode `0600`; an existing token must have the
-`adm_` prefix followed by 32 ASCII letters or digits for authentication to
-work. An invalid token leaves the server running in degraded health and
-authentication fails closed.
+## Server
 
-The public health endpoint is `GET /server/healthz`. The server currently
-provides the authenticated landing page and token login at `/` and `/login`.
+The server reads `server.yml` from the platform server configuration directory.
+`CONFIG_DIR` selects the directory; `--config FILE` selects an explicit file.
+Files in `server.d/` are merged in byte-wise filename order after the base
+file. `secrets.yml` is kept beside them and stores generated server/database
+credentials. Configuration files and directories are created with private
+permissions where supported.
+
+Current server settings are:
+
+| Key | Meaning |
+|---|---|
+| `server.address` | Listener IP address; defaults to loopback outside a container and all interfaces in a container |
+| `server.port` | Listener port; an unset/zero value selects an available port outside a container and port 80 in a container |
+| `db.driver` | `sqlite`, `libsql`, or `turso` database mode |
+| `db.url` | Database path or remote database URL, according to `db.driver` |
+
+`PORT` and `LISTEN` provide per-start overrides. `--port` and `--address`
+override those environment values. `--server user` and `--server system`
+select the server persona; they do not change `MODE`.
+
+The server configuration is loaded at startup. Restart CASTERM after changing
+its listener or database settings. This implementation does not yet provide
+the complete schema, reload, and write-back behavior specified for the final
+configuration surface.
+
+## Secrets
+
+Keep `secrets.yml` private and do not copy its values into command arguments,
+URLs, shell history, or issue reports. The server creates its operator and
+database credential files as required. Browser login and authenticated API
+requests use a system-user `sys_` token; API clients send it in an
+`Authorization: Bearer` header.

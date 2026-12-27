@@ -1,52 +1,43 @@
 # Docker
 
-All Rust commands run inside `casjaysdev/rust:latest` through the Makefile.
-Build outputs and Cargo caches stay in the project temp directory
-`${TMPDIR:-$HOME/.local/tmp}/casapps/casterm/`.
+The production image builds the Rust binary in `casjaysdev/rust:latest` and
+runs it in Alpine behind `tini` and the project entrypoint. The server listens
+on container port 80. The binary is built from this checkout; no prebuilt
+artifact is downloaded during the image build.
 
-## Build and test
+## Human deployment files
+
+`docker/docker-compose.yml` is the production deployment example and
+`docker/docker-compose.dev.yml` is the development runtime example. Both use
+the same fixed service/container name and named network. Copy either file to a
+deployment directory before starting it: its `volumes/` paths are relative to
+the copied file, so configuration and data stay outside the checkout.
+
+The production file publishes to `172.17.0.1:64580`, suitable for a local
+reverse proxy. Change the published port or bind address for your deployment.
+Configure TLS at the reverse proxy before allowing remote access. The server
+uses `/config/casterm` for configuration and its home-relative data directory
+under `/data/home` for database state.
+
+```sh
+mkdir -p /srv/casterm/volumes/config /srv/casterm/volumes/data
+cp docker/docker-compose.yml /srv/casterm/docker-compose.yml
+cd /srv/casterm
+docker compose up -d
+```
+
+## Development and local gates
+
+Use the Makefile from the repository root. It runs Rust tooling in
+`casjaysdev/rust:latest` and stores Cargo caches and build outputs in the
+project-scoped temporary directory, outside the checkout.
 
 ```sh
 make build
 make test
-make release
 make docker
 ```
 
-`make build` writes the debug executable to the project temp directory.
-`make release` writes Linux, Windows, and macOS amd64/arm64 executables and
-aggregate SHA-256 and SHA-512 manifests to the release directory. `make docker`
-builds the Linux x86_64 runtime image locally and does not push it.
-
-## Run the GUI with X11
-
-Run this from an X11 or XWayland desktop after building the image with
-`make docker`:
-
-```sh
-xhost +SI:localuser:"$(id -un)"
-docker run --rm --no-healthcheck \
-  --name "casterm-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-  --memory=2g --cpus=2 --user "$(id -u):$(id -g)" \
-  -e DISPLAY -e XAUTHORITY=/tmp/.docker.xauth \
-  -v /tmp/.X11-unix:/tmp/.X11-unix:ro \
-  -v "$XAUTHORITY":/tmp/.docker.xauth:ro \
-  --device /dev/dri casterm:latest --ui gui
-xhost -SI:localuser:"$(id -un)"
-```
-
-## Run the GUI with Wayland
-
-Run this from a Wayland desktop after building the image with `make docker`:
-
-```sh
-docker run --rm --no-healthcheck \
-  --name "casterm-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-  --memory=2g --cpus=2 --user "$(id -u):$(id -g)" \
-  -e WAYLAND_DISPLAY -e XDG_RUNTIME_DIR=/tmp/xdg \
-  -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY":/tmp/xdg/"$WAYLAND_DISPLAY":ro \
-  --device /dev/dri casterm:latest --ui gui
-```
-
-The X11 access grant is scoped to the current user and is revoked immediately
-after the container exits. Do not use `xhost +`.
+`docker/docker-compose.test.yml` is reserved for the test script's isolated
+temporary run directory. Do not invoke it from the repository, where relative
+volume mounts would create runtime data in the checkout.
