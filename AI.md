@@ -396,7 +396,7 @@ If this project's GUI surface is in scope, it MUST support **both** X11 and Wayl
 
 This project's source code is **exclusively Rust** — application, library, server, build automation, and test code alike.
 
-- No C, C++, Objective-C, Swift, Go, Python, JavaScript, TypeScript, or shell-script source files contribute to the produced binary
+- No C, C++, Objective-C, Swift, Go, Python, JavaScript, TypeScript, or shell-script source files contribute to the produced binary. The one exception is the web UI's browser assets (`app.js`, the service worker and the declared feature scripts): they are embedded as data and run in the browser, never as part of the binary
 - `build.rs`, `xtask/`, and any task automation are written in Rust — not Make, not Bash, not Python
 - Small `docker/rootfs/usr/local/bin/entrypoint.sh` and `docker/` shell helpers are tolerated because they orchestrate the container, not the application; they MUST NOT contain application or server logic
 - Third-party crates that internally vendor C code (e.g., compression, crypto, SQLite, GUI) are allowed only when (a) no pure-Rust equivalent is viable, (b) the C code is statically linked into the final binary, (c) it does NOT require a system C lib at runtime (no `*-sys`-style dynamic linkage to system-installed `.so`/`.dylib`/`.dll`), and (d) the dependency is documented in `IDEA.md` and `LICENSE.md`. `aws-lc-rs` (the `rustls` crypto provider) is pre-granted this exception (small, audited, ubiquitous); `ring` is deprecated by `rustls`, has no ML-KEM and is not used (`cargo tree -i ring` prints nothing) — still requires LICENSE.md attribution but no per-project IDEA.md write-up. Larger vendored-C dependencies (e.g. `rusqlite` with `bundled`) remain a per-project IDEA.md exception
@@ -420,6 +420,7 @@ The deliverable for each supported target is **one statically linked binary** th
 
 **Rules:**
 - No `glibc` runtime dependency on Linux release artifacts — musl by default; BSD artifacts use the platform's native libc, statically linked where allowed
+- A BSD artifact may link the base system libc dynamically where the build environment has no static libraries for it; the static rule is about third-party libraries. It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary; no `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`/wrapper-script tricks to find runtime libs
 - `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `otool -L`, `dumpbin /dependents`) appropriate to the target
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies
@@ -2764,6 +2765,8 @@ Before proceeding, confirm you understand:
 4. **CLI**
 
 **Override priority is:**
+A service manager always runs headless ("Headless"); nothing overrides that. Otherwise:
+
 1. `display.mode` in `cli.yml` (`auto`, `gui` or `tui`; the global file, then the user's; "CLI Display Mode Hierarchy")
 2. automatic detection using the priority above
 
@@ -2786,6 +2789,7 @@ Choose GUI when **all** are true:
 - the process is **not** running in SSH/MOSH/remote-shell style contexts
 - a desktop/session display stack is available
 - the invocation is interactive enough for windowed UX
+- `TERM` is not `dumb`: a dumb terminal gets no automatic GUI (`display.mode: gui` in `cli.yml` still forces it)
 
 **Treat these as remote-shell / non-local GUI blockers:**
 - `SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY`
@@ -2816,7 +2820,7 @@ Choose TUI when GUI is not selected and **all** are true:
 - `TERM=dumb`
 - stdout or stdin is not a TTY
 - `CI=true` or similar automation context
-- `NO_COLOR=1` or another plain-output requirement **when the TUI depends on color/alternate-screen/cursor control**
+- a non-empty `NO_COLOR` or another plain-output requirement **when the TUI depends on color/alternate-screen/cursor control**
 - explicit `--plain`, `--json`, `--quiet`, or script-oriented modes
 
 ### CLI
@@ -2837,14 +2841,16 @@ pub enum UiMode {
     Gui,
     Tui,
     Cli,
-    // Explicit/forced only — never chosen by smart-detect
+    // Headless: forced, started by a service manager, or no terminal, display or command
     Server
 }
 
 pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
-    // Server mode is forced-only: an explicit flag, subcommand, or config
-    // value short-circuits detection entirely. It is never inferred from
-    // environment signals (headless, non-TTY, CI, SSH, etc.).
+    // A service manager always runs headless; display.mode never overrides it
+    if env.explicit_server_mode() || caps.launched_by_service_manager {
+        return UiMode::Server;
+    }
+
     if let Some(forced) = env.forced_ui_mode() {
         return forced;
     }
@@ -2862,7 +2868,12 @@ pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
         || caps.local_windows_session
         || caps.local_macos_session;
 
-    if caps.gui_supported && !remote_shell && display_available && caps.interactive_launch {
+    // No terminal, no display and no command: headless (see "Headless")
+    if !caps.stdin_tty && !caps.stdout_tty && !display_available && !caps.command_given {
+        return UiMode::Server;
+    }
+
+    if caps.gui_supported && !env.is("TERM", "dumb") && !remote_shell && display_available && caps.interactive_launch {
         return UiMode::Gui;
     }
 
@@ -2870,7 +2881,7 @@ pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
         || !caps.stdout_tty
         || env.is("TERM", "dumb")
         || env.truthy("CI")
-        || (env.truthy("NO_COLOR") && caps.tui_requires_formatting)
+        || (env.non_empty("NO_COLOR") && caps.tui_requires_formatting)
         || caps.machine_output_requested;
 
     if caps.tui_supported && !plain_or_noninteractive {
@@ -6559,7 +6570,7 @@ When `NO_COLOR` is set and non-empty, disable ANSI color output. If the TUI depe
 | local desktop with display | allowed | fallback | fallback |
 | SSH with TTY | no auto-GUI | allowed if terminal capable | fallback |
 | `TERM=dumb` | no auto-GUI | avoid | use CLI |
-| `NO_COLOR=1` | GUI unaffected unless project says otherwise | avoid color-dependent TUI | prefer CLI/plain |
+| `NO_COLOR` non-empty | GUI unaffected unless project says otherwise | avoid color-dependent TUI | prefer CLI/plain |
 | stdout piped | avoid GUI | avoid TUI | use CLI |
 
 ---
@@ -6623,8 +6634,8 @@ This is the recommended starting point for satisfying common application and ser
 | Clipboard | `arboard` (pure-Rust on Linux via `x11rb` + Wayland data-device protocol; native APIs on macOS / Windows) | `clipboard` crate variants that link `libxcb` / GTK |
 | Desktop notifications | `notify-rust` (pure-Rust D-Bus on Linux/BSD; native APIs on macOS / Windows) | `libnotify-sys` |
 | File / save / open dialogs | `rfd` configured with the pure-Rust XDG portal backend on Linux | GTK-based `rfd` backend, `tinyfiledialogs-sys` |
-| Theme detection | `dark-light` (pure Rust) | system polling that links GUI C libs |
-| Secrets storage | `secret-service` (Linux/BSD freedesktop Secret Service via D-Bus), `security-framework` (Apple), `windows`/`windows-sys` (Windows) | `libsecret`, `libgnome-keyring`, `kwallet`, `keytar` |
+| Theme detection | Linux / BSD: the freedesktop settings portal (`org.freedesktop.appearance` `color-scheme`) read through `zbus` 6.9 or newer; Windows: the registry through `windows-sys`; macOS: `defaults read -g AppleInterfaceStyle` | `dark-light`, `mundy` (both pull `zbus` 5, RUSTSEC-2026-0724), system polling that links GUI C libs |
+| Secrets storage | `secret-service` 6 or newer (Linux/BSD freedesktop Secret Service via D-Bus, on `zbus` 6.9 or newer), `security-framework` (Apple), `windows`/`windows-sys` (Windows) | `libsecret`, `libgnome-keyring`, `kwallet`, `keytar` |
 | Local SQL | accept `rusqlite` with the `bundled` feature (statically vendors SQLite C, IDEA.md exception); evaluate `limbo` once stable for a fully Rust SQLite-compatible engine | `libsqlite3-sys` linking system SQLite |
 | Remote SQL | `libsql` (Turso) client, `sqlx` with a pure-Rust driver | drivers pulling C client libraries |
 | Networking primitives | `tokio` / `async-std` / std `net` types | — |
@@ -7437,6 +7448,7 @@ docker/
 - Cross-compile linker: `mingw-w64-gcc` (Windows GNU), `zig` (cargo-zigbuild), `binaryen` (WASM optimisation)
 - `perf` — Linux performance counters, required by `flamegraph`/`samply` for profiling
 - Cross-compile targets: musl Linux (x86_64, aarch64, i686, armv7, riscv64), glibc Linux (x86_64, aarch64, i686, armv7, arm, riscv64, ppc64le, s390x), Windows GNU (x86_64, i686, aarch64), macOS (x86_64, aarch64), FreeBSD, WebAssembly (wasm32-unknown-unknown, wasip1, wasip2, emscripten), embedded ARM/RISC-V, Android (aarch64)
+- macOS targets link against the image's hand-written stub frameworks at `SDKROOT` (`CoreFoundation`, `Foundation`, `IOKit`, `OpenDirectory`, `Security`, `SystemConfiguration`, `libobjc`). No Apple SDK is downloaded, copied or needed. A stub lists only the symbols the allowed crates link: a missing framework or symbol is added to the toolchain image, never to the project
 - `cargo-audit`, `cargo-deny`, `cargo-tarpaulin`, `cargo-llvm-cov`, `grcov` — security and coverage
 - `cargo-nextest`, `cargo-make`, `just` — testing and task runners
 - `cargo-zigbuild`, `cross`, `cargo-ndk` — cross-compilation runners
@@ -29305,8 +29317,8 @@ pub fn terminal_palette_light() -> TerminalPalette {
 
 **Native GUI does NOT consume the literal hex palette above either** —
 native widget theming should follow the OS, not a custom app palette.
-`src/ui/gui/theme.rs` only detects light/dark (via the `dark-light`
-crate — see System Theme Detection below) and lets the native toolkit
+`src/ui/gui/theme.rs` only detects light/dark (see System Theme
+Detection below) and lets the native toolkit
 apply its own light/dark widget theme; it does not paint individual
 widgets with the hex values from `dark_palette()`/`light_palette()`.
 
@@ -36482,7 +36494,7 @@ docker run --rm \
 
 ## Directory Naming
 
-**Plural** — all directories use plural names (`handlers/`, `models/`, `routes/`, `utils/`). Rust module directories follow the same rule — `src/handlers/mod.rs` not `src/handler/mod.rs`. Tooling dirs are also plural (`scripts/`, `tests/`, `completions/`).
+**Plural** — all directories use plural names (`handlers/`, `models/`, `routes/`, `utils/`). Rust module directories follow the same rule — `src/handlers/mod.rs` not `src/handler/mod.rs`. Tooling dirs are also plural (`scripts/`, `tests/`, `completions/`). Fixed exceptions, as in the layouts: a directory named for one subsystem or surface keeps its singular name (`app/`, `cli/`, `client/`, `config/`, `gui/`, `platform/`, `server/`, `tui/`, `ui/`, `vendor/` and the like); a directory that holds many items of one kind is plural.
 
 ---
 
