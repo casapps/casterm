@@ -14581,7 +14581,7 @@ pub async fn warm_cache(cache: &redis::Client, db: &sqlx::SqlitePool) -> anyhow:
 | Schema changes | Idempotent `ALTER TABLE` on startup |
 | No migrations table | Keep it simple |
 
-See **Database Schema for Configuration** section in PART 5 for full table definitions.
+Table names and their stores are listed in **Full Database Schema Summary** (PART 5); each table is defined in the PART that owns it.
 
 ### Feature-Gated Tables
 
@@ -14589,7 +14589,7 @@ See **Database Schema for Configuration** section in PART 5 for full table defin
 
 | Table group | Created when | Defined in |
 |-------------|--------------|------------|
-| Core: cache, `rate_limits`, `audit_log`, `app_secrets`, `learned_origins`, `system_users` | Always | PART 5, PART 8 → "Per-System-User Tokens" |
+| Core: `rate_limits`, `audit_log`, `app_secrets`, `learned_origins`, `system_users` | Always | PART 8 |
 | Admin panel tables (admin sessions, panel state) | Project implements the admin panel | PART 28 |
 
 **Rule:** each optional PART defines its own `CREATE TABLE IF NOT EXISTS` statements. `ensure_schema` includes those statements in `CREATE_STATEMENTS` only when IDEA.md declares the feature (the project implements it). A feature the project does not implement MUST leave zero tables behind — never pre-create tables "just in case".
