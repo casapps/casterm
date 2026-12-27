@@ -1,65 +1,79 @@
 # CASTERM
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
+[![CI](https://github.com/casapps/casterm/actions/workflows/ci.yml/badge.svg)](https://github.com/casapps/casterm/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/casapps/casterm)](https://github.com/casapps/casterm/releases)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
+[![Docs](https://img.shields.io/badge/docs-repository-blue.svg)](https://github.com/casapps/casterm/tree/main/docs)
 
-CASTERM is a terminal application for local shells, SSH and serial sessions.
-It combines terminal emulation, persistent sessions, a multiplexer, and
-terminal-adjacent tools in one Rust binary.
+CASTERM combines a terminal emulator, multiplexer, SSH and serial connections,
+and terminal-adjacent tools in one Rust application. GUI, TUI, CLI, and
+authenticated browser surfaces share the same user-owned sessions and panes.
 
 ## Features
 
-- GUI, TUI, and plain CLI modes selected for the current machine
-- Local shell, SSH, and serial connections
-- Multiple tabs, windows, and panes with saved session layouts
-- Terminal themes, scrollback, keyboard controls, and clipboard support
-- File browsing, text editing, and image viewing
-- Optional local web server entry point (`--server` or `serve`)
+- Persistent instances, workspaces, windows, tabs, and panes
+- Local shells, SSH, serial consoles, and coding-agent workflows
+- Splits, pane navigation, layouts, scrollback, search, and synchronized input
+- GUI, TUI, CLI, and a server-hosted browser terminal
+- Built-in themes, profiles, file browsing, text editing, and image viewing
+- Linux virtual-console support and X11 and Wayland desktop support
+- Session sharing with scoped guest access
 
-## Run
+## Installation
 
-CASTERM is built for Linux, macOS, and Windows. Download a release binary from
-[GitHub Releases](https://github.com/casapps/casterm/releases), then run:
+Download a release for your platform from [GitHub Releases](https://github.com/casapps/casterm/releases). CASTERM supports Linux, macOS, Windows, and the BSD targets declared by the release workflow.
 
-```sh
-casterm
-```
+For a container deployment, use the published image and follow the volume and
+listener guidance in the [installation guide](docs/installation.md).
 
-Useful options:
+## Usage
 
-```text
-casterm --help
-casterm --version
-casterm --ui gui|tui|cli
-casterm --ssh user@host[:port]
-casterm --serial device[@baud]
-casterm --list-themes
-```
+Run `casterm` to select an available interactive surface automatically. On a
+desktop it selects the GUI when supported; in a capable terminal it selects
+the TUI; otherwise it uses the CLI. The GUI supports both X11 and Wayland on
+Linux and BSD. Use `--help` for the installed binary's complete command list.
 
-Start the embedded server explicitly with `casterm --server` or
-`casterm serve`. Its initial configuration is written to the platform
-configuration directory as `server.yml`. The server chooses and saves a
-high port on first run outside a container; in a container it defaults to
-port 80. The operator token is written to `secrets.yml` and printed once at
-first creation. The health endpoint is `/server/healthz`.
-
-## Build from source
-
-The repository's Makefile runs Rust commands in the `casjaysdev/rust:latest`
-Docker image and stores build output in a project-scoped temporary directory.
-Docker is required for these commands:
-
-```sh
-make build
-make test
-```
+Start a user server with `casterm --server user`. A system service uses
+`casterm --server system --service --install` with administrator privileges.
+The server provides the browser terminal and API from the same application.
+Browser access requires login; the default listener is local, and remote
+access requires TLS.
 
 ## Configuration
 
-The native application reads its user configuration from the platform
-configuration directory under `casapps/casterm`. Themes are bundled with the
-binary. The server uses `server.yml` for its listener settings and
-`secrets.yml` for its operator token.
+User interface and session settings live in the user's `cli.yml`. The server
+uses `server.yml`, ordered `server.d/` drop-ins, and `secrets.yml` in its
+platform configuration directory. See the [configuration reference](docs/configuration.md)
+for locations, precedence, and settings.
+
+## Development
+
+Rust commands run in the `casjaysdev/rust:latest` Docker image. Build artifacts
+and caches are stored under the project-scoped temporary directory, outside
+the checkout.
+
+```sh
+make build
+```
+
+See the [development guide](docs/development.md) for the required test gate,
+container workflow, and platform checks. Do not run Cargo or the built binary
+directly on the host.
+
+## Documentation
+
+- [Installation](docs/installation.md)
+- [CLI reference](docs/cli.md)
+- [Configuration](docs/configuration.md)
+- [API reference](docs/api.md)
+- [Security model](docs/security.md)
+- [Integrations](docs/integrations.md)
+- [Development](docs/development.md)
+- [Translating](docs/translating.md)
+- [Theme attributions](docs/theme-attributions.md)
 
 ## License
 
-Project-authored code is licensed under the MIT License. See [LICENSE.md](LICENSE.md).
+Project source is licensed under MIT. Built binaries are licensed under
+GPL-3.0-or-later. Third-party dependencies and bundled content retain their
+own licenses and notices; see [LICENSE.md](LICENSE.md).
