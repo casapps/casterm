@@ -3703,10 +3703,25 @@ Two kinds of socket, with two jobs:
 | `socket.heartbeat` | `name`, `title` | Keeps the record alive |
 | `socket.deregister` | `name` | Removes a record of the peer's user |
 | `socket.list` | none | The peer user's own records, each `live`, `unconfirmed` or `gone` |
-| `token.set` | `hash` (SHA-256, hex), `scope` (`web` by default, or `agent`), `name` (agent only) | Stores or replaces a token hash of the peer's user, never of another |
-| `token.revoke` | `name` | Removes an agent token of the peer's user |
+| `token.set` | `hash` (lowercase 64-character SHA-256 hex), optional `scope` (`web` default or `agent`), optional `name` (required only for `agent`) | Stores or replaces a token hash of the peer's user, never of another |
+| `token.revoke` | `scope` (`web` or `agent`), `name` (required only for `agent`) | Clears the peer user's web token or removes the named agent token |
 | `token.list` | none | The peer user's agent records: name, created, last connected |
 | `server.status` | none | The public health document |
+
+The socket uses JSON-RPC 2.0 over UTF-8 NDJSON. Each request has a non-empty string `id`, a listed `method`, and an object `params`; unknown fields and batch arrays are rejected. A success is `{"jsonrpc":"2.0","id":"<request-id>","result":{...}}`; a failure is `{"jsonrpc":"2.0","id":"<request-id>","error":{"code":<integer>,"message":"<stable public message>"}}`. The server never includes internal paths, token hashes, or raw tokens in a response. Standard errors are `-32600` invalid request, `-32601` unknown method, and `-32602` invalid params. Broker errors are `-32001` persistence unavailable (retry the same operation), `-32002` per-user limit reached, `-32003` unsupported protocol version, `-32004` record not found, and `-32005` token record not found. Error messages are fixed per code and contain no submitted values.
+
+| Method | Success result | Additional behavior |
+|---|---|---|
+| `socket.register` | `{"registered":true,"socket":<socket-record>}` | The broker derives `username` from peer credentials and assigns `boot_id`, `started_at`, and `state:"live"`; the record uses the exact `socket.list` shape. Persist the complete record before replying. A duplicate live name for the same user returns `-32602`. |
+| `socket.heartbeat` | `{"accepted":true,"socket":<socket-record>}` | Refreshes title and marks the record live. Unknown name returns `-32004`. Persist changes before replying. |
+| `socket.deregister` | `{"removed":true}` or `{"removed":false}` | Removes only the peer user's matching record; missing records are an idempotent `false`. Persist before replying when removed. |
+| `socket.list` | `{"sockets":[<socket-record>,...]}` | Returns only the peer user's records, sorted by case-folded name then original name. Each record has `name`, `surface`, `pid`, `title`, `version`, `protocol`, `boot_id`, `started_at`, and `state` (`live`, `unconfirmed`, or `gone`). |
+| `token.set` | `{"stored":true,"scope":"web"|"agent","generation":<integer>}` | Stores the supplied lowercase 64-hex SHA-256 hash only. For `web`, `name` is forbidden and this replaces that user's `sys_` hash; for `agent`, a valid `name` is required. The result never returns a hash. |
+| `token.revoke` | `{"revoked":true,"scope":"web"|"agent","generation":<integer>}` or `{"revoked":false,"scope":"web"|"agent","generation":<integer>}` | `scope` is required. `web` forbids `name` and clears the user's `sys_` hash and sets status disabled; `agent` requires `name` and removes that named agent token. A missing token is an idempotent `false`. |
+| `token.list` | `{"tokens":[{"name":"<name>","created_at":<unix-seconds>,"last_seen_at":<unix-seconds-or-null>}]}` | Lists only the peer user's agent token metadata, sorted by name; it never returns hashes or raw tokens. |
+| `server.status` | The JSON object defined by `/api/{api_version}/server/healthz` (JSON default) | Returns the same public health document without an HTTP status or headers. |
+
+The only broker-to-client notification is `{"jsonrpc":"2.0","method":"socket.changed","params":{"sockets":[<socket-record>,...]}}`, sent only to the Agent Channel after a durable registry change. It is a full per-user snapshot with the same ordering and record fields as `socket.list`; clients replace their snapshot atomically. It is not sent for token changes and never crosses user ownership. The broker sends no notifications to a client that has not registered its Agent Channel. A failed persistence write produces `-32001` and no notification.
 
 | Rule | Detail |
 |---|---|
@@ -10557,15 +10572,16 @@ Restore accepts only an active primary token (an owner's `own_` primary, or `ser
 |---|---|
 | Format | `sys_` + 32 random base62 characters (distinct from the `adm_` operator and `own_` owner tokens) |
 | Generation | On a user's first run of any persona, generate the token and write it raw to `{cli_config_dir}/user.token` (0600, owned by that user) |
-| Server-side storage | Only `SHA-256(token)` is stored, in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`) — the raw token is never stored server-side and never logged. In System Service Mode the hash and status that authenticate a session are kept by the broker in its own root-owned 0600 file, and `system_users` mirrors them for records and the admin view |
+| Server-side storage | Only `SHA-256(token)` is stored in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`, `token_generation`). Raw tokens are never written to server-side storage or logs. An HTTP bearer/login request necessarily holds the presented token in request memory only. In System Service Mode the broker's root-owned 0600 token file is authoritative; the database is a hash/status/generation mirror for web lookup and the admin view |
 | Enrollment | `token.set` on `{internal_name}_server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "`{internal_name}_server.sock` Security") — the server process never reads user home directories |
 | Web login | The user presents the token (Bearer header, or login form → session cookie); hash lookup maps it to its `system_users` row and the web session is scoped to that OS user's instances, preferences, and resources |
 | Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE; old hash invalid immediately; the session's relay sends `token.set` and rewrites `user.token`, since the web server cannot write the store) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `{internal_name}_server.sock`, rewrites the `{cli_config_dir}/user.token` file). The operator can force-rotate or disable any user via `--maintenance` |
+| Broker/database consistency | Each broker token record has an integer `generation` incremented for every successful `web` set/revoke. A mutation is committed by writing the complete broker file to a same-directory temporary file, fsyncing it, renaming it, then fsyncing the directory; only after that durable commit does the broker acknowledge the mutation. The web database mirror is then upserted in one transaction with `username`, `uid`, `token_hash` (or NULL), `status`, `token_generation`, and timestamps. The database never becomes the authority for token validity: in System Service Mode every login hash match is confirmed against the broker's current record, and a stale mirror alone never authorizes a login. A database failure does not roll back a broker commit: return `-32001`, queue/retry the mirror update, and use the authoritative broker record for token validity. At broker startup and database reconnect, replay every record whose generation is newer than the mirror; updates are idempotent, and a crash after the database commit but before acknowledgment is harmless. A retried set/revoke with the already committed hash/state returns the existing generation without incrementing it. No raw token is included in this synchronization or its logs. |
 | Scope | Never operator-scope — a `sys_` token grants access to its own user's context only; `server.token` remains the sole operator credential |
 | Per-user records | Every project table that holds a system user's records carries `username TEXT NOT NULL REFERENCES system_users(username) ON DELETE CASCADE` and an index on it (the database connection enforces foreign keys). The rule is mechanical: `data export --user` and `data delete --user` find those tables from the schema's foreign keys, so no table is ever listed, in IDEA.md or anywhere else. The one exception is a table that must be kept for a legal or contractual reason: IDEA.md declares it (name and reason), it carries `username` without the foreign key, and `data delete` replaces the value with the anonymized id |
 | Relation to accounts | There is no application-level account system in HYBRID (PART 2) — system user accounts ARE the accounts, and `sys_` tokens are the only per-user credential. In System Service Mode the shared listener resolves every request's `sys_` token to its system user before touching any socket (PART 4 → "System Service Mode") |
 
-The table (created at every start, "Feature-Gated Tables"):
+The table (created at every start, "Feature-Gated Tables"). Existing databases add `token_generation` through the normal versioned schema migration before the broker mirror is enabled:
 
 ```sql
 CREATE TABLE IF NOT EXISTS system_users (
@@ -10575,6 +10591,7 @@ CREATE TABLE IF NOT EXISTS system_users (
     uid          TEXT NOT NULL,
     -- SHA-256 of the sys_ token; NULL once the token is revoked
     token_hash   TEXT UNIQUE,
+    token_generation INTEGER NOT NULL DEFAULT 0,
     created_at   INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
     rotated_at   INTEGER,
     last_used_at INTEGER,
