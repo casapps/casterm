@@ -35,14 +35,13 @@
   cases. Incus still lacks the Docker suite parity and the systemd/OpenRC
   service install, lifecycle, and reboot-persistence checks; those depend on
   service commands and data persistence that are not implemented yet.
-- Finish the PART 23 E2E contract. `tests/e2e/main.rs` and `tests/e2e.sh` now provide
+- Finish the PART 23 E2E contract. `tests/e2e/main.rs` and `tests/e2e.sh` provide
   ignored SSR, JavaScript-off, and JavaScript-on checks for implemented public
-  server pages, static resources, content negotiation, and invalid login
-  handling. Cargo integration is still required: add `e2e = []` under
-  `[features]`, add `thirtyfour` as a dev-dependency, and declare
-  `[[test]] name = "e2e"`, `path = "tests/e2e/main.rs"`, and
-  `required-features = ["e2e"]`. Keep cases ignored so all-features tests do
-  not launch a browser. Then expand the suite as the app implements the
+  server pages, static resources, content negotiation, invalid login handling,
+  console errors, and failed asset/XHR requests. Cargo integration is present;
+  its resolved `thirtyfour` version and API compatibility still need validation.
+  Keep cases ignored so all-features tests do not launch a browser. Expand the
+  suite as the app implements the
   required authenticated instance/session flows, terminal and workspace
   operations, theme and responsive controls, locale switching, and remaining
   feature create/read/update/delete/error paths. Add the universal full-link

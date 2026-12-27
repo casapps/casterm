@@ -3,9 +3,11 @@
 The optional server persona serves public pages, JSON endpoints, login forms,
 protected browser route shells, and static assets. Public information endpoints
 do not require authentication. Instance API routes require a per-system-user
-`sys_` token in `Authorization: Bearer`; browser routes require a session
-cookie. Do not put credentials in URLs. The normal server startup currently
-uses an unavailable system-user provider, so protected flows cannot complete.
+`sys_` token in `Authorization: Bearer`. Protected browser `GET` routes accept
+either a valid session cookie or bearer token; browser form mutations require
+a session cookie and CSRF token. Do not put credentials in URLs. The normal
+server startup currently uses an unavailable system-user provider, so
+protected flows cannot complete.
 
 ## Public endpoints
 
@@ -60,17 +62,17 @@ services return `503`.
 | `GET` | `/server/auth/login` | Login form and CSRF challenge |
 | `POST` | `/server/auth/login` | URL-encoded `token`, `csrf_token`; valid login redirects to `/instances` |
 | `POST` | `/server/auth/logout` | URL-encoded `csrf_token`; expires the session cookie and redirects to login |
-| `GET` | `/instances` | Session-protected instance page |
-| `POST` | `/instances` | URL-encoded `name` (optional), `csrf_token`; successful create redirects to `/terminal/{name}` |
-| `POST` | `/instances/{name}/close` | URL-encoded `csrf_token`; successful close redirects to `/instances` |
-| `GET` | `/terminal/{name}` | Session-protected terminal page |
-| `GET` | `/ws?instance={name}` | Same-origin, session-protected WebSocket upgrade |
+| `GET` | `/instances` | Session-cookie or bearer-authenticated instance page |
+| `POST` | `/instances` | URL-encoded `name` (optional), `csrf_token`; successful create redirects to `/terminal/{name}`; paired API: `POST /api/v1/instances` |
+| `POST` | `/instances/{name}/close` | URL-encoded `csrf_token`; successful close redirects to `/instances`; paired API: `DELETE /api/v1/instances/{name}` |
+| `GET` | `/terminal/{name}` | Session-cookie or bearer-authenticated terminal page |
+| `GET` | `/ws` | Same-origin WebSocket upgrade; query `instance={name}` required; session cookie or bearer auth |
 
 Login uses a five-minute CSRF challenge cookie and matching form field.
 Authenticated mutations use URL-encoded forms with a session CSRF token. A
-missing browser session redirects safe `GET` requests to login; protected
-mutations fail with `401`. Invalid CSRF is `403`. The WebSocket checks `Origin`,
-requires `?instance={name}`, and requires a valid system-user session. Its
+missing browser credentials redirects page `GET` requests to login; protected
+mutations fail with `401`. Invalid CSRF is `403`. The WebSocket checks `Origin`
+and requires `?instance={name}`. Its
 text control messages and terminal byte stream are defined in the
 [web client contract](../SPEC.md#web-client-implementation).
 
