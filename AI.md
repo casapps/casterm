@@ -2764,10 +2764,10 @@ Before proceeding, confirm you understand:
 4. **CLI**
 
 **Override priority is:**
-1. explicit CLI flag / subcommand (`--ui gui|tui|cli`, `gui`, `tui`, `cli`)
-2. config file value (`mode:` in `server.yml` — see PART 5)
-3. environment override
-4. automatic detection using the priority above
+1. `display.mode` in `cli.yml` (`auto`, `gui` or `tui`; the global file, then the user's; "CLI Display Mode Hierarchy")
+2. automatic detection using the priority above
+
+There is no UI flag, subcommand or environment variable ("Automatic Mode Detection"), and `server.yml` has no UI setting. A command, piped output or a machine-readable flag gives CLI by detection.
 
 ## Smart Detect Rules
 
@@ -6672,7 +6672,7 @@ docker compose run --rm dev cargo --config .cargo/release-paths.toml build --rel
 # Run with display forwarding via the `gui` compose service, which mounts
 # the X11 / Wayland sockets and exports DISPLAY / WAYLAND_DISPLAY (see
 # "Docker Rule" → "X11 and Wayland Forwarding" for socket/env wiring).
-docker compose run --rm gui cargo run -- --ui gui
+docker compose run --rm gui cargo run
 ```
 
 Bare `cargo …` invocations on the host are forbidden by PART 0 → "No Host Toolchain or Binary Execution."
@@ -7739,7 +7739,7 @@ docker run --rm \
   -v "$XAUTHORITY":/tmp/.docker.xauth:ro \
   --device /dev/dri \
   -v "$PWD":/work -w /work \
-  "$PROJECT_IMAGE" cargo run -- --ui gui
+  "$PROJECT_IMAGE" cargo run
 
 # revoke after the session
 xhost -SI:localuser:$(id -un)
@@ -7757,7 +7757,7 @@ docker run --rm \
   -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY":"/tmp/xdg/$WAYLAND_DISPLAY" \
   --device /dev/dri \
   -v "$PWD":/work -w /work \
-  "$PROJECT_IMAGE" cargo run -- --ui gui
+  "$PROJECT_IMAGE" cargo run
 ```
 
 **Rules:**
@@ -36443,8 +36443,8 @@ All gates execute inside the project Docker container (PART 6 → "Docker Rule")
 | Docs | `cargo doc --workspace --no-deps` | `docker compose run --rm dev cargo doc …` |
 | Licenses + advisories + bans + sources | `cargo deny check licenses advisories bans sources` | `docker compose run --rm dev cargo deny check …` |
 | Attribution drift | `cargo about generate about.hbs` (output diffed against the GENERATED region of `LICENSE.md`) | see PART 24 → "Suggested CI Steps" |
-| GUI smoke (X11) | `cargo run -- --ui gui` against an X11 socket | see PART 6 → "X11 and Wayland Forwarding" |
-| GUI smoke (Wayland) | `cargo run -- --ui gui` against a Wayland socket | see PART 6 → "X11 and Wayland Forwarding" |
+| GUI smoke (X11) | `cargo run` against an X11 socket | see PART 6 → "X11 and Wayland Forwarding" |
+| GUI smoke (Wayland) | `cargo run` against a Wayland socket | see PART 6 → "X11 and Wayland Forwarding" |
 
 ## Coverage Gate
 

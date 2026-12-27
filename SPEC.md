@@ -4,6 +4,158 @@ This file contains implementation rules that OVERRIDE the template (AI.md) or gl
 
 ---
 
+## Terminal Emulator and Linux Console
+
+### Compatibility Profile
+
+- The terminal core implements the applicable control functions in ECMA-48 and
+  a documented xterm-compatible extension profile. The compatibility matrix is
+  the source of truth for implemented control sequences and modes; CASTERM
+  does not claim full xterm compatibility.
+- Terminal text is UTF-8 per RFC 3629. Grapheme segmentation follows the
+  current Unicode Standard Annex #29, and character width follows Unicode
+  East Asian Width with a user setting for ambiguous-width characters. One
+  pinned Unicode data version is used consistently by rendering, cursor
+  movement, selection, and copy.
+- The default terminal environment advertises `xterm-256color` only when the
+  active terminal core implements its required terminfo behavior. CASTERM
+  supports 24-bit SGR color as a documented xterm extension. It never advertises
+  graphics or input capabilities that the active rendering surface lacks.
+- The baseline includes alternate screen, bracketed paste, focus reporting,
+  SGR mouse reporting, OSC 8 hyperlinks, and safe title and color handling.
+  OSC 52 clipboard reads and writes are separately configurable; clipboard
+  reads require explicit user action, and untrusted remote output cannot read
+  clipboard contents silently.
+- Kitty graphics and Sixel are independent optional protocols. Each is
+  negotiated only on surfaces that support it. Image dimensions, decoded
+  pixels, memory use, and sequence length are bounded; invalid or unsupported
+  graphics produce a safe placeholder or text fallback.
+- Hyperlink targets are parsed as untrusted URLs. CASTERM displays the target
+  before opening it when it is not a user-approved safe scheme. Terminal
+  titles and shell integration metadata are text, never commands.
+
+### Tabs, Profiles, and Shell Integration
+
+- GUI and browser terminal windows provide tabs. A tab owns one independent
+  session or workspace view and its terminal state. Users can create, close,
+  reorder, rename, and switch tabs by keyboard and pointer. Closing a tab
+  detaches its view and does not terminate its session unless the user
+  explicitly chooses the separate close-session action.
+- The desktop defaults include create tab (`Ctrl+Shift+T`), close tab
+  (`Ctrl+Shift+W`), previous/next tab (`Ctrl+PageUp`/`Ctrl+PageDown`), and
+  direct tab selection (`Alt+1` through `Alt+9`). Users can rebind these keys.
+  Web clients apply equivalent bindings only when the browser does not reserve
+  the key for browser navigation.
+- The CLI can request a new tab, window, or drop-down window for a command.
+  A request without an explicit target creates a new tab in the active window
+  when one is available and otherwise creates a normal window. A drop-down
+  request uses the dedicated drop-down window and does not change ordinary
+  window focus after it is hidden.
+- Tab order, labels, selected tab, and session association are persisted and
+  restored. A tab may select a profile and working directory. Session-provided
+  titles are sanitized and cannot replace a user-pinned tab label.
+- Profiles define shell or command, working directory, environment, font,
+  theme, cursor, scrollback, bell, and key and mouse bindings. Secret values
+  are not stored in profiles. Applicable visual and input settings reload
+  without restarting sessions; process, shell, and working-directory changes
+  apply only to newly created panes.
+- The desktop GUI provides a configurable drop-down window. It has independent
+  visibility and tab state and does not replace ordinary windows.
+- Optional shell integration may mark prompt, command-start, and command-end
+  boundaries, support prompt navigation and command-output selection, and
+  report working directories. It is enabled only through explicit CASTERM
+  configuration or a user-approved shell setup action. CASTERM never edits
+  shell startup files silently and treats all reported paths and titles as
+  untrusted data.
+- URL detection, semantic selection, bell presentation, and screen-reader
+  announcements are available in native surfaces. Screen-reader and keyboard
+  operation must not depend on color or mouse input.
+
+### Embedded Font Catalog and Fallback
+
+- Embed these selectable font faces in the binary: SauceCodePro Nerd Font
+  (Source Code Pro), SpaceMono Nerd Font, UbuntuMono Nerd Font,
+  JetBrainsMono Nerd Font, FiraCode Nerd Font, Noto Sans Mono, Symbols Nerd
+  Font Mono, and Noto Color Emoji. SauceCodePro Nerd Font is the default.
+- The selected monospaced font renders terminal text. Symbols Nerd Font Mono
+  is a separate fallback for Nerd Font and Powerline private-use symbols, so
+  users do not need a different patched copy of every text face. Noto Color
+  Emoji is used when the current renderer supports its color-font format.
+- Fallback order is: selected face; bundled Symbols Nerd Font Mono for its
+  covered private-use ranges; bundled Noto Color Emoji for emoji sequences;
+  other bundled Noto fallback faces for their covered scripts; then a local
+  platform font if local-font fallback is enabled. A missing glyph uses a
+  visible replacement and never disappears silently.
+- Font fallback may change glyph appearance but must not change the terminal
+  cell width reported by the terminal core. Combining marks and emoji
+  sequences render as one grapheme cluster; wide glyphs occupy the cell width
+  defined by the terminal core. Copy and selection preserve the original
+  Unicode text, not a font glyph or raster image.
+- The catalog is available in native GUI, enhanced DRM/KMS console, and web
+  terminal surfaces. Web font files are embedded in the binary and served
+  locally; no CDN or runtime font download is used. Kernel VT compatibility
+  mode uses the kernel's configured bitmap font and does not load these
+  desktop font files.
+- Font settings include family, size, line spacing, available weight/style,
+  and ligature enablement. Unsupported styles or ligatures are disabled in the
+  UI. Theme selection does not change font selection.
+- Each font face and each Nerd Font glyph source keeps its own upstream
+  notices and license. Assets are not embedded until the exact upstream
+  revision, license, reserved font name, modifications, and required notices
+  are recorded in the project's attribution material. The Nerd Font patcher
+  license does not replace the licenses of its source fonts or glyph sets.
+
+### Linux Virtual Console Modes
+
+- **Kernel VT compatibility mode** runs the TUI on the existing Linux virtual
+  terminal or serial login terminal. It uses that terminal's real dimensions,
+  keymap, font, and terminal capabilities. It does not change system console
+  settings. Color and glyph rendering are limited to what the kernel console
+  driver and installed font support; unsupported emoji are rendered as a
+  readable replacement or textual name.
+- **Enhanced local console mode** is an explicitly launched Linux GUI
+  frontend for an active local VT. It uses the active seat's DRM/KMS display
+  access and renders a user-space terminal with 24-bit color, Unicode font
+  fallback, and color emoji. It runs as the logged-in user, launches the
+  selected shell or command in a PTY, handles VT deactivation, and restores
+  the prior VT mode and display state on normal exit, signal, or startup
+  failure. It does not replace getty, PAM, login, boot, emergency, or kernel
+  console services. If active-seat DRM/KMS access is unavailable, it reports
+  the reason and can fall back to kernel VT compatibility mode.
+- The enhanced frontend never reads keyboard devices directly or grabs input
+  from other sessions. It obtains display access through the active session
+  manager and relinquishes it when the VT is inactive.
+- **Vconsole settings management** is a separate explicit system action. It
+  may inspect or change `KEYMAP`, `KEYMAP_TOGGLE`, `FONT`, `FONT_MAP`,
+  `FONT_UNIMAP`, and `FONT_SCALE` only through a supported operating-system
+  locale or vconsole management service. On systemd systems this is the
+  systemd-localed/localectl interface. On systems without a supported service,
+  CASTERM reports settings as read-only and provides the native administration
+  command or documentation when known; it does not write `/etc/vconsole.conf`
+  or distro-specific files directly.
+- System-wide vconsole changes require the normal administrator authorization
+  supplied by the operating system. They are never performed on application
+  startup, by an ordinary user-level instance, or as a side effect of choosing
+  a CASTERM theme. CASTERM does not edit bootloader or kernel command-line
+  settings. If a boot-time override takes precedence, the UI identifies that
+  the effective value may differ from the persisted vconsole setting.
+- Kernel vconsole mode does not promise colored emoji. The enhanced DRM/KMS
+  frontend is the supported path for color emoji on a physical Linux console;
+  remote SSH and serial clients receive only the capabilities their terminal
+  endpoint supports.
+
+### Standards and Protocol References
+
+- Terminal control functions: [ECMA-48](https://ecma-international.org/publications-and-standards/standards/ecma-48/).
+- UTF-8 encoding: [RFC 3629](https://www.rfc-editor.org/rfc/rfc3629).
+- Text segmentation and display width: [Unicode UAX #29](https://www.unicode.org/reports/tr29/)
+  and [Unicode UAX #11](https://www.unicode.org/reports/tr11/).
+- xterm extensions and control-sequence behavior: [XTerm Control Sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html). This is an implementation reference, not an IETF RFC.
+- Linux framebuffer console limits and behavior: [Linux kernel framebuffer console documentation](https://www.kernel.org/doc/html/latest/fb/fbcon.html).
+- Linux virtual-console configuration: [systemd `vconsole.conf`](https://www.freedesktop.org/software/systemd/man/latest/vconsole.conf.html).
+
+---
+
 ## Web Client Implementation
 
 ### Listen Address
@@ -44,7 +196,8 @@ The web client uses AI.md's per-system-user `sys_` tokens and login; casterm has
 **Terminal rendering:**
 - Canvas-based terminal grid for performance (>1000 cells/frame)
 - Fallback: HTML table with `<span>` per cell for browsers without Canvas support
-- Font: embedded monospace (same as native GUI — Source Code Pro Nerd Font)
+- Font: embedded SauceCodePro Nerd Font by default; the built-in catalog and
+  fallback order follow "Embedded Font Catalog and Fallback"
 - Font loading: `@font-face` with `font-display: swap`
 - Cursor: CSS animation (ibeam shape, theme accent color)
 
