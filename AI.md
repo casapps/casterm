@@ -2911,7 +2911,7 @@ pub fn detect_ui_mode(explicit_server_flag: bool, env: &Env, caps: &Capabilities
 | GUI | native windows/dialogs/desktop integration | local desktop use | headless/SSH automation |
 | TUI | structured terminal app | interactive terminal workflows | `TERM=dumb`, plain-output contexts |
 | CLI | plain commands/text/json | automation, scripts, CI, pipes | none |
-| Server | embedded frontend+backend, listens on a port | explicit deployments, `--service` installs | never auto-select; never infer from headless/non-TTY signals alone |
+| Server | embedded frontend+backend, listens on a port | service-manager launches, explicit `--server`, or the exact headless condition in "Selection Priority" | auto-selected only for those service-manager/headless conditions; otherwise select it with `--server` |
 
 ---
 
