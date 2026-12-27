@@ -55,7 +55,8 @@ services return `503`.
 | `GET` | `/server/privacy` | Public privacy page |
 | `GET` | `/server/terms` | Public terms page |
 | `GET` | `/server/dpo` | Public data-protection contact page |
-| `GET` | `/server/healthz`, `/healthz` | Public health page and root alias |
+| `GET` | `/server/healthz` | Public health page |
+| `GET` | `/healthz` | Root alias for the public health page |
 | `GET` | `/server/auth/login` | Login form and CSRF challenge |
 | `POST` | `/server/auth/login` | URL-encoded `token`, `csrf_token`; valid login redirects to `/instances` |
 | `POST` | `/server/auth/logout` | URL-encoded `csrf_token`; expires the session cookie and redirects to login |

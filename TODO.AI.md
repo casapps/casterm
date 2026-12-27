@@ -6,6 +6,22 @@
   execution, file/security tools, localization and accessibility support, and
   graceful service lifecycle. Keep route, command, and page inventories paired
   with their docs as each feature lands.
+- Implement durable maintenance recovery from AI.md: persist each open episode
+  atomically with private permissions and fsync ordering; resume it after
+  startup; make the audit exit event idempotent; record the notification
+  decision before its at-most-once attempt; and remove the episode state only
+  after audit and notification terminal state are durable. Current maintenance
+  state is process-local.
+- Complete frontend response mapping and route inventories. Current HTML
+  about/help/health pages negotiate representations, while privacy, terms,
+  DPO, MCP help, and the instance page do not return their paired API document
+  for `Accept: application/json`; check every other server-owned page/action
+  against AI.md's mapping and declared exceptions. Replace the current
+  substring-based `Accept` checks with the specified media-range and quality
+  negotiation. IDEA.md currently has no
+  `### API routes` or `### Page routes` subsection; add the required inventories
+  for project-defined routes, or explicit `No project-defined ...` entries
+  where appropriate, before treating the current router as the contract.
 - Complete the server configuration surface beyond the current `server` and
   `db` fields: validation and precedence, init-only environment seeding,
   migration and reload behavior, runtime administration, database/cache/log

@@ -4,14 +4,25 @@
 
 The browser login form is served at `/server/auth/login`. It issues a
 short-lived CSRF challenge and accepts a `sys_` system-user token and
-challenge on its `POST` action. Successful login creates an HTTP-only,
-`SameSite=Strict` session cookie. Logout is a `POST` action that requires the
-session CSRF token. API requests use a `sys_` bearer token; credentials must
-not be placed in URLs.
+challenge on its `POST` action. Successful login sets an HTTP-only,
+`SameSite=Strict` session cookie with a 12-hour lifetime. The challenge cookie
+lasts five minutes. Logout is a URL-encoded `POST` action that requires the
+session CSRF token and clears the session cookie. Instance API requests use
+only a `sys_` bearer token; browser routes use the session cookie. Credentials
+must not be placed in URLs.
+
+The normal server startup currently uses an unavailable system-user provider,
+so login cannot establish a valid session and protected instance operations
+are unavailable. The login form returns a generic unauthorized error for
+invalid or unavailable credentials.
 
 The public health routes are `/server/healthz`, `/healthz`,
-`/api/v1/server/healthz`, and `/api/healthz`. Health output is limited to the
-application status and fixed degraded-state reasons.
+`/api/v1/server/healthz`, and `/api/healthz`. Browser paths negotiate HTML by
+default, JSON when `Accept` contains `application/json`, or plain text when it
+contains `text/plain`; API paths return JSON. Health output includes build and
+uptime metadata plus application, database, cache, disk, and maintenance
+status. Maintenance state currently exists only in process memory; durable
+recovery is unfinished and tracked in `TODO.AI.md`.
 
 ## Network exposure
 
