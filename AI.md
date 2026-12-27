@@ -424,8 +424,9 @@ The deliverable for each supported target is **one statically linked binary** th
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary; no `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`/wrapper-script tricks to find runtime libs
 - `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `otool -L`, `dumpbin /dependents`) appropriate to the target
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies
+- The GUI is not part of these static artifacts: it is the separate `gui` artifact ("GUI Build Separation")
 - Plugin systems, `dlopen` of arbitrary user code, and runtime extension loading from disk are forbidden unless IDEA.md explicitly defines a hardened plugin contract
-- Server capability (database driver, web templating, HTTP stack) is compiled into the same binary as the GUI/TUI/CLI layers — there is no separate "server-only" build artifact
+- Server capability (database driver, web templating, HTTP stack) is compiled into the same binary as the TUI/CLI layers — there is no separate "server-only" build artifact
 
 ### CRITICAL: Self-Contained Assets (with a Scoped Runtime-Data Exception)
 
@@ -6632,7 +6633,7 @@ This is the recommended starting point for satisfying common application and ser
 | Image decoding | `image`, `kamadak-exif`, `zune-image` | `libjpeg-sys`, `libpng-sys` |
 | TUI | `ratatui` + `crossterm` (pure Rust on Windows / Unix) | `ncurses-rs` (links system ncurses) |
 | Clipboard | `arboard` (pure-Rust on Linux via `x11rb` + Wayland data-device protocol; native APIs on macOS / Windows) | `clipboard` crate variants that link `libxcb` / GTK |
-| Desktop notifications | `notify-rust` (pure-Rust D-Bus on Linux/BSD; native APIs on macOS / Windows) | `libnotify-sys` |
+| Desktop notifications | `notify-rust` on Linux / BSD (pure-Rust D-Bus) and Windows; `osascript` (`display notification`) on macOS | `libnotify-sys`; `notify-rust` on macOS (compiles Objective-C) |
 | File / save / open dialogs | `rfd` configured with the pure-Rust XDG portal backend on Linux | GTK-based `rfd` backend, `tinyfiledialogs-sys` |
 | Theme detection | Linux / BSD: the freedesktop settings portal (`org.freedesktop.appearance` `color-scheme`) read through `zbus` 6.9 or newer; Windows: the registry through `windows-sys`; macOS: `defaults read -g AppleInterfaceStyle` | `dark-light`, `mundy` (both pull `zbus` 5, RUSTSEC-2026-0724), system polling that links GUI C libs |
 | Secrets storage | `secret-service` 6 or newer (Linux/BSD freedesktop Secret Service via D-Bus, on `zbus` 6.9 or newer), `security-framework` (Apple), `windows`/`windows-sys` (Windows) | `libsecret`, `libgnome-keyring`, `kwallet`, `keytar` |
@@ -7229,6 +7230,22 @@ make release
 
 **Operator-side install (the fourth exception).** `--service --install` (PART 4) and the packages and installers (PART 22) place the binary at the service path (`/usr/local/bin/{project_name}`) on the machine that will run it. That is the operator's action on their own system: AI sessions and development workflows never run it on the development machine, and the rules above stay in force there.
 
+## GUI Build Separation
+
+**A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build.** This is the one exception to "Single Static Binary".
+
+| Artifact | Contents |
+|----------|----------|
+| `{project_name}-{os}-{arch}` | Built without the `gui` cargo feature: static, CLI and TUI; a forced GUI mode reports `gui_unavailable` and never degrades |
+| `{project_name}-gui-{os}-{arch}` | The same program with the GUI, built with `--features gui` for Linux (`{arch}-unknown-linux-gnu` through `cargo zigbuild`, dynamically linked), macOS and Windows only, never BSD |
+
+- Every release job and every release target of the Makefile that builds the default artifact also builds the GUI artifact when GUI code exists, and uploads it beside the default one with the same checksums
+- A project whose IDEA.md declares the GUI as its only surface ships the GUI artifact as its deliverable
+- Linux: a crate that would link a system library at build time is used in its run-time loading mode (for Slint's `fontique`, the `fontconfig-dlopen` feature); nothing is linked at build time
+- Windows: `x86_64-pc-windows-gnu` GUI builds use `cargo build` (the MinGW linker has the DirectX libraries), `aarch64-pc-windows-gnullvm` uses `cargo zigbuild` (the toolchain image provides them)
+- GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps the GUI artifact
+- An update never replaces one artifact with the other
+
 ## Release Artifacts
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined above — single statically linked file, `-musl`/vendor/ABI tokens stripped
@@ -7238,7 +7255,7 @@ make release
 - Include two aggregate checksum manifests covering every release asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets, never per-artifact sidecar files; computed LAST, after `version.txt`/source-archive/SBOM are added to the binaries directory, over the full and identical file list (`FILES="$(ls)"` captured once, reused for both manifests) so the two manifests always cover the same asset set and never hash each other
 - Include release notes that describe actual changes
 - Include an SBOM (always — generated via `cargo-cyclonedx`; see PART 24 for the invocation). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
-- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the same single static binary plus desktop integration metadata; package metadata lives in `packaging/`
+- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the GUI artifact ("GUI Build Separation"), or the static binary for a package without a GUI, plus desktop integration metadata; package metadata lives in `packaging/`
 
 ### Server Binaries (Always)
 
@@ -7448,7 +7465,7 @@ docker/
 - Cross-compile linker: `mingw-w64-gcc` (Windows GNU), `zig` (cargo-zigbuild), `binaryen` (WASM optimisation)
 - `perf` — Linux performance counters, required by `flamegraph`/`samply` for profiling
 - Cross-compile targets: musl Linux (x86_64, aarch64, i686, armv7, riscv64), glibc Linux (x86_64, aarch64, i686, armv7, arm, riscv64, ppc64le, s390x), Windows GNU (x86_64, i686, aarch64), macOS (x86_64, aarch64), FreeBSD, WebAssembly (wasm32-unknown-unknown, wasip1, wasip2, emscripten), embedded ARM/RISC-V, Android (aarch64)
-- macOS targets link against the image's hand-written stub frameworks at `SDKROOT` (`CoreFoundation`, `Foundation`, `IOKit`, `OpenDirectory`, `Security`, `SystemConfiguration`, `libobjc`). No Apple SDK is downloaded, copied or needed. A stub lists only the symbols the allowed crates link: a missing framework or symbol is added to the toolchain image, never to the project
+- macOS targets link against the image's hand-written stub frameworks at `SDKROOT` (`AppKit`, `ApplicationServices`, `Carbon`, `CoreFoundation`, `CoreGraphics`, `CoreText`, `CoreVideo`, `Foundation`, `IOKit`, `Metal`, `OpenDirectory`, `OpenGL`, `QuartzCore`, `Security`, `SystemConfiguration`, `libobjc`). No Apple SDK is downloaded, copied or needed. A stub lists only the symbols the allowed crates link: a missing framework or symbol is added to the toolchain image, never to the project. A crate that compiles Objective-C cannot build, because there are no Apple headers
 - `cargo-audit`, `cargo-deny`, `cargo-tarpaulin`, `cargo-llvm-cov`, `grcov` — security and coverage
 - `cargo-nextest`, `cargo-make`, `just` — testing and task runners
 - `cargo-zigbuild`, `cross`, `cargo-ndk` — cross-compilation runners
@@ -11782,7 +11799,7 @@ pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
 
 Everything a user can do with their instances (list, switch, create, close, and the project's own actions) works in all three and in the web UI. A command that needs a running instance which does not exist exits `69` with the reason on stderr.
 
-Per-user interface preferences live in `cli.yml` in that user's config directory (0600), created on first use with the defaults below. It never holds a server address or a token. An administrator can set defaults for all users in the read-only global file ("Server and CLI Directories").
+Per-user interface preferences live in `cli.yml` in that user's config directory (0600), created on first use with every setting commented out beside its default, so an untouched file sets nothing and the global file's values apply; only what the user changes is an active key. It never holds a server address or a token. An administrator can set defaults for all users in the read-only global file ("Server and CLI Directories").
 
 ### Modes
 
@@ -12233,7 +12250,7 @@ if env.is_auto_detect_display_mode_gui() {
 ```rust
 // src/ui/gui/mod.rs
 // GUI is conditionally compiled
-// Build with: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl --features gui
+// Build with: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-gnu --features gui
 
 pub fn is_gui_available() -> bool {
     let env = display::detect_display_env();
@@ -13214,7 +13231,7 @@ Example commands (project-dependent):
 - Version and help are FLAGS (`--version`/`-v`, `--help`/`-h`), NOT commands
 - No `config` command - edit `cli.yml` directly
 - No `tui` command - TUI launches automatically when no arguments provided
-- Config file (`cli.yml`) is auto-created on first run with sane defaults
+- Config file (`cli.yml`) is auto-created on first run with every setting commented out, so built-in and global defaults stay in effect
 
 ### Output Formats
 
@@ -15437,6 +15454,7 @@ See PART 21 → UPDATE COMMAND for the update mechanism itself.
 - Renovate only updates the SHA; the **runtime-still-supported** verification (e.g., node24 vs deprecated runtimes) remains a manual check on every SHA bump (PART 24 → "Third-party Action Pinning")
 - Security advisories are blockers until triaged
 - Run `cargo audit` (and `cargo deny check advisories`) as part of CI to catch known vulnerabilities
+- **Reviewed advisory exception:** an advisory with no fixed release reachable through a crate this document requires is listed in `deny.toml` `[advisories] ignore` and `.cargo/audit.toml` with its ID, the reason, the crate that pulls it in and a review date at most 180 days ahead; an expired date fails the gate. Known case: RUSTSEC-2026-0724 through `accesskit_unix` (`zbus` 5, no AccessKit release on `zbus` 6 yet: upstream issue 927) is listed only while `cargo tree -i zbus@5` shows no other path to it
 
 ### Telemetry Rule
 
@@ -18352,7 +18370,7 @@ pub fn tracking_noscript(cfg: &TrackingConfig) -> String {
 <!-- In base template <head> section -->
 {{ trackingScript }}
 
-<!-- In <body>, after the toast region and the dialogs and before the one closing <script> (the simple provider's <noscript> pixel is invalid in <head>; it is not focusable, so the two skip links stay first; "Body and Page-Chrome Conformance" rule 1) -->
+<!-- In <body>, after the toast region and the dialogs and before the closing scripts (the simple provider's <noscript> pixel is invalid in <head>; it is not focusable, so the two skip links stay first; "Body and Page-Chrome Conformance" rule 1) -->
 {{ tracking_noscript|safe }}
 ```
 
@@ -19578,7 +19596,7 @@ pub struct StatsInfo {
 
 **Refresh contract (accessible, and the one definition of the countdown).** WCAG 2.2.1 and 2.2.2 fail a timed refresh the visitor cannot stop, so the page NEVER uses `<meta http-equiv="refresh">`.
 - **Always (no JavaScript):** a plain `Refresh` link to the same URL, beside the `Last checked` line. That is the working baseline.
-- **With JavaScript (an `app.js` enhancement, never required):** the page refreshes in place every 30 seconds and shows the `p.auto-refresh` line (`Auto-refreshing in {n}s`) with a `Pause` button (`aria-pressed`, label switching to `Resume`); a paused or reduced-motion visitor (`prefers-reduced-motion: reduce`) starts paused, and the countdown text is not a live region (it is not announced every second).
+- **With JavaScript (an `app.js` enhancement, never required; the one page-specific feature that lives in `app.js`, and the one timed refresh that is allowed):** the page refreshes in place every 30 seconds and shows the `p.auto-refresh` line (`Auto-refreshing in {n}s`) with a `Pause` button (`aria-pressed`, label switching to `Resume`); a paused or reduced-motion visitor (`prefers-reduced-motion: reduce`) starts paused, and the countdown text is not a live region (it is not announced every second).
 - **Without JavaScript** the `p.auto-refresh` line is not rendered, so the conformance assertion for the line applies only to the JavaScript run of the test.
 
 #### JSON (Accept: application/json)
@@ -31182,7 +31200,7 @@ These rules tighten the document skeleton of the public pages. The admin tree ke
 
 | No. | Rule |
 |-----|------|
-| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) ONE `<main id="main-content" class="site-main">`; (6) ONE `<footer class="site-footer">`; (7) `.nav-panel` and `.nav-overlay`, when a drawer exists, as later siblings of `<main>`, AFTER the footer and never between `<main>` and the footer (the general-sibling combinator `~` from the `nav-checkbox` reaches them; "Drawer containment"); (8) the toast region, every `<dialog>` and, when the tracking provider has one, its `<noscript>` pixel; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
+| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) ONE `<main id="main-content" class="site-main">`; (6) ONE `<footer class="site-footer">`; (7) `.nav-panel` and `.nav-overlay`, when a drawer exists, as later siblings of `<main>`, AFTER the footer and never between `<main>` and the footer (the general-sibling combinator `~` from the `nav-checkbox` reaches them; "Drawer containment"); (8) the toast region, every `<dialog>` and, when the tracking provider has one, its `<noscript>` pixel; (9) the `<script>` elements, last: `app.js`, then one for each scoped file the page requests ("Scoped JavaScript files"), and no other. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
 | 2 | **`<body>` attributes:** `class` only, holding at most one page hook (`page-{name}`, no rule of its own). Page data never sits in a `body` attribute (no `data-json`, no `data-widget`, no toast durations): configuration that `app.js` or a scoped file needs sits on the element it configures (the toast region), and data the visitor sees is rendered as content |
 | 3 | **`<body>` layout:** `body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }`, `.site-main { flex: 1 0 auto; }` (the class every `<main id="main-content">` carries: never by element name, rule 14 of the header table, and never by ID, which the CSS lint forbids; the `id` exists only as the skip-link target) and the footer follows the content without a spacer element. At a 320 px viewport, with the drawer closed, the document is never wider than the viewport on any page (`scrollWidth <= clientWidth`): a wider page is a defect found by the test, not tuned away with `overflow-x: hidden` on `body` |
 | 4 | **Headings and brand:** the brand is a link, never a heading. The first heading is the one `<h1 class="page-title">`; the `<h1>`, the brand text and the first card `<h2>` never repeat the same word or phrase (a home page whose brand, `<h1>` and first card are all "Search" is a defect): the `<h1>` names the page and each `<h2>` names what its card does |
@@ -47959,7 +47977,7 @@ All gates run inside the project Docker image — never on the host.
 A compliant Rust project following this specification:
 - is driven by `IDEA.md` project variables while `AI.md` stays read-only
 - preserves the governance/documentation discipline of this specification
-- ships one statically linked binary per target that is simultaneously the full server (web frontend, REST API, GraphQL API) and the CLI, TUI and GUI — never described as merely an "API server"
+- ships one statically linked binary per target that is simultaneously the full server (web frontend, REST API, GraphQL API) and the CLI and TUI, with the GUI as the separate `gui` artifact — never described as merely an "API server"
 - ships the optional server admin panel (PART 28) only when IDEA.md declares it, and is complete when it does
 - registers every running instance on the per-user socket registry and offers web instance switching scoped to the authenticated system user (PARTs 2, 4, 8, 15)
 - in system service mode, serves every system user from a single root-started listener (single/dual port) that routes to per-user instances through per-user relays — never per-user port binds (PART 4 → "System Service Mode")
