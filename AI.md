@@ -22703,7 +22703,7 @@ format_url(host, 8443, true);
 ```
 
 
-**Footer timestamp format:** `%B %d, %Y at %H:%M:%S %Z` → `December 04, 2025 at 13:05:13 EST` is the ENGLISH form of the one user-facing timestamp contract, not a fixed layout: every user-facing timestamp (pages, footer, emails, TUI and CLI output) is rendered by the i18n date-time formatter with the locale's long date-time layout (`en`: `%B %d, %Y at %H:%M:%S %Z`; another language uses its own layout, month names and digits, "Time zone for formatting" and the locale-format table in PART 31), in the zone resolved per request (the server timezone: this template has no user accounts, so there is no user timezone); the CLI and TUI use the CLI's language and the zone of the machine they run on (`TZ` when set, else the operating-system zone). Every `%B %d, %Y at %H:%M:%S %Z` written elsewhere in this document means this `en` rendering. Use `%Y-%m-%dT%H:%M:%S%:z` (RFC 3339) only where machine-readability matters (API responses, logs, health endpoints)
+**Footer timestamp format:** `%B %d, %Y at %H:%M:%S %Z` → `December 04, 2025 at 13:05:13 EST` is the ENGLISH form of the one user-facing timestamp contract, not a fixed layout: every user-facing timestamp (pages, footer, emails, TUI and CLI output) is rendered by the i18n date-time formatter with the locale's long date-time layout (`en`: `%B %d, %Y at %H:%M:%S %Z`; another language uses its own layout, month names and digits, "Time zone for formatting" and the locale-format table in PART 31), in the zone resolved per request (the server timezone: this template has no user accounts, so there is no user timezone); the CLI and TUI use the CLI's language and the zone of the machine they run on (`TZ` when set, else the operating-system zone). Every `%B %d, %Y at %H:%M:%S %Z` written elsewhere in this document means this `en` rendering. The one exception is a live clock (a clock widget): it shows the time on the visitor's own device and may use that locale's short form. Use `%Y-%m-%dT%H:%M:%S%:z` (RFC 3339) only where machine-readability matters (API responses, logs, health endpoints)
 
 **"Last update" MUST use build date, NEVER hardcoded.** Use `{build_datetime}` template variable which comes from `build_date()`, derived from `BUILD_EPOCH` (see "Embedded Build Info"). This ensures the footer always shows when the binary was built, not a static date in the source code.
 
@@ -24369,7 +24369,10 @@ The viewport matrix of "Layout Integrity & Polish Contract (REQUIRED)" gains the
 - no table, image, `<pre>` or form control extends past its grid cell; a `.table-wrapper` that scrolls is allowed, and its own box must stay inside the cell;
 - at `lg` and up an editor or data page shows its aside beside the main block; below `lg` it is below it;
 - at 1920 px the main content of a list, editor or data page is at least 60% of the viewport width, and a credential form is no wider than `--container-xs`;
-- every filter field and every control has an accessible name from a visible label (a visually hidden label only on a search field).
+- every filter field and every control has an accessible name from a visible label (a visually hidden label only on a search field);
+- on a freshly loaded page no control that nobody has touched shows invalid styling (error border or message);
+- every button or button row below a form control is at least `--space-4` from it;
+- every visible timestamp matches the locale's `format.datetime` (a live clock excepted).
 
 ## Panels, Toggles, Button Use and Text Checks
 
