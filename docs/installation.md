@@ -3,15 +3,22 @@
 ## Binary
 
 Download the release artifact for the operating system and architecture from
-[GitHub Releases](https://github.com/casapps/casterm/releases). The GUI
-supports both X11 and Wayland on Linux and BSD. GUI and native terminal
-capability depends on the release artifact and platform.
+[GitHub Releases](https://github.com/casapps/casterm/releases). The standard
+artifact contains the server, CLI, and TUI. A separate `casterm-gui-*`
+artifact adds the GUI on Linux, macOS, and Windows; GUI artifacts are not
+published for BSD.
 
 Run the binary as the ordinary user who owns the sessions:
 
 ```sh
 ./casterm
 ```
+
+Use the matching `casterm-gui-*` artifact to launch a graphical window. The
+standard artifact maps automatic display detection to the TUI when an
+interactive terminal is available, or to CLI/headless behavior otherwise.
+Setting `display.mode: gui` in the user's CLI configuration with a standard
+artifact exits with `gui_unavailable`.
 
 ## Docker
 

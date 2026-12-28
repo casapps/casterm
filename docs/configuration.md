@@ -35,6 +35,12 @@ The current top-level sections are:
 
 The generated configuration is the authoritative reference for defaults in
 that build. Invalid values are normalized to safe defaults with a warning.
+`display.mode` accepts `auto`, `gui`, or `tui`; it is a configuration setting,
+not a CLI flag. The default release artifact has no GUI feature. In automatic
+mode it uses the TUI when an interactive non-dumb terminal is available, uses
+CLI in an interactive dumb terminal, and selects headless/server behavior
+without an interactive terminal. A forced `gui` setting exits with
+`gui_unavailable`; use the separate GUI artifact to open a window.
 
 ## Server
 

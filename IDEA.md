@@ -222,6 +222,7 @@ internal_org: casapps
 
 | Path | Method | Auth | Purpose | Request/response |
 |---|---|---|---|---|
+| `/api/v1/instances` | GET | `sys_` bearer token | List the user's instances | No body; `200` with `data.instances`; `503` when the per-user instance service is unavailable |
 | `/api/v1/instances` | POST | `sys_` bearer token | Create a named or automatically named instance | JSON `{ "name": "optional-name" }`; `201` with `data.instance`; `422` for an invalid name; `503` when the per-user instance service is unavailable |
 | `/api/v1/instances/{name}` | DELETE | `sys_` bearer token | Close one of the user's instances | No body; `200` with `data.closed`; `404` for an invalid name; `503` when the per-user instance service is unavailable |
 | `/ws` | GET | Same-origin request with a valid system-user session cookie or `sys_` bearer token | Upgrade to the terminal WebSocket relay for an instance | Query `instance` is required; successful requests upgrade to WebSocket; invalid Origin returns `403`, missing identity `401`, invalid instance `400`, unavailable instance service `503` |
@@ -230,6 +231,7 @@ internal_org: casapps
 
 | Path | Method | Page or action | Auth | Purpose | Form fields | Paired API route |
 |---|---|---|---|---|---|---|
+| `/instances` | GET | Instance list page | Browser session cookie or `sys_` bearer token | List the user's active instances | N/A | `GET /api/v1/instances` |
 | `/instances` | POST | Create instance action | Browser session cookie and valid CSRF token | Create an instance and redirect to its terminal page | URL-encoded `name` (optional), `csrf_token` | `/api/v1/instances` |
 | `/instances/{name}/close` | POST | Close instance action | Browser session cookie and valid CSRF token | Close an instance and redirect to the instance list | URL-encoded `csrf_token` | `/api/v1/instances/{name}` |
 | `/terminal/{name}` | GET | Terminal page | Browser session cookie or `sys_` bearer token | Render the terminal page for an instance; its terminal transport uses the WebSocket API route | N/A | `/ws` |

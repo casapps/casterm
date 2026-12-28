@@ -14,6 +14,23 @@ implemented command-line options; it does not describe planned commands.
 | `--color WHEN` | Set `auto`, `on`, or `off` terminal colors |
 | `--config FILE`, `-c FILE` | Select configuration file |
 | `--list-themes` | Print built-in theme names |
+| `--shell COMMAND [SHELL]` | Print shell completions, an eval command, or shell help |
+
+## Shell integration
+
+```sh
+casterm --shell completions bash
+casterm --shell completions zsh
+casterm --shell init
+eval "$(casterm --shell init)"
+```
+
+`--shell completions` generates the current binary's completion script for
+`bash`, `zsh`, `fish`, `powershell`, or `pwsh`. If the shell is omitted,
+CASTERM detects it from `$SHELL` and falls back to Bash. `--shell init` prints
+the command to load completions in the current shell. For `sh`, `dash`, and
+`ksh`, completions return usage status 2 and init prints a harmless comment.
+Use `casterm --shell --help` for shell integration help.
 
 ## Server options
 
@@ -29,6 +46,15 @@ user server persona; use `--server system` to select the system persona.
 Service installation and lifecycle subcommands are not implemented.
 
 ## Native terminal options
+
+The standard release artifact contains CLI and TUI surfaces. GUI builds are
+separate artifacts produced with the Cargo `gui` feature and are published for
+Linux, macOS, and Windows. Automatic mode uses the GUI only in a GUI build;
+otherwise it uses TUI when an interactive non-dumb terminal is available,
+CLI for a command or interactive dumb terminal, and the server for a headless
+launch. Setting
+`display.mode: gui` in the standard artifact's CLI configuration exits with
+`gui_unavailable` instead of falling back.
 
 | Option | Purpose |
 |---|---|

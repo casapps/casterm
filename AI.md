@@ -250,8 +250,8 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-30; PART 3
   - `### Threat model & abuse cases`
   - `### Security decisions & exceptions`
   - `### API routes`
-- `### API routes` MUST list every route the project defines beyond the template's own: method, path, auth requirement, purpose and a request/response summary, native and compatibility APIs included. A project with none writes `No project-defined routes.` The route drift test (PART 14) reads this inventory
-- `### Page routes` is REQUIRED for every project that serves server-rendered pages or HTML form actions of its own beyond the template's (pages and token or form actions of an IDEA.md feature): each row gives method, path, page or action, auth requirement, purpose and, for an action, its form fields and paired API route (or `N/A` only for the working-copy exception defined by the frontend response-mapping rule; browser-only controls are not HTTP routes). A project with none writes `No project-defined pages.` API routes and server-rendered page routes have SEPARATE inventories (`### API routes` and `### Page routes`): a route is listed in exactly one, and the route drift test (PART 14) reads both.
+- `### API routes` MUST list every route the project defines beyond the template's own: method, path, auth requirement, purpose and a request/response summary, native and compatibility APIs included. A project with none writes `No project-defined routes.` The route drift test (PART 13) reads this inventory
+- `### Page routes` is REQUIRED for every project that serves server-rendered pages or HTML form actions of its own beyond the template's (pages and token or form actions of an IDEA.md feature): each row gives method, path, page or action, auth requirement, purpose and, for an action, its form fields and paired API route (or `N/A` only for the working-copy exception defined by the frontend response-mapping rule; browser-only controls are not HTTP routes). A project with none writes `No project-defined pages.` API routes and server-rendered page routes have SEPARATE inventories (`### API routes` and `### Page routes`): a route is listed in exactly one, and the route drift test (PART 13) reads both.
 - `### Homepage` is REQUIRED for every project that serves a web page at `/`: the content "Homepage Rendering" draws. Fields: `title` (the page title that names what the page does; default the branding `tagline`, or the translated "Home" when there is none; never the app name, which is the brand, so the `<h1>` never repeats the brand text), `description` (default the branding `tagline`), optional `badge` (a label and a status of `ok`, `info`, `warning` or `neutral`, showing a real state), optional `lead_component` (the main functional block shown in the lead, such as a search box, named as it appears in `### UI components`), optional `actions` (at most two links, each a stable `id`, `label` and `url`, the first one primary), optional `stats` (each a stable `id`, `label` and a real `value`), and `sections` in order, each with a stable `id`, a `title` (required for `items` and `commands`; a `component` section without a title is drawn directly on the page with no heading and no card, the "Tool homepage" form), an optional `description`, and ONE of: `items` (feature or link cards: each a stable `id`, `label`, `description` and an optional `url`), `commands` (a Quick Start: each a stable `id`, a `lang` label such as `bash` and the `command` text) or one functional `component` (named as in `### UI components`)
 - `### UI components` is REQUIRED for every project that adds a feature component beyond the "Component catalog": a table of name, block and elements, variants and states ("Feature components and exempt CSS"); a project with none writes `No project-defined components.`
 - `### JavaScript features` is REQUIRED for every project that has a scoped JavaScript file ("Scoped JavaScript files") or whose `app.js` holds code beyond the closed list of "JavaScript budget and the closed list": one row per feature with its file (`static/js/pages/{page}.js`, `static/js/components/{component}.js`, or `app.js`), the page or component it serves, the user action and why HTML and CSS cannot do it; a project with none writes `No project-defined JavaScript.`
@@ -334,7 +334,7 @@ All paths in this document are relative to `{project_dir}` (the git repository r
 
 ### CRITICAL: AI.md Is the Source of Truth
 
-**About this file:** `AI.md` is the complete, authoritative specification for `{project_name}`. `IDEA.md` declares project-specific WHAT (scope, features, product identity); `SPEC.md` declares project-specific rule overrides. When code, docs, or prior sessions disagree with `AI.md`, `AI.md` wins — fix the drift, do not fix the spec to match the drift. `SPEC.md` is the one file that can override `AI.md`: if the two conflict, `SPEC.md` wins — that is its purpose.
+**About this file:** `AI.md` is the authoritative baseline for `{project_name}`. `IDEA.md` declares project-specific WHAT (scope, features, product identity); `SPEC.md` declares project-specific rule overrides. When code, docs, or prior sessions disagree with `AI.md`, `AI.md` wins — fix the drift, do not fix the spec to match the drift. `SPEC.md` is the one file that can override `AI.md`: if the two conflict, `SPEC.md` wins — that is its purpose.
 
 ### CRITICAL: Specification Outranks Global Configuration
 
@@ -422,9 +422,9 @@ The required deliverable for each supported target is **one statically linked de
 
 **Rules:**
 - No `glibc` runtime dependency on Linux release artifacts — musl by default; BSD artifacts use the platform's native libc, statically linked where allowed
-- A BSD artifact may link the base system libc dynamically where the build environment has no static libraries for it; the static rule is about third-party libraries. It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
+- A BSD artifact may link base-system libraries dynamically where the build environment has no static libraries for them; the static rule is about third-party libraries. FreeBSD release verification permits only `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9` as `NEEDED` entries (PART 6 → "Build Rules"). It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary; no `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`/wrapper-script tricks to find runtime libs
-- `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `otool -L`, `dumpbin /dependents`) appropriate to the target
+- Release verification inspects ELF metadata on Linux musl and requires no interpreter program header or `DT_NEEDED` entries; macOS, Windows and FreeBSD use the target-specific checks and allowlists in PART 6 → "Build Rules"
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies
 - The GUI is not part of these static artifacts: it is the separate `gui` artifact ("GUI Build Separation")
 - Plugin systems, `dlopen` of arbitrary user code, and runtime extension loading from disk are forbidden unless IDEA.md explicitly defines a hardened plugin contract
@@ -473,8 +473,8 @@ The AI acts as: Senior Rust Developer, UI-UX Designer, Beta Tester, and end User
 | Situation | Required action |
 |---|---|
 | Flag/route/config name unclear | Grep the codebase and `AI.md`/`IDEA.md`/`SPEC.md` before inventing one |
-| Ambiguous requirement | Ask the user (see Question Format below) |
-| Unclear whether a rule applies to HYBRID | Check this file first; only ask if genuinely silent or contradictory |
+| Ambiguous requirement | Read the complete owning sections and apply `SPEC.md` > `AI.md` > `IDEA.md` within each file's scope; research uncertain external facts; ask only if a project-specific behavior choice remains undefined |
+| Unclear whether a rule applies to HYBRID | Read this file's type scope and the owning rule; apply the documented hierarchy; ask only if a project-specific behavior choice remains undefined |
 
 ### Never Rush or Skip
 
@@ -490,7 +490,7 @@ Skipping verification to "save time" is not permitted. The cost of a wrong guess
 
 ### When to STOP and ASK
 
-- The spec and the existing code disagree and it's unclear which is authoritative.
+- A project-specific behavior choice remains unresolved after reading the current specs and related sections and checking authoritative external sources where relevant.
 - A change would touch security-sensitive logic (auth, TLS, tokens) in a way not explicitly covered by this document.
 - A destructive or irreversible action is implied but not explicitly requested.
 
@@ -513,7 +513,7 @@ Every change is verified against ground truth before being reported as done — 
 | Library/business logic | Run the relevant unit tests in-container; add a test if none covers it |
 | Behavior-preserving refactor | Run full test suite before and after; outputs must match |
 | CLI/TUI/GUI binary | Run the binary in-container (Incus) exercising the affected surface; GUI changes are verified against both X11 and Wayland backends |
-| Single static binary requirement | `file` the produced binary; confirm no dynamic deps (`ldd` reports "not a dynamic executable" on Linux) |
+| Single static binary requirement | Inspect Linux musl ELF metadata; require no interpreter program header and no `DT_NEEDED` entries |
 | Asset embedding | Confirm the binary runs with no external asset directory present |
 | Server routes (web + API) | Exercise both the web page and the JSON endpoint for the changed feature |
 | Performance change | Benchmark before/after in-container |
@@ -666,7 +666,7 @@ Every piece of user-facing text (UI labels, error messages shown to users, email
 
 1. Re-read the relevant PART fully — most apparent contradictions are resolved by context elsewhere in the same PART.
 2. Check `IDEA.md`/`SPEC.md` for a project-specific override.
-3. If still contradictory or silent, ask the user with the Question Format above.
+3. Resolve wording from the documented authority hierarchy and HYBRID type scope. Fix an internal AI.md contradiction in the template; ask only when a project-specific behavior choice remains undefined.
 4. Never silently pick an interpretation and proceed on a security-sensitive or irreversible decision.
 
 ## AI.md Is Read-Only
@@ -889,7 +889,7 @@ curl -q -LSsf -X POST -d '{"key":"value"}' {url}
 
 ## Handling Ambiguity
 
-When the specification is unclear: 1) check if it's clarified elsewhere in the spec; 2) look for similar patterns already handled; 3) ask the user — don't guess; 4) document the decision in IDEA.md `## Business logic` (`AI.md` is read-only) for future reference.
+When the specification seems unclear: 1) read the full owning section and its cross-references; 2) apply the authority hierarchy and HYBRID type scope; 3) research uncertain external facts using current authoritative sources; 4) ask only for a project-specific behavior choice those sources do not settle; 5) record product behavior in IDEA.md `## Business logic` and technical overrides in SPEC.md.
 
 ## Target Audience
 
@@ -950,7 +950,7 @@ If migration would require breaking a released public contract (flag, route, con
 
 **Verification protocol:** after migration, run the full existing test suite plus a manual smoke test of the top 3 user-facing flows before declaring the migration done.
 
-**When AI is unsure:** ask, using the standard Question Format, rather than guessing which side of a conflict wins.
+**When AI is unsure:** read the current owning rules, resolve conflicts through the documented authority hierarchy and HYBRID type scope, and research uncertain external facts. Ask only when a project-specific behavior choice remains undefined.
 
 **Migration checklist:** CLI flags preserved · directory structure aligned · configuration compatible or shimmed · code patterns consistent with PART 3 · Docker build updated to PART 6.
 
@@ -2436,7 +2436,7 @@ impl LibsqlClient {
 
 | Use Case | Driver |
 |----------|--------|
-| Default (no config needed) | `sqlite` (file auto-created at `{data_dir}/db/server.db`) |
+| Default (no config needed) | `sqlite` (files auto-created in `{data_dir}/db/`: `server.db` and `users.db`) |
 | Single server, local data | `sqlite` (sqlx sqlite feature) |
 | A single instance whose database is hosted (Turso cloud) | `libsql` |
 | Self-hosted libSQL server | `libsql` |
@@ -2453,7 +2453,7 @@ impl LibsqlClient {
 | `actix-web` (if not chosen) | N/A - pick one framework | `axum` |
 | Any library requiring system C deps | Breaks static builds | Find pure Rust alternative |
 
-**Static Binary Rule:** All libraries must support static linking. If a library requires system C dependencies, find a pure Rust alternative or use the bundled/vendored variant. **Static check (every release target).** On Linux musl, `readelf -d` shows no `NEEDED` entry and `readelf -l` shows no interpreter (a `static-pie` or statically linked ELF). A Windows executable imports only system DLLs (`KERNEL32`, `ADVAPI32`, `bcrypt`, `ntdll` and the `api-ms-win-*` Universal CRT forwarders), never a mingw runtime DLL or a third-party DLL. macOS and BSD follow the platform lines of the single-static-binary rule. A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
+**Static Binary Rule:** All libraries must support static linking. If a library requires system C dependencies, find a pure Rust alternative or use the bundled/vendored variant. **Static check (every release target).** On Linux musl, ELF metadata must have no interpreter program header and no `DT_NEEDED` entries; a failed or incomplete inspection fails the check. A Windows executable imports only system DLLs (`KERNEL32`, `ADVAPI32`, `bcrypt`, `ntdll` and the `api-ms-win-*` Universal CRT forwarders), never a mingw runtime DLL or a third-party DLL. macOS and BSD follow the platform-specific inspection and allowlists of PART 6 → "Build Rules". A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
 
 ### Example Cargo.toml
 
@@ -2556,7 +2556,7 @@ Before proceeding, confirm you understand:
 | PID File | `/var/run/{internal_org}/{internal_name}/{internal_name}.pid` |
 | SSL | `/etc/{internal_org}/{internal_name}/ssl/` (letsencrypt/, local/) |
 | Security | `/var/lib/{internal_org}/{internal_name}/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `/var/lib/{internal_org}/{internal_name}/db/` (server.db) |
+| SQLite DB | `/var/lib/{internal_org}/{internal_name}/db/` (server.db and users.db) |
 | Service | `/etc/systemd/system/{internal_name}.service` |
 
 ### User (non-privileged)
@@ -2574,7 +2574,7 @@ Before proceeding, confirm you understand:
 | PID File | `~/.local/share/{internal_org}/{internal_name}/server/{internal_name}.pid` |
 | SSL | `~/.config/{internal_org}/{internal_name}/server/ssl/` (letsencrypt/, local/) |
 | Security | `~/.local/share/{internal_org}/{internal_name}/server/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/server/db/` (server.db) |
+| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/server/db/` (server.db and users.db) |
 
 ---
 
@@ -2595,7 +2595,7 @@ Before proceeding, confirm you understand:
 | PID File | `/var/run/{internal_org}/{internal_name}/{internal_name}.pid` |
 | SSL | `/Library/Application Support/{internal_org}/{internal_name}/ssl/` (letsencrypt/, local/) |
 | Security | `/Library/Application Support/{internal_org}/{internal_name}/data/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `/Library/Application Support/{internal_org}/{internal_name}/data/db/` (server.db) |
+| SQLite DB | `/Library/Application Support/{internal_org}/{internal_name}/data/db/` (server.db and users.db) |
 | Service | `/Library/LaunchDaemons/{plist_name}.plist` |
 
 ### User (non-privileged)
@@ -2613,7 +2613,7 @@ Before proceeding, confirm you understand:
 | PID File | `~/Library/Application Support/{internal_org}/{internal_name}/server/{internal_name}.pid` |
 | SSL | `~/Library/Application Support/{internal_org}/{internal_name}/server/ssl/` (letsencrypt/, local/) |
 | Security | `~/Library/Application Support/{internal_org}/{internal_name}/server/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `~/Library/Application Support/{internal_org}/{internal_name}/server/db/` (server.db) |
+| SQLite DB | `~/Library/Application Support/{internal_org}/{internal_name}/server/db/` (server.db and users.db) |
 | Service | `~/Library/LaunchAgents/{plist_name}.plist` |
 
 ---
@@ -2635,7 +2635,7 @@ Before proceeding, confirm you understand:
 | PID File | `/var/run/{internal_org}/{internal_name}/{internal_name}.pid` |
 | SSL | `/usr/local/etc/{internal_org}/{internal_name}/ssl/` (letsencrypt/, local/) |
 | Security | `/var/db/{internal_org}/{internal_name}/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `/var/db/{internal_org}/{internal_name}/db/` (server.db) |
+| SQLite DB | `/var/db/{internal_org}/{internal_name}/db/` (server.db and users.db) |
 | Service | `/usr/local/etc/rc.d/{internal_name}` |
 
 ### User (non-privileged)
@@ -2653,7 +2653,7 @@ Before proceeding, confirm you understand:
 | PID File | `~/.local/share/{internal_org}/{internal_name}/server/{internal_name}.pid` |
 | SSL | `~/.config/{internal_org}/{internal_name}/server/ssl/` (letsencrypt/, local/) |
 | Security | `~/.local/share/{internal_org}/{internal_name}/server/security/` (geoip/, blocklists/, cve/, trivy/) |
-| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/server/db/` (server.db) |
+| SQLite DB | `~/.local/share/{internal_org}/{internal_name}/server/db/` (server.db and users.db) |
 
 ---
 
@@ -2673,7 +2673,7 @@ Before proceeding, confirm you understand:
 | Backup | `%ProgramData%\Backups\{internal_org}\{internal_name}\` |
 | SSL | `%ProgramData%\{internal_org}\{internal_name}\ssl\` (letsencrypt\, local\) |
 | Security | `%ProgramData%\{internal_org}\{internal_name}\data\security\` (geoip\, blocklists\, cve\, trivy\) |
-| SQLite DB | `%ProgramData%\{internal_org}\{internal_name}\data\db\` (server.db) |
+| SQLite DB | `%ProgramData%\{internal_org}\{internal_name}\data\db\` (server.db and users.db) |
 | Service | Windows Service Manager |
 
 ### User (non-privileged)
@@ -2690,7 +2690,7 @@ Before proceeding, confirm you understand:
 | Backup | `%LocalAppData%\Backups\{internal_org}\{internal_name}\` |
 | SSL | `%AppData%\{internal_org}\{internal_name}\server\ssl\` (letsencrypt\, local\) |
 | Security | `%LocalAppData%\{internal_org}\{internal_name}\server\security\` (geoip\, blocklists\, cve\, trivy\) |
-| SQLite DB | `%LocalAppData%\{internal_org}\{internal_name}\server\db\` (server.db) |
+| SQLite DB | `%LocalAppData%\{internal_org}\{internal_name}\server\db\` (server.db and users.db) |
 
 ---
 
@@ -2708,7 +2708,7 @@ Before proceeding, confirm you understand:
 | Cache | `/data/{project_name}/cache/` |
 | Logs | `/data/log/{project_name}/` |
 | Log File | `/data/log/{project_name}/server.log` |
-| SQLite DB | `/data/db/sqlite/` (server.db) |
+| SQLite DB | `/data/db/sqlite/` (server.db and users.db) |
 | Backup | `/data/backups/{project_name}/` |
 | Internal Port | `80` |
 
@@ -2846,7 +2846,7 @@ CLI is the **required** fallback and the default for non-interactive work.
 
 ## Reference Detection Logic
 
-Server-persona selection has three inputs: an explicit `--server {user|system|agent}` CLI flag, launch by a detected service manager, or headless detection (no TTY, no display and no command). There is no server-persona environment variable or config key. The separate application mode uses `--mode` / `MODE` or `server.mode` and only selects `production`, `development` or `debug`; it never selects the server persona.
+Server-persona selection has three inputs: an explicit `--server {user|system}` CLI flag, plus `--server agent` only when `IDEA.md` declares `Component: agent`; launch by a detected service manager; or headless detection (no TTY, no display and no command). There is no server-persona environment variable or config key. The separate application mode uses `--mode` / `MODE` or `server.mode` and only selects `production`, `development` or `debug`; it never selects the server persona.
 
 ```rust
 pub enum UiMode {
@@ -3727,7 +3727,7 @@ The only broker-to-client notification is `{"jsonrpc":"2.0","method":"socket.cha
 
 | Rule | Detail |
 |---|---|
-| Never executes | No method takes or runs a command, argument list, environment, script, plugin, URL or configuration value, and no message makes the holder start a program or open, read, write or delete a file it names. It never creates instances: a user creates their own, and the web UI does so through that user's relay |
+| Never executes | No method takes or runs a command, argument list, environment, script, plugin, URL or configuration value, and no message makes the holder start a program or open, read, write or delete a file it names. It never accepts `instance.create` or starts an instance; only the authenticated user's relay may create that user's default instance through the restricted relay method |
 | Identity | The user is taken from the peer credential (`SO_PEERCRED` Linux, `LOCAL_PEERCRED` macOS/BSD, the pipe client token on Windows), never from a field. Root gets no extra method and no view of other users |
 | Input | Root reads bytes from any local user, so: one JSON object a line, at most 4 KiB; a fixed schema per method with unknown fields rejected; `name` matches `[A-Za-z0-9._-]{1,64}`; `title` at most 256 bytes with control characters removed |
 | Limits | 64 sockets per user, 10 requests a second per user, 4 open connections per socket owner beyond its registrations, 30 seconds to send a whole line |
@@ -3771,6 +3771,7 @@ The local socket and the Agent Channel use the same versioned method schemas. A 
 | `instance.resize` | `{ "name": string, "stream_id": string, "rows": integer, "cols": integer }`; dimensions are `1`–`1000` | `{ "rows": integer, "cols": integer }` | Resizes the instance PTY and reports its effective size |
 | `instance.detach` | `{ "name": string, "stream_id": string }` | `{ "detached": true }` | Ends only that attachment; the instance keeps running. A dropped local or WebSocket connection detaches its streams |
 | `instance.close` | `{ "name": string }` | `{ "closed": true }` | Ends the instance and all its streams; the socket registration is removed after the instance exits |
+| `instance.create` | Relay/Agent Channel only: `{ "name": string|null }`; `null` asks the relay to allocate a unique name | `{ "socket": <socket-record> }` | Starts this product's own default interactive instance under the authenticated user's identity, using only fixed project arguments and the default surface declared in IDEA.md. A supplied name must match `[A-Za-z0-9._-]{1,64}` and be unique case-insensitively for that user; it is a display/registry name only and never becomes a command, path or environment value. The relay registers the new instance before replying; if start or registration fails, it terminates the child and returns an error. It is not accepted by `{internal_name}_server.sock` or an instance `{name}.sock`. |
 | `instance.output` | Notification params: `{ "name": string, "stream_id": string, "sequence": integer, "data": string, "eof": boolean }` | Notification, no JSON-RPC response | `data` is standard base64 raw PTY output of at most 48 KiB decoded per notification, `sequence` starts at 1 and increases by one per stream, and the final notification has `eof: true` and empty `data`; it includes `exit_code` when the process exited |
 
 An unknown instance returns JSON-RPC error `-32001`; an unknown or detached stream returns `-32002`; invalid params use `-32602`. Standard JSON-RPC errors retain their standard codes. The 48 KiB decoded input limit keeps the base64 JSON message below the 1 MiB frame limit.
@@ -3811,7 +3812,7 @@ To reach that user's sockets the holder starts a **relay**: the same binary, run
 | One server | One enrollment per local user: `enroll` while enrolled is refused until `remove` |
 | Token | A `sys_` token with scope `agent`, one per machine, made by the central user and shown once. It may only open the agent channel. Stored hashed like the web token; revoking it closes the channel at once |
 | Ownership | The token names the central account that sees this machine's sockets. `status` shows that account, and only that account's sessions reach them |
-| Remote actions | List, create, attach, input, resize, detach and close, plus the project's own `{name}.sock` methods. No file transfer, command, install, update or configuration method of its own |
+| Remote actions | `socket.list`, `instance.create`, attach, input, resize, detach and close, plus the project's own `{name}.sock` methods. Create starts only this product's default instance with fixed arguments; no file transfer, arbitrary command, install, update or configuration method is exposed |
 | Offline | The central server keeps the enrollment and shows the machine and its last known sockets as offline |
 
 ### Agent Commands
@@ -3905,9 +3906,11 @@ PART 22's rule, bind and then drop to the `{internal_name}` service user, applie
 | Web server | `{internal_name}` | TLS, HTTP and the web UI. It cannot open a user's socket, read the token store or add a record |
 | Relay | the signed-in user | Connects that session to that user's `{name}.sock` |
 
-The web server asks the broker for one thing only, "resolve this token and start its relay". The broker checks the token itself and takes the user from its own store, so a compromised web server cannot pick a user. The broker starts its relay with the fixed arguments of the binary: `setgroups` → `setgid` → `setuid` (verified, not reversible), a fresh environment from the user's account, the user's home as working directory. If any step fails nothing is started and the attempt is audited.
+The web server asks the broker only to resolve a token, start or close its user-bound relay, forward the closed set of relay methods below, and synchronize token metadata. The broker checks the token itself and takes the user from its own store, so a compromised web server cannot pick a user. The broker starts its relay with the fixed arguments of the binary: `setgroups` → `setgid` → `setuid` (verified, not reversible), a fresh environment from the user's account, the user's home as working directory. If any step fails nothing is started and the attempt is audited.
 
-**Private broker/web-child IPC (not `{internal_name}_server.sock`):** before dropping privileges, the broker creates a private inherited local channel (a socket pair or anonymous pipe on Unix; a restricted inherited handle on Windows) whose other end exists only in the web child. This channel is not a filesystem socket, is never passed to a user process, and is the sole web-child path for system-token resolution and relay requests. Its closed JSON-RPC method set contains `broker.auth.resolve`, `broker.relay.request`, and `broker.relay.close`. The child sends `{"jsonrpc":"2.0","id":"auth-1","method":"broker.auth.resolve","params":{"token_hash":"<64 lowercase SHA-256 hex>"}}`; it never sends the raw token or an OS username. An invalid, revoked, or disabled hash returns only `{"authenticated":false}`. A valid hash returns `{"authenticated":true,"username":"<broker-owned username>","uid":"<broker-owned UID-or-SID>","token_generation":<integer>,"relay_id":"<opaque UUID>"}`. The broker derives the identity from its authoritative root-owned store, starts a relay restricted to that identity, and binds the opaque `relay_id` to that user and token generation; the child cannot substitute another username or open another user's socket. `broker.relay.request` takes that `relay_id`, a method from the version 1 `instance.*` or IDEA-defined project method list, and the method's closed `params` object. The broker verifies the handle's user and current token generation, then forwards the request through the user-owned relay and returns its result; relay notifications return on the private channel with the same handle. The broker rejects unknown handles, stale generations, and methods outside those lists without contacting a user socket. `broker.relay.close` closes only that handle's streams and relay session. A `token.set` or `token.revoke` invalidates old-generation relay handles and closes their streams. The broker returns no other user's identity, token hash, or token record. JSON-RPC framing and error codes match the local protocol, with a 4 KiB message limit, closed fields, and a generic `-32602` for malformed input. The public `{internal_name}_server.sock` method list stays closed and is not extended for this purpose.
+**Private broker/web-child IPC (not `{internal_name}_server.sock`):** before dropping privileges, the broker creates a private inherited local channel (a socket pair or anonymous pipe on Unix; a restricted inherited handle on Windows) whose other end exists only in the web child. This channel is not a filesystem socket, is never passed to a user process, and is the sole web-child path for system-token resolution, relay requests and token-mirror synchronization. Its closed JSON-RPC method set contains `broker.auth.resolve`, `broker.relay.request`, `broker.relay.close`, `broker.token.mirror.next` and `broker.token.mirror.ack`. The child sends `broker.auth.resolve` with only a lowercase SHA-256 token hash; it never sends the raw token or an OS username. An invalid, revoked, or disabled hash returns only `{"authenticated":false}`. A valid hash returns `{"authenticated":true,"username":"<broker-owned username>","uid":"<broker-owned UID-or-SID>","token_generation":<integer>,"relay_id":"<opaque UUID>"}`. The broker derives identity from its authoritative root-owned store, starts a relay restricted to it, and binds `relay_id` to that user and token generation; the child cannot substitute another username or open another user's socket. `broker.relay.request` accepts only `socket.list`, `instance.create`, version 1 `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`, `instance.close`, `token.set`, `token.revoke`, `token.list`, or an IDEA-defined project method. Each token method is forwarded through the same user-bound relay, so it can affect only that peer user's records; token hashes may cross this private channel, raw tokens may not. `instance.create` starts only the product's default instance with fixed arguments. The broker verifies every handle's user and current token generation, returns relay results on the same handle, and rejects unknown handles, stale generations, and methods outside this closed set before contacting a user socket. `broker.relay.close` closes only that handle's streams and relay session. A token mutation invalidates old-generation relay handles and closes their streams. The broker returns no other user's identity, token hash or token record. JSON-RPC framing and error codes match the local protocol. Auth, close, mirror and other control messages are at most 4 KiB; `broker.relay.request` messages, their results, and notifications carrying terminal bytes or the bounded socket/token inventories are at most 66 KiB. Every method has closed fields and malformed input receives generic `-32602`. The public `{internal_name}_server.sock` method list stays closed and is not extended for this purpose.
+
+The broker owns token hashes, so the web child never reads the token store. After each successful token mutation (`token.set` or `token.revoke`, including CLI-originated mutations), the broker durably increments a global sequence and records a mirror event containing only `sequence`, broker-derived `username`, `scope`, optional agent `name`, `generation`, enabled state and timestamps—never a token hash or raw token. `broker.token.mirror.next` takes `{ "after_sequence": integer }` and returns `{ "event": null }` or `{ "event": { "sequence", "username", "scope", "name", "generation", "enabled", "created_at", "last_seen_at" } }`; the child cannot supply an identity. The web child continuously polls while its database is connected, including when no browser request or database reconnect occurs, applying events in global sequence order. It applies each event idempotently and stores the highest contiguous applied sequence in the same database transaction. It then calls `broker.token.mirror.ack` with that sequence. Acknowledgment is cumulative and idempotent: the broker removes retained events through the acknowledged sequence, including after a child restart. The broker durably records the highest sequence it has offered and rejects an acknowledgment beyond it, so the child cannot skip an event that was never offered. At startup and after reconnect, the child acknowledges its stored applied sequence before requesting the next event, so a crash after database commit but before acknowledgment cannot strand an already-applied event. The broker retains unacknowledged events across restart. If the database is unavailable, the child keeps its cursor unchanged and retries with bounded backoff; no broker mutation waits on the database. Each mirror request, response and event stays under 4 KiB.
 
 On Windows the service takes the user's token from their logged-on session (`CreateProcessAsUser`); a user with no session cannot be served by the system service, and the service never asks for or stores a password. For this the broker runs as LocalSystem, and the web server child runs under a restricted token.
 
@@ -4310,10 +4313,10 @@ fn setup_middleware(router: Router<AppState>) -> Router<AppState> {
 | **server.yml** | YAML configuration file on disk |
 | **Configuration** | Settings (stored only in the config files: `server.yml`, `server.d/*` and `secrets.yml`) |
 | **Database** | SQLite (local) or libsql/Turso (remote) |
-| **Server Address** | The bind address for the server (e.g., `[::]`, `0.0.0.0`, `127.0.0.1`) |
+| **Server Address** | The effective listen scope for incoming web connections (for example, `private`, `127.0.0.1`, or a CIDR range); it is not the kernel socket bind address |
 | **FQDN** | Fully Qualified Domain Name (e.g., `api.example.com`) |
 
-**IMPORTANT:** We use "Server Address" (bind address), NOT "Server Name". The server address is where the server listens; the FQDN is how clients reach it.
+**IMPORTANT:** "Server Address" means the effective listen scope, NOT "Server Name" or the kernel bind address. The scope controls which destination addresses are accepted; the FQDN is how clients reach the server.
 
 ### Configuration Source of Truth
 
@@ -4625,17 +4628,29 @@ db:
 
 ### Full Database Schema Summary
 
-**Table names:** the SQLite names are the unprefixed names (`rate_limits`, `audit_log`), all in `server.db`. In a remote libsql/Turso database the same tables carry the prefix `srv_` (`rate_limits` becomes `srv_rate_limits`), and there is no other prefix. The specification's SQL is written with the unprefixed names; the database layer owns the mapping: every table and index name goes through ONE function that returns the name unchanged for SQLite and `srv_` plus the name for libsql, and no query, `CREATE` or schema-update statement spells a table or index name any other way, so the same statements and the same code serve both drivers. An index name follows its table (`idx_rate_limits_window` becomes `srv_idx_rate_limits_window`), because index names are database-wide.
+**Table names:** SQLite uses unprefixed names. Its server tables live in `server.db`; the `system_users` table lives in `users.db`. A remote libsql/Turso database holds both schemas in one database: server tables use the `srv_` prefix and user tables use `usr_` (`rate_limits` becomes `srv_rate_limits`; `system_users` becomes `usr_system_users`). SQL in this specification uses unprefixed names; the database layer applies the schema-specific prefix to every table and index name for libsql and leaves names unchanged for SQLite. No query, `CREATE` or schema-update statement spells a mapped table or index name directly. An index follows its table schema (`idx_rate_limits_window` becomes `srv_idx_rate_limits_window`; a user-table index receives `usr_`).
 
-**Server Tables (srv_* prefix in remote DB, or server.db in SQLite):**
+**Server Tables (`server.db` in SQLite, `srv_` prefix in the remote database):**
 
 | Table | Purpose |
 |-------|---------|
 | `rate_limits` / `srv_rate_limits` | Rate limiting counters |
 | `audit_log` / `srv_audit_log` | Config changes, request log, security events |
+| `app_secrets` / `srv_app_secrets` | Generated secrets and rotation rows |
+| `learned_origins` / `srv_learned_origins` | Trusted-proxy origins used by CORS and CSP |
 | `scheduler_tasks` / `srv_scheduler_tasks` | Scheduled task definitions |
 | `scheduler_history` / `srv_scheduler_history` | Task execution history |
+| `update_check_state` / `srv_update_check_state` | Last successful release-channel check |
 | `backups` / `srv_backups` | Backup metadata |
+| `owners` / `srv_owners` | Anonymous resource owners |
+| `api_tokens` / `srv_api_tokens` | Owner primary and linked API tokens |
+
+**User Tables (`users.db` in SQLite, `usr_` prefix in the remote database):**
+
+| Table | Purpose |
+|-------|---------|
+| `system_users` / `usr_system_users` | System-user token hashes and metadata |
+| IDEA-defined tables with a `username` foreign key to `system_users` | The project's per-system-user records |
 
 ## Boolean Handling
 
@@ -4826,9 +4841,11 @@ impl CreateResourceRequest {
 
 ## Environment Variables
 
-**Which variables are read when.** An environment variable is read at EVERY start only when it locates the app's files, binds its listener, names the host, selects the run mode or shapes terminal output: values a service definition or a container sets per deployment, which must win over the files and must never be stored. Every other variable is INIT-ONLY: it is read once, on the first run, to seed `server.yml` (a credential goes to `secrets.yml`), and is ignored afterwards; a later change of an init-only variable has no effect, and the setting is changed in the files or the admin panel instead ("Configuration Files"). An every-start variable is never written to any file, overrides every file, and appears read-only in the admin panel (when the project implements it) and in `--maintenance config show` with the variable named as its source (a variable that has no configuration key, such as `DATABASE_DIR`, is listed there in its own `environment` group with its name, effective value and source `environment`), except `PID_FILE` and `DEBUG`: the PID file path is an operational path with no configuration key (`server.pid` only turns the PID file on or off) and the debug flag is a per-run opt-in that deliberately has no `server.yml` key ("Debug Flag"), so neither is stored and neither `--maintenance config show` nor the admin panel lists them. No other variable is read (there is no generic `{PROJECT_NAME}_*` override, and the client binaries follow the same rule with their own closed lists), with one explicit exception: a variable that the operator names in a `${NAME}` reference inside a configuration value ("Connection Strings" → "References") is read at every configuration load. That is the operator's own indirection, so the name needs no declaration and is never written to a file. The closed lists govern configuration overrides only: operational detection inputs are read where their own sections define them and never feed a key or appear in `--maintenance config show` as a source. They are `DISPLAY` and `WAYLAND_DISPLAY` (display and privilege detection), `container`, `KUBERNETES_SERVICE_HOST`, `INVOCATION_ID`, `RC_SVCNAME`, `SVDIR` and `S6_LOGGING` (container and service-manager detection), `SSH_CLIENT`, `SSH_TTY`, `SSH_CONNECTION`, `MOSH`, `TMUX`, `STY`, `__CFBundleIdentifier` (macOS) and `SESSIONNAME` (Windows) (remote, multiplexer and GUI-session detection), `SHELL` (completion shell detection), the platform base directories `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramData` and `TMPDIR` (default paths) and, for CLI output only, `LANG` and `LC_ALL` (the system-locale step of language selection; a configured language key or flag outranks them).
+**Which variables are read when.** An environment variable is read at EVERY start only when it locates the app's files, binds its listener, names the host, selects the run mode, shapes terminal output, or is an exact project-specific runtime credential declared in IDEA.md with its owner key, surface and precedence. Such a credential overrides that key only in the declared surface, is never written to a file, and is always masked. These are values a service definition or a container sets per deployment, which must win over the files and must never be stored. Every other variable is INIT-ONLY: it is read once, on the first run, to seed `server.yml` (a credential goes to `secrets.yml`), and is ignored afterwards; a later change of an init-only variable has no effect, and the setting is changed in the files or the admin panel instead ("Configuration Files"). An every-start variable is never written to any file, overrides every file, and appears read-only in the admin panel (when the project implements it) and in `--maintenance config show` with the variable named as its source (a variable that has no configuration key, such as `DATABASE_DIR`, is listed there in its own `environment` group with its name, effective value and source `environment`), except `PID_FILE` and `DEBUG`: the PID file path is an operational path with no configuration key (`server.pid` only turns the PID file on or off) and the debug flag is a per-run opt-in that deliberately has no `server.yml` key ("Debug Flag"), so neither is stored and neither `--maintenance config show` nor the admin panel lists them. No other variable is read beyond these tables and exact IDEA.md-declared project-specific runtime credentials (there is no generic `{PROJECT_NAME}_*` override, and the client binaries follow the same rule with their own closed lists), with one explicit exception: a variable that the operator names in a `${NAME}` reference inside a configuration value ("Connection Strings" → "References") is read at every configuration load. That is the operator's own indirection, so the name needs no declaration and is never written to a file. The closed lists govern configuration overrides only: operational detection inputs are read where their own sections define them and never feed a key or appear in `--maintenance config show` as a source. They are `DISPLAY` and `WAYLAND_DISPLAY` (display and privilege detection), `container`, `KUBERNETES_SERVICE_HOST`, `INVOCATION_ID`, `RC_SVCNAME`, `SVDIR` and `S6_LOGGING` (container and service-manager detection), `SSH_CLIENT`, `SSH_TTY`, `SSH_CONNECTION`, `MOSH`, `TMUX`, `STY`, `__CFBundleIdentifier` (macOS) and `SESSIONNAME` (Windows) (remote, multiplexer and GUI-session detection), `SHELL` (completion shell detection), the platform base directories `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramData` and `TMPDIR` (default paths) and, for CLI output only, `LANG` and `LC_ALL` (the system-locale step of language selection; a configured language key or flag outranks them).
 
 ### Every-Start Variables
+
+The table lists template-defined names. Exact project-specific runtime credential variables are declared by name under the owning feature in IDEA.md, with their secret key, surface and precedence; the declaration is the only permitted extension.
 
 | Variable | Description |
 |----------|--------------|
@@ -4866,7 +4883,7 @@ impl CreateResourceRequest {
 
 **Directory variables are applied on EVERY startup, never "once".** Precedence: flag, then environment variable, then the matching `{section}.dir` key (`data.dir`, `log.dir`, `cache.dir`, `backup.dir`), then the platform default (PART 4). `CONFIG_DIR` and `--config` locate `server.yml` itself, so `config.dir` can only come from them and the app never writes it to the file; a `config.dir` line an operator writes there is accepted and ignored (it is informational and never used to find the file); `DATABASE_DIR` has no key.
 
-**`DATABASE_DIR` locates the SQLite files.** `{db_dir}` is `DATABASE_DIR` when it is set, otherwise `{data_dir}/db` natively and in a container alike (container detection is not part of the default); the default SQLite file is `{db_dir}/server.db` (and `{db_dir}/users.db` where the project has it). Every path in this specification written as `{data_dir}/db/server.db` is that default with `DATABASE_DIR` unset; the container image sets `DATABASE_DIR=/data/db/sqlite`, so the same file is `/data/db/sqlite/server.db` there. A configured `db.url` always wins over the default path.
+**`DATABASE_DIR` locates the SQLite files.** `{db_dir}` is `DATABASE_DIR` when it is set, otherwise `{data_dir}/db` natively and in a container alike (container detection is not part of the default); the default SQLite files are `{db_dir}/server.db` and `{db_dir}/users.db`. Every path in this specification written as `{data_dir}/db/server.db` is that default with `DATABASE_DIR` unset; the container image sets `DATABASE_DIR=/data/db/sqlite`, so the same file is `/data/db/sqlite/server.db` there. A configured `db.url` always wins over the default path.
 
 ### Command-Scoped Variables
 
@@ -6799,7 +6816,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 - The default artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary") — this applies equally when it runs as a server: it embeds its own frontend assets, templates, and static files, and never ships a companion asset directory. When IDEA.md declares a GUI, the separate GUI artifact also embeds its required assets and follows "GUI Build Separation"
 - Keep the static-link rustflags in `.cargo/release-paths.toml`, which only release commands load, and name `--target` on every one of them; never put `+crt-static` in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`, because a command without `--target` (`cargo test`, `cargo clippy`, a coverage run) would apply it to proc-macros and build scripts on the musl image host, which cannot build them statically. Do not set `RUSTFLAGS` because it overrides configured rustflags. The image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
 - All runtime assets are embedded at compile time; the repo's `assets/` directory is build-time input only (PART 0 → "Self-Contained Assets")
-- A static-binary self-check runs as part of CI (`ldd` on Linux musl artifacts must show "not a dynamic executable" or only kernel-vDSO; `otool -L` on macOS must show only Apple-provided frameworks; `dumpbin /dependents` on Windows GNU/static-CRT builds must show no MinGW runtime DLLs)
+- A static-binary self-check runs as part of CI. On Linux musl, run `llvm23-readobj --program-headers --dynamic-table "$ARTIFACT"`; require successful inspection of an ELF file with a `ProgramHeaders` block, and fail if the output contains `Type: PT_INTERP` or `Tag: DT_NEEDED`. A failed command, non-ELF output, missing program-header output, or either forbidden entry fails the check. Do not use `ldd`: this image reports valid static ELF binaries as "not a valid dynamic program". On macOS, `llvm23-otool -L` must show only Apple-provided frameworks. On Windows GNU/static-CRT builds, `llvm23-objdump -p` must show only Windows OS system DLLs. On FreeBSD, `llvm23-objdump -p` may show only these base-system dependencies: `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`; any other `NEEDED` entry fails.
 - If a workspace is used, keep one top-level `Cargo.toml` as the build entry point
 - Recommended release profile in `Cargo.toml`:
 
@@ -7211,7 +7228,7 @@ help:
 7. Then runs `./tests/run_tests.sh` (the basic tier of Phase 2): it builds the local-platform debug binaries and checks that the server starts without errors and that `--help`, `--version` and the CLI work
 8. A green `make test` proves the code-quality gates CI runs (vet, static analysis, vulnerability and shell checks, tests, coverage) for the same commit. The CI-only checks (the license check, which, where the project automates it, is its own workflow `licenses.yml` of "Automated License Checking" and not a job of `ci.yml`, secret scan, workflow policy, image scan, browser E2E) are not part of `make test`: each has its own local command (PART 28 and the testing part), and the pre-commit gate tests the tree being committed (uncommitted changes outside the commit are stashed, or a clean checkout of the commit is used), never a working tree that CI cannot see
 
-**Test host and static linking.** The `casjaysdev/rust` image's host is `x86_64-unknown-linux-musl`, and a static-linked host cannot build proc-macro crates (`askama_derive`, `thiserror`, `serde_derive`, ...): Cargo stops with "cannot produce proc-macro for `...` as the target `x86_64-unknown-linux-musl` does not support these crate types". So `+crt-static` is NEVER set through `RUSTFLAGS`, `[build] rustflags` or a `[target.*]` entry that a command without `--target` reads; the unit-test commands (`cargo test`, `cargo clippy`, `cargo llvm-cov`) run with no static flag and no `--target`, which builds and runs the tests on the image's host (dynamic musl). The static flag belongs to the release and cross builds only: it lives in `.cargo/release-paths.toml`, which only a release command loads, and that command names `--target`, which keeps build scripts and proc-macros out of its reach, and the artifact is then checked static (`file`/`ldd`) as the build steps require. Verified in the image: a crate using `askama` tests green with no flag, fails with the error above under `RUSTFLAGS="-C target-feature=+crt-static"`, and builds and tests green with `--target x86_64-unknown-linux-musl` plus the flag given by `--config`; the same flag read from the `[target.x86_64-unknown-linux-musl]` table of `.cargo/release-paths.toml` reaches rustc together with the path remapping for the release command and is absent from a plain `cargo build`. Procedural macros, `build.rs` scripts and their build-dependencies are HOST tools, not part of the runtime target: they build on that dynamic host, so a rule such as "every crate compiles with `--target x86_64-unknown-linux-musl`" covers only the code that ships in the binary.
+**Test host and static linking.** The `casjaysdev/rust` image's host is `x86_64-unknown-linux-musl`, and a static-linked host cannot build proc-macro crates (`askama_derive`, `thiserror`, `serde_derive`, ...): Cargo stops with "cannot produce proc-macro for `...` as the target `x86_64-unknown-linux-musl` does not support these crate types". So `+crt-static` is NEVER set through `RUSTFLAGS`, `[build] rustflags` or a `[target.*]` entry that a command without `--target` reads; the unit-test commands (`cargo test`, `cargo clippy`, `cargo llvm-cov`) run with no static flag and no `--target`, which builds and runs the tests on the image's host (dynamic musl). The static flag belongs to the release and cross builds only: it lives in `.cargo/release-paths.toml`, which only a release command loads, and that command names `--target`, which keeps build scripts and proc-macros out of its reach, and the artifact is then checked for the absence of an ELF interpreter program header and `DT_NEEDED` entries, as the build steps require. Verified in the image: a crate using `askama` tests green with no flag, fails with the error above under `RUSTFLAGS="-C target-feature=+crt-static"`, and builds and tests green with `--target x86_64-unknown-linux-musl` plus the flag given by `--config`; the same flag read from the `[target.x86_64-unknown-linux-musl]` table of `.cargo/release-paths.toml` reaches rustc together with the path remapping for the release command and is absent from a plain `cargo build`. Procedural macros, `build.rs` scripts and their build-dependencies are HOST tools, not part of the runtime target: they build on that dynamic host, so a rule such as "every crate compiles with `--target x86_64-unknown-linux-musl`" covers only the code that ships in the binary.
 
 **When to use (Local Development - NOT CI/CD):**
 
@@ -7327,7 +7344,7 @@ make release
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined above — single statically linked file, `-musl`/vendor/ABI tokens stripped
 - Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-freebsd-amd64` (the 7-platform matrix; freebsd/arm64 is excluded as a Rust Tier 3 target; a subset is acceptable only when IDEA.md narrows platform scope)
-- A static-linkage verification step is part of release: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against an allowlist (kernel vDSO, Apple system frameworks, Windows kernel32/user32 etc.) — anything outside the allowlist fails the release
+- A static-linkage verification step is part of release: Linux musl uses `llvm23-readobj --program-headers --dynamic-table` and must have no `PT_INTERP` program header or `DT_NEEDED` entry; macOS `llvm23-otool -L` output is checked against Apple system frameworks; Windows GNU `llvm23-objdump -p` output is checked against Windows OS system DLLs; FreeBSD `llvm23-objdump -p` output is checked against exactly `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`. Any other dependency fails the release.
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include two aggregate checksum manifests covering every release asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets, never per-artifact sidecar files; computed LAST, after `version.txt`/source-archive/SBOM are added to the binaries directory, over the full and identical file list (`FILES="$(ls)"` captured once, reused for both manifests) so the two manifests always cover the same asset set and never hash each other
 - Include release notes that describe actual changes
@@ -7825,7 +7842,7 @@ By default `casjaysdev/rust:latest` carries no GUI-stack C dev libraries at link
 - **X11**: prefer the pure-Rust `x11rb` crate (no `libX11` involvement at any stage). `x11-dl` is **also acceptable** — it uses runtime `dlopen` and contributes no link-time C dep. Do **not** use `x11`, `xlib-sys`, or any other crate that resolves libX11 symbols at link time.
 - **Wayland**: use `wayland-client` / `wayland-rs` with the `dlopen` feature enabled (or an equivalent runtime-loading mode). The binary then opens `libwayland-client.so` lazily at runtime if Wayland is detected, but contains no link-time dependency on it.
 - **OpenGL / EGL / Vulkan**: when in scope, use Rust loaders that resolve symbols at runtime (e.g., `libloading`, or `glow` / `ash` configured for runtime loading) so the binary stays portable across hosts with different GPU stacks.
-- After every release build, the static-linkage check (`ldd`, `otool -L`, `dumpbin /dependents`) MUST confirm there is no link-time dependency on `libX11` / `libwayland-client` / `libGL` / `libEGL` / `libVulkan`. With `x11rb`, `libX11` will not appear in the runtime `dlopen` set either; with `x11-dl` it will appear only when an X11 session is actually used.
+- After every release build, the static-linkage check (`ldd`, `llvm23-otool -L`, `llvm23-objdump -p`) MUST confirm there is no link-time dependency on `libX11` / `libwayland-client` / `libGL` / `libEGL` / `libVulkan`. With `x11rb`, `libX11` will not appear in the runtime `dlopen` set either; with `x11-dl` it will appear only when an X11 session is actually used.
 
 ### X11 and Wayland Forwarding (Mandatory for GUI/Display Testing)
 
@@ -7941,7 +7958,7 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 │   ├── cache/                        # App cache
 ├── db/                               # All database storage
 │   ├── sqlite/                       # SQLite databases
-│   │   └── server.db                # Main app database
+│   │   └── server.db and users.db      # Main and local system-user databases
 │   └── valkey/                       # Valkey/Redis data (if used)
 ├── log/                              # Log files
 │   └── {project_name}/               # App logs
@@ -7955,7 +7972,7 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 |------|---------|
 | `/config/{project_name}/` | App config (server.yml, ssl/) |
 | `/data/{project_name}/` | App data (uploads, cache) |
-| `/data/db/sqlite/` | SQLite databases (server.db) |
+| `/data/db/sqlite/` | SQLite databases (server.db and users.db) |
 | `/data/db/valkey/` | Valkey/Redis persistence |
 | `/data/log/{project_name}/` | App logs |
 | `/data/backups/{project_name}/` | Backup archives |
@@ -7970,7 +7987,7 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 └── data/
     ├── {project_name}/        # App data
     ├── db/
-    │   ├── sqlite/           # SQLite databases (server.db)
+    │   ├── sqlite/           # SQLite databases (server.db and users.db)
     │   └── valkey/           # Valkey (if multi-service)
     ├── log/
     └── backups/
@@ -7978,7 +7995,7 @@ See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of r
 
 **Key principles:**
 - All SQLite databases in `/data/db/sqlite/` (not scattered)
-- Database name is ALWAYS `server.db` (globally consistent)
+- Database files are `server.db` and `users.db`; their table ownership is defined in PART 10
 - External services (valkey) have their own `/data/db/{service}/` dirs
 - Compose mounts entire `/config` and `/data` — not individual subdirectories
 
@@ -9202,7 +9219,7 @@ PHASE 5: Server startup (actual server start)
       ├─ No --port? → check PORT env var (same format)
       ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pid` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/server.d/* drop-ins (same file selection, order, replace-whole-value and fall-through rules as PART 5 → "Configuration Files"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `log.audit.group` and `log.audit.file` occurs at step 8d2 and the one DNS key file path read at step 8d4, and neither affects binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
       └─ No file, or no `server.port` in it? → the default for the context: port `80` in an application container (it starts as root, so step 8f binds it before the drop), otherwise a random port in 64000-64999 (a system container or any host; single, HTTP); step 13 writes it to the new config
-      Listen address (resolved in the same early step): `--address` flag > `LISTEN` env > the early peek of `server.address` > default `private` ("Listen Scope"; the socket binds `[::]`, with an IPv4 `0.0.0.0` fallback when the kernel has no IPv6, logged once as a warning). `[::]` and `::` are both accepted for `--address`, `LISTEN` and `server.address`; the brackets are stripped before the value is parsed as an IP. Privileged sockets are bound to THIS address and never to a broader one; step 13 never rebinds (`server.address` needs a restart, PART 12)
+      Listen scope (resolved in the same early step): `--address` flag > `LISTEN` env > the early config peek of `server.address` > default `private` ("Listen Scope"). `[::]` and `::` are both accepted as the IPv6 wildcard scope values for `--address`, `LISTEN` and `server.address`; the brackets are stripped before parsing. The kernel listener binds `[::]` for dual-stack service, with an IPv4 `0.0.0.0` fallback only when IPv6 is unavailable (logged once as a warning), independently of the effective scope. Each accepted connection is checked against its local destination address. Privileged and unprivileged listeners use that same wildcard bind and scope check; the wildcard bind does not widen the allowed scope. A `server.address` change requires restart; step 13 never rebinds (PART 12)
    e2. Daemonize (manual start only; never for `--service start` or in a container, see "Daemonization"): when `--daemon` was given, or the early peek found `server.daemonize: true`, re-execute now (marker `_DAEMON_CHILD=1`) and exit the parent with 0. This happens BEFORE any privileged socket is bound, so the child repeats steps 6-8e (all idempotent) and binds the ports itself; a bound socket never has to cross the re-execute.
    f. Bind ALL privileged ports (< 1024) NOW while still root:
       ├─ For each port < 1024: create and bind a socket on the resolved listen address, store fd
@@ -9258,7 +9275,7 @@ PHASE 5: Server startup (actual server start)
     └─ Configure rotation (per-log rotate/keep policies)
 
 15. Initialize database:
-    ├─ Connect to the databases (SQLite: {data_dir}/db/server.db for server state, and {data_dir}/db/users.db for admins, users and tokens, PART 10)
+    ├─ Connect to the databases (SQLite: {data_dir}/db/server.db for server state and optional admin sessions, and {data_dir}/db/users.db for system-user metadata and per-user records, PART 10)
     ├─ Create each database file if missing
     ├─ Run CREATE TABLE IF NOT EXISTS for all tables of each database
     ├─ Run schema migrations if needed
@@ -10119,17 +10136,25 @@ impl ConfigManager {
 
 **Database Schema :**
 
-Every project supports two database modes, one at a time: local SQLite (the default, described here) and a remote libsql/Turso database (`db.driver: libsql`; the driver is always compiled in, so remote support is required of every project and is switched on only by configuration). The local mode uses a single database file:
-- `server.db` - Server state (rate limits, audit log, scheduler, backups) — never configuration, which lives only in the config files (`server.yml`, `server.d/*`, `secrets.yml`)
+Every project supports two database modes, one at a time: local SQLite (the default, described here) and a remote libsql/Turso database (`db.driver: libsql`; the driver is always compiled in, so remote support is required of every project and is switched on only by configuration). The local mode uses two database files:
+- `server.db` — server state and application resources (rate limits, audit log, secrets, scheduler, update checks, backups, owners and API tokens; optional admin sessions and panel state)
+- `users.db` — system-user metadata and token hashes (`system_users`)
+
+Neither file stores configuration, which lives only in the config files (`server.yml`, `server.d/*`, `secrets.yml`).
 
 | Database | Table | Purpose |
 |----------|-------|---------|
 | `server.db` | `rate_limits` | Sliding window rate limit counters |
 | `server.db` | `audit_log` | Config changes, security events, request log |
 | `server.db` | `app_secrets` | Generated secrets and their rotation rows (see "`app_secrets` schema") |
+| `server.db` | `learned_origins` | Trusted-proxy origins used by CORS and CSP |
 | `server.db` | `scheduler_tasks` | Background task definitions |
 | `server.db` | `scheduler_history` | Task run history |
+| `server.db` | `update_check_state` | Last successful release-channel check |
 | `server.db` | `backups` | Backup metadata and history |
+| `server.db` | `owners` | Anonymous resource owners |
+| `server.db` | `api_tokens` | Owner primary and linked API tokens |
+| `users.db` | `system_users` | System-user token hashes and metadata |
 
 **`app_secrets` schema (the primary database: `server.db` for a SQLite primary; with a remote primary the table is `srv_app_secrets` there and `server.db` holds only the encrypted mirror copy, "Local SQLite Mirror"):** a key-value table that holds the generated secrets of PART 11 and their rotation bookkeeping.
 
@@ -10143,7 +10168,7 @@ CREATE TABLE IF NOT EXISTS app_secrets (
 
 `name` is the secret name used in PART 11 (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and the `{name}_previous` and `{name}_previous_until` rotation rows); `value` is base64 text (or a UTC ISO 8601 timestamp for `*_until` and `*_at` rows); In the primary database `value` is stored as written here, not encrypted, except where a row's own rule wraps it (`encryption_key_previous`, `pgp_priv_enc`); only the local mirror wraps every value. A read base64-decodes it, unwrapping first where its rule says so. `updated_at` is UTC ISO 8601. Every timestamp of this table is written by the application as RFC 3339 UTC with a `Z` suffix and read by the one shared timestamp parser of "Scheduled rotation of `cookie_signing_key`", never by a SQL default or a driver-specific time type. **Startup initialization:** after the schema step, in ONE transaction, every generated secret whose row is missing is created from `crypto/rand` and inserted with `INSERT ... ON CONFLICT DO NOTHING`, so an existing row is never replaced and two processes starting together end with the same values. The values are never logged, never returned by an API, and are restored with the database from a backup.
 
-**A missing `server.db` is recreated EMPTY at startup (schema, defaults and newly generated secrets only).** Nothing beyond the schema is reconstructible from the configuration files: owner tokens, audit, security and resource state, and the generated secrets live only in the database and come back only by restoring a backup. Configuration never lives in the database, so the files stay the sole source of truth.
+**A missing `server.db` or `users.db` is recreated at startup with its schema; generated secrets are initialized in `server.db`.** Nothing beyond the schema is reconstructible from the configuration files: owner tokens, system-user token hashes, audit, security and resource state, and generated secrets live only in the databases and come back only by restoring a backup. Configuration never lives in either database, so the files stay the sole source of truth.
 
 **Database Modes:**
 
@@ -10231,6 +10256,9 @@ See **PART 10: DATABASE** for full database configuration.
 | Upsert | `ON CONFLICT DO UPDATE` | `ON CONFLICT DO UPDATE` |
 | Boolean | `INTEGER (0/1)` | `INTEGER (0/1)` |
 
+**Year 2038 regression coverage.** Every timestamp or Unix-time database value uses a signed 64-bit integer, and no column, variable, API value, or wire field narrows epoch seconds to 32 bits. The ordinary unit-test suite checks conversion, parsing, and serialization at Unix seconds `2147483647` (`2038-01-19T03:14:07Z`), `2147483648` (one second later), `2208988800` (`2040-01-01T00:00:00Z`), and `253402300799` (`9999-12-31T23:59:59Z`). These cases run with the normal unit-test gate and need no database.
+
+The separate `./tests/database_compatibility.sh` suite is a manual test target and runs at least quarterly through each provider's scheduled CI trigger where supported. It also runs when a database driver, schema, or date/time mapping changes; it is never part of `make test` or ordinary push/pull-request gates. It exercises every SQL driver supported by this template: bind and read back the signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, and round-trip the matching UTC date/time values `2038-01-19T03:14:07Z`, `2038-01-19T03:14:08Z`, `2040-01-01T00:00:00Z`, and `9999-12-31T23:59:59Z` using each driver's mapped types. It asserts that schema types match the mapping table and fails on truncation, overflow, mapping mismatch, or changed values. MySQL and MariaDB must use `DATETIME`, never `TIMESTAMP`, so range behavior does not depend on server version or platform. The test binds values directly and does not depend on database-side Unix-time conversion functions. See [MySQL date and time types](https://dev.mysql.com/doc/refman/8.4/en/datetime.html) and [MariaDB `TIMESTAMP`](https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp).
 
 **Automatic Detection:**
 
@@ -11511,7 +11539,7 @@ pub fn get_base_domain() -> String
 pub fn get_wildcard_domain() -> Option<String>
 ```
 
-**When no origin resolves** (`BuildAbsoluteURL`/`build_absolute_url` answers false): an email link is not built, the message is NOT sent and one WARN names the missing origin; an OAuth callback makes that provider's sign-in unavailable with an admin notice (the server still starts); Swagger/OpenAPI omits `servers` (relative URLs); a page link falls back to the bare path; a JSON field whose contract is an absolute URL (the MCP help `url` and `aliases`, every other "absolute URL" field; the one exception is the origin list `urls` of `/api/autodiscover`, which is then an empty array) carries the root-relative path instead (`/api/{api_version}/server/mcp`), so the fixed schema keeps every field and its string type and a client resolves it against the URL it used. Nothing ever emits an absolute URL with an empty host.
+**When no origin resolves** (`BuildAbsoluteURL`/`build_absolute_url` answers false): an email link is not built, the message is NOT sent and one WARN names the missing origin; an OAuth callback makes that provider's sign-in unavailable with an admin notice (the server still starts); Swagger/OpenAPI omits `servers` (relative URLs); a page link falls back to the bare path; a JSON field whose contract is an absolute URL (the MCP help `url` and `aliases`, every other "absolute URL" field; the one exception is the origin list `urls` of `/api/autodiscover`, which is then an empty array) carries the root-relative path instead (`/api/{api_version}/server/mcp`), so the fixed schema keeps every field and its string type and a client resolves it against the URL it used. Nothing ever emits an absolute URL with an empty host. Generated `security.txt` omits its instance-form `Contact` and optional `Policy` lines when no safe absolute origin resolves; independently configured absolute report contacts and `mailto:` contacts remain.
 
 **Usage in Templates/Swagger/GraphQL:**
 
@@ -11770,7 +11798,7 @@ The resolved client IP feeds access logs, rate limiting, blocklists, and GeoIP �
 
 **Memory bound:** the IPv6 address space is effectively unbounded, so per-IP rate-limit state MUST be a bounded, expiring structure (a fixed-size LRU or a time-windowed map) whose entries are dropped when their window ends. A host that holds a large IPv6 prefix can rotate source addresses; the defense is the per-identifier and global limits plus explicit operator CIDR bans, never silent prefix grouping.
 
-**Listen Scope:** `server.address` says which local addresses the web UI answers on. The default, `private`, is `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7` and `fe80::/10`. Public access is explicit: add public addresses or ranges, or `0.0.0.0/0,::/0` for all (`0.0.0.0` and `::` mean the same). The socket binds the wildcard address and a connection is accepted only when the address it arrived on is in the scope, so address changes need no rebinding. Behind NAT that maps a public address to a private one, that traffic arrives on the private address and must be filtered by a firewall.
+**Listen Scope:** `server.address` says which local destination addresses the web UI answers on. The default, `private`, is `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7` and `fe80::/10`. Public access is explicit: add public addresses or ranges, or `0.0.0.0/0,::/0` for all. Bare `0.0.0.0` is the IPv4 wildcard scope and bare `::` is the IPv6 wildcard scope; they are not equivalent. The kernel socket binds the wildcard independently, and each connection is accepted only when its local destination address is in the effective scope. Interface address changes need no rebinding, but a `server.address` scope change takes effect after restart. Behind NAT that maps a public address to a private one, that traffic arrives on the private address and must be filtered by a firewall.
 
 **Dual-stack:** the `[::]` bind serves IPv4 and IPv6 on one socket (`IPV6_V6ONLY` off, set explicitly with `socket2` `set_only_v6(false)` because `std` does not, so a `net.ipv6.bindv6only=1` host does not break IPv4). If the kernel has no IPv6 (socket creation fails with "address family not supported"), the server falls back to `0.0.0.0` and logs one warning; an explicit `0.0.0.0` is an IPv4-only choice and is never widened. Any URL or log field that embeds an IPv6 literal with a port uses brackets (`[2001:db8::1]:443`).
 
@@ -12323,7 +12351,7 @@ if env.is_auto_detect_display_mode_gui() {
 }
 ```
 
-**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. A client built without GUI support (the default: no `gui` cargo feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a build with the `gui` feature opens a window. The server and the agent have no GUI mode and never map.
+**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. A client built without GUI support (the default: no `gui` cargo feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, to `DisplayMode::Cli` when an interactive terminal exists and `TERM=dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a build with the `gui` feature opens a window. The server and the agent have no GUI mode and never map.
 
 #### CLI Display Mode Hierarchy
 
@@ -12331,7 +12359,7 @@ if env.is_auto_detect_display_mode_gui() {
 |-------------|----------|-------------------|---------------------|
 | **DisplayModeGUI** | 1 | Native display, no remote | Launch native GUI (GTK/Cocoa/Win32) |
 | **DisplayModeTUI** | 2 | Interactive terminal | Launch ratatui TUI |
-| **DisplayModeCLI** | 3 | Command provided or piped | Text output; ANSI and emojis only when stdout is a TTY and policy allows them |
+| **DisplayModeCLI** | 3 | Command provided or piped, or interactive terminal with `TERM=dumb` | Text output; ANSI and emojis only when stdout is a TTY and policy allows them |
 | **DisplayModeHeadless** | 4 | No display, no TTY and no command given | Runs headless (PART 4 → "Headless") |
 
 #### GUI Mode Requirements
@@ -13123,7 +13151,7 @@ defaults:
 | 3 | Config file | `output.format: json` |
 | 4 | Compiled default | `table` |
 
-**Environment variables (the complete list).** The client reads exactly these names as configuration overrides and no others (operational detection inputs, PART 5 → "Which variables are read when", never set a key); there is no generic `{PROJECT_NAME}_*` mapping, so a config key without a row here has no environment variable.
+**Environment variables (the template-defined list).** The client reads exactly these names as template-defined configuration overrides. A project may add an exact native runtime credential variable only when IDEA.md declares its name, owning provider key and native surface; it is environment-only and is never stored in `cli.yml`. Operational detection inputs, PART 5 → "Which variables are read when", never set a key, and there is no generic `{PROJECT_NAME}_*` mapping.
 
 | Variable | Config key |
 |----------|------------|
@@ -14528,6 +14556,9 @@ pub fn set_cache_headers(
 
     if is_authenticated {
         headers.insert(CACHE_CONTROL, "private, no-store".parse().expect("invariant: valid cache-control header value"));
+        if content_type == "html" {
+            headers.insert(ETAG, format!("\"{}\"", build_info::asset_stamp()).parse().expect("invariant: valid etag header value"));
+        }
         return;
     }
 
@@ -14546,6 +14577,7 @@ pub fn set_cache_headers(
         }
         "html" => {
             headers.insert(CACHE_CONTROL, "no-store".parse().expect("invariant: valid cache-control header value"));
+            headers.insert(ETAG, format!("\"{}\"", build_info::asset_stamp()).parse().expect("invariant: valid etag header value"));
         }
         "sw" => {
             // /sw.js and /manifest.json - never long-cached, or updates stall
@@ -14665,12 +14697,13 @@ Table names and their stores are listed in **Full Database Schema Summary** (PAR
 
 ### Feature-Gated Tables
 
-**Core tables are created unconditionally on every startup. Tables that exist only for optional features are created ONLY when the corresponding feature is enabled via IDEA.md — all optional features are disabled by default.**
+**Every table in the core server and user schemas is created unconditionally on every startup. Tables that exist only for optional features are created ONLY when the corresponding feature is enabled via IDEA.md — all optional features are disabled by default.**
 
 | Table group | Created when | Defined in |
 |-------------|--------------|------------|
-| Core: `rate_limits`, `audit_log`, `app_secrets`, `learned_origins`, `system_users` | Always | PART 8 |
-| Admin panel tables (admin sessions, panel state) | Project implements the admin panel | PART 28 |
+| Core server (`server.db`): `rate_limits`, `audit_log`, `app_secrets`, `learned_origins`, `scheduler_tasks`, `scheduler_history`, `update_check_state`, `backups`, `owners`, `api_tokens` | Always | PART 8 / PART 10 |
+| Core user (`users.db`): `system_users` | Always | PART 8 |
+| Admin panel tables (`admin_sessions`, panel state) in `server.db` | Project implements the admin panel | PART 28 |
 
 **Rule:** each optional PART defines its own `CREATE TABLE IF NOT EXISTS` statements. `ensure_schema` includes those statements in `CREATE_STATEMENTS` only when IDEA.md declares the feature (the project implements it). A feature the project does not implement MUST leave zero tables behind — never pre-create tables "just in case".
 
@@ -15656,7 +15689,7 @@ The root secret all other derived material hangs off. Without it, in-flight HMAC
 
 ## Security Headers
 
-**All responses MUST include:**
+**All responses MUST include the following headers.** The `Origin-Agent-Cluster` header follows the `web.headers.origin_agent_cluster` setting below: it is sent by default and omitted only when the operator explicitly sets that key to `false`.
 
 ```
 X-Content-Type-Options: nosniff
@@ -15670,9 +15703,6 @@ Cross-Origin-Embedder-Policy: <see "Cross-Origin Isolation" below — default un
 Cross-Origin-Resource-Policy: <see "Cross-Origin Isolation" below — default cross-origin>
 Content-Security-Policy: <see "Content Security Policy" below>
 Permissions-Policy: <built from the project's declared features — see "Permissions-Policy" below>
-Reporting-Endpoints: default="https://{fqdn}/api/{api_version}/server/reports/default", nel="https://{fqdn}/api/{api_version}/server/reports/nel"
-Report-To: {"group":"default","max_age":10886400,"endpoints":[{"url":"https://{fqdn}/api/{api_version}/server/reports/default"}]}, {"group":"nel","max_age":10886400,"endpoints":[{"url":"https://{fqdn}/api/{api_version}/server/reports/nel"}]}
-NEL: {"report_to":"nel","max_age":2592000,"include_subdomains":true,"failure_fraction":1.0}
 X-Request-ID: <per-request UUID — a response header only: the JSON error envelope has no request-ID field, and the same ID is in the log entries>
 ```
 
@@ -15788,7 +15818,7 @@ web:
 | `Cross-Origin-Opener-Policy` (COOP) | HTML Living Standard | `unsafe-none` | COPPA / payment / banking / SharedArrayBuffer use → `same-origin` or `same-origin-allow-popups` |
 | `Cross-Origin-Embedder-Policy` (COEP) | HTML Living Standard | `unsafe-none` | Project uses `SharedArrayBuffer`, WebAssembly threads, high-resolution timers → `require-corp` (every embedded resource must opt in via CORP or CORS) |
 | `Cross-Origin-Resource-Policy` (CORP) | Fetch Standard | `cross-origin` | HIPAA / PCI-DSS / sensitive media → `same-site` or `same-origin` |
-| `Origin-Agent-Cluster` | HTML Living Standard | `?1` (ON) | Always on — security/perf hygiene, no compatibility cost |
+| `Origin-Agent-Cluster` | HTML Living Standard | `?1` (ON) | `web.headers.origin_agent_cluster` defaults to `true`; `false` omits the header, and `true` sends `?1` |
 | `X-Permitted-Cross-Domain-Policies` | Adobe legacy | `none` | Always — blocks Flash/PDF cross-domain embedding (no legitimate modern use) |
 
 **COOP+COEP=both `same-origin`/`require-corp`** unlocks `crossOriginIsolated=true` in the browser — required for `SharedArrayBuffer` and high-precision `performance.now()`. Don't enable unless the app needs it.
@@ -15826,7 +15856,7 @@ web:
 
 ## Reporting API (Modern + Legacy)
 
-**The spec emits BOTH the modern `Reporting-Endpoints` header (RFC draft, supported in Chrome/Edge/Firefox) AND the legacy `Report-To` header (deprecated but still used by Safari and some embedded WebViews). Same endpoints, two delivery mechanisms. NEL has its OWN reporting group `nel` (endpoint `/api/{api_version}/server/reports/nel`); every other report type uses the `default` group.**
+**When a safe absolute origin resolves, emit BOTH the modern `Reporting-Endpoints` header (RFC draft, supported in Chrome/Edge/Firefox) AND the legacy `Report-To` header (deprecated but still used by Safari and some embedded WebViews). They use the same endpoints. NEL has its OWN reporting group `nel` (endpoint `/api/{api_version}/server/reports/nel`); every other report type uses the `default` group. When no safe absolute origin resolves, omit `Reporting-Endpoints`, `Report-To` and `NEL`; do not emit an empty-host or relative endpoint URL. In that case omit CSP `report-to` too; the relative `report-uri` remains available.
 
 ```
 Reporting-Endpoints: default="https://{fqdn}/api/{api_version}/server/reports/default", nel="https://{fqdn}/api/{api_version}/server/reports/nel"
@@ -15934,7 +15964,7 @@ third_party:
 
 ## Content Security Policy
 
-**Goal: same as CORS — "just works" out of the box for typical apps (CDN images, web fonts, embedded videos, third-party widgets) without operator config, while still blocking the obvious XSS vectors. Operator can tighten or extend per-directive.**
+**Goal: "just works" out of the box for typical apps (CDN images, web fonts, embedded videos and declared third-party widgets) while blocking obvious XSS vectors. Source lists are built from fixed policy and declared services; operators choose enforcement or report-only mode, with no per-directive source-list settings.**
 
 ### Default Policy (per-directive)
 
@@ -15956,7 +15986,6 @@ base-uri 'self';
 form-action 'self';
 object-src 'none';
 upgrade-insecure-requests;
-report-to default;
 report-uri /api/{api_version}/server/reports/csp
 ```
 
@@ -15974,15 +16003,15 @@ report-uri /api/{api_version}/server/reports/csp
 | `worker-src` | `'self' blob:` | Service workers (PWA), web workers, including blob-instantiated workers. |
 | `manifest-src` | `'self'` | PWA manifest must come from the app's own host. |
 | `frame-src` | `'self'` | iframes from own host only by default. A project that embeds a declared third party (a video player, a payment frame) adds that host in code; there is no operator setting. |
-| `frame-ancestors` | `'self'` | Modern replacement for `X-Frame-Options: SAMEORIGIN`. Both headers stay set for legacy browser compatibility. |
+| `frame-ancestors` | `'self'` | Matches the fixed `X-Frame-Options: SAMEORIGIN` policy. Domain aliases and reverse-proxy hosts are not frame ancestors; both headers stay set for legacy browser compatibility. |
 | `base-uri` | `'self'` | Prevents `<base>` tag injection redirecting relative URLs. |
 | `form-action` | `'self'` | Forms can only submit back to the app. The configured OAuth providers are added automatically. |
 | `object-src` | `'none'` | Blocks `<object>`, `<embed>`, `<applet>` — legacy plugin attack surface. |
 | `upgrade-insecure-requests` | when HTTPS | Sent only when the effective request is HTTPS; browsers then upgrade `http://` references to `https://`, eliminating mixed-content warnings. Omitted on plain HTTP |
-| `report-to` | `default` group | Modern Reporting API. Group definition is in the `Report-To` header above. |
+| `report-to` | `default` group | Included only when a safe absolute origin resolves and the `Report-To` group is emitted. |
 | `report-uri` | `/api/{api_version}/server/reports/csp` | Legacy CSP-report fallback for browsers that don't support `report-to` yet. |
 
-### Configuration (per-directive append)
+### Configuration
 
 ```yaml
 web:
@@ -15991,7 +16020,6 @@ web:
     enabled: true
     # enforce | report-only
     mode: enforce
-    # ... (mirror for every directive)
     # Reporting
     # POST violations to /api/{api_version}/server/reports/csp
     reports_enabled: true
@@ -15999,7 +16027,7 @@ web:
     reports_sample_rate: 1.0
 ```
 
-**Auto-detection:** `connect-src`, `frame-ancestors`, and `form-action` automatically pick up DOMAIN env entries and reverse-proxy-detected hosts (same resolution order as CORS — see PART 15). Operator does NOT have to list their own domain anywhere.
+**Auto-detection:** `connect-src` and `form-action` automatically pick up DOMAIN env entries and reverse-proxy-detected hosts (same resolution order as CORS — see PART 15). `frame-ancestors` stays `'self'` to remain consistent with the fixed `X-Frame-Options: SAMEORIGIN` header.
 
 ### Report-Only Mode
 
@@ -16200,7 +16228,7 @@ pub fn extract_context_from_path(path: &str) -> Result<Context, anyhow::Error> {
 | `/.well-known/est/**` | When defined | Project runs an RFC 7030 EST service in `IDEA.md` | Dynamic handler | per method, see "Well-Known Protocol Exceptions" | Certificate enrollment; the only entry family with `POST` and a credential |
 | `/.well-known/autoconfig/mail/config-v1.1.xml` | When defined | Project serves mail client autoconfiguration in `IDEA.md` | Dynamic handler | `application/xml` | Mozilla autoconfig document; otherwise 404 |
 
-**Required entry details.** `security.txt` is the RFC 9116 file described in "security.txt (RFC 9116)" (`Contact`, `Expires` and `Policy` are mandatory fields); `llms.txt` is the generated AI-discovery file described in "llms.txt (AI Discovery)". Both are served with `GET` and `HEAD`, carry no authentication, resolve every URL per request with `BuildURL`. A path in the matrix that is not enabled for the project, and any path not in the matrix, answers `404`.
+**Required entry details.** `security.txt` is the RFC 9116 file described in "security.txt (RFC 9116)" (`Contact` and `Expires` are mandatory fields; `Policy` is optional under RFC 9116); `llms.txt` is the generated AI-discovery file described in "llms.txt (AI Discovery)". Both are served with `GET` and `HEAD`, carry no authentication, resolve every URL per request with `BuildURL`. A path in the matrix that is not enabled for the project, and any path not in the matrix, answers `404`.
 
 **Drift-test reading of this matrix.** The matrix has no method column, so the drift test reads it with its own fixed rule instead of the generic inventory parser: every row is a `GET` route (`HEAD` follows), and the rows of "Well-Known Protocol Exceptions" are read with the methods that table declares, the path cell lists one path or two joined by `and`, `{token}` and `{hash}` are path parameters, and the `x-mounted-when` value of each row is this exact mapping:
 
@@ -16305,10 +16333,10 @@ web:
 **Fields:**
 | Field | Required | Description |
 |-------|----------|-------------|
-| `Contact` | YES | One or more lines in order of preference (RFC 9116): first the repo's GitHub private vulnerability reporting URL (`web.security.report_url`), then the instance security-report form (`/server/contact?security_id={id}`, auto-generated — see "Security Reports"), last the `mailto:` CC address (prefix added automatically) |
+| `Contact` | YES | One or more lines in order of preference (RFC 9116): first the repo's GitHub private vulnerability reporting URL (`web.security.report_url`), then the instance security-report form (`/server/contact?security_id={id}`, auto-generated only when a safe absolute origin resolves — see "Security Reports"), last the `mailto:` CC address (prefix added automatically) |
 | `Expires` | YES | Expiration date (auto-renewed yearly by default) |
 | `Preferred-Languages` | NO | Derived, never configured separately: the language tags of `i18n.available_languages` (BCP 47, comma-separated as RFC 9116 section 2.5.8 requires), `i18n.default_language` first; omitted when only one language is available |
-| `Policy` | YES | The disclosure policy page at `/server/security/policy` (RFC 9116: a link to the security policy). The overview at `/server/security` renders the same information as this file plus plain-language reporting instructions. See "Security Reports" → "Public Pages". |
+| `Policy` | NO | When a safe absolute origin resolves, link to `/server/security/policy`; otherwise omit this optional RFC 9116 field. The overview at `/server/security` renders the same information as this file plus plain-language reporting instructions. See "Security Reports" → "Public Pages". |
 
 **Canonical contact source and order:** `contact.security.email` is the only stored source for the optional `mailto:` contact. The ordered `contact` array in the settings API is a projection, not a second store: generated `security.txt`, `/server/security`, and its JSON mirror emit `web.security.report_url` first when set, the generated instance report URL second when enabled, and `mailto:{contact.security.email}` last when non-empty. A PATCH may change `report_url` and the canonical email via its URL and `mailto:` entries; the generated report-form URL is read-only and, if supplied, must match the current generated URL. Omitted entries are unchanged, an empty `mailto:` value clears only the email, and duplicate/unknown entries are rejected. The admin form, API, preview, and rendered public surfaces all read/write those same two configuration keys.
 
@@ -21126,7 +21154,7 @@ fn render_no_js_html(data: &impl serde::Serialize) -> String {
 |------|-------------|
 | **Sync with project** | Both MUST reflect current project API at all times |
 | **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both (GraphQL carries public data only and needs no authentication: owner, operator and token-gated reads exist in REST only), while write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `internal` set (metrics, debug) are in neither GraphQL nor MCP (the GraphQL endpoint's own `GET /api/{api_version}/server/graphql` is the transport, never a field: a field for it would call itself) GraphQL cannot declare keys that vary per project, so the health `checks` and `stats` objects (including their dynamic dataset, dependency and project keys) are exposed as lists of `{name, status, message}` and `{name, value}` entries on a single `health` query field; each REST key becomes one entry whose `name` is that key. |
-| **GraphQL mapping (the contract for every public read)** | Each public read operation is ONE `Query` field, derived the same way for every route so the schema is predictable. **Name:** the route's `operationId` (required and unique in the OpenAPI document) in lowerCamelCase with a leading `get`, `list`, `read` or `fetch` removed (`getHealth` is `health`, `listItems` is `items`, `getItem` is `item`); a collision, or a removal that would leave an empty name, keeps the verb (an operationId of just `get` is the field `get`). **Health exception:** every public health read (`/healthz`, `/api/{api_version}/server/healthz` and their aliases, whatever their operationIds) is the ONE `health` field, whose result is the bare health payload of `GET /api/{api_version}/server/healthz` (the health response has no `{ "ok", "data" }` envelope, so nothing is unwrapped) with `checks` and `stats` as the entry lists described above; no other field is derived from a health route. **State-changing GET exception:** the sanctioned GETs that write the visitor's preference cookies (`GET /server/preferences/sync/import` and its API mirror) are never fields, because a GraphQL query never mutates. **Personalized read exception:** a GET whose result depends on the requesting visitor's own cookies (`GET /server/preferences`, `GET /server/preferences/sync` and their API mirrors) is never a field, because GraphQL carries public data only and its responses are cached as `public`. **Arguments:** every path and query parameter is an argument with the same name in lowerCamelCase and the type of its OpenAPI schema; required ones are non-null. **Result:** the `data` object of the response, typed from the OpenAPI response schema (an object is a GraphQL object type, an array a list, with the same field names in lowerCamelCase; a map whose keys are data rather than a fixed schema, OpenAPI `additionalProperties`, is a list of `{ key, value }` entries in key order, `key: String!` and `value` typed from the map's value schema, the same pattern as the health `checks` and `stats` lists; no JSON scalar is used). **Scalars:** an OpenAPI `integer` of format `int64` or `uint64` is the output-only custom scalar `Int64` or `UInt64`, serialized as a JSON number (a 32-bit GraphQL `Int` would overflow); `int32` and an unformatted integer are `Int`; `number` is `Float`. **Open or mixed schemas:** an OpenAPI schema of `any`, free-form `object` or a heterogeneous array is never exposed through a JSON scalar: the response is normalized to one fixed OpenAPI model first, and a `oneOf` of object schemas that the document declares with a discriminator becomes a GraphQL union; a read whose result stays arbitrary JSON is a `Document` row, not a field. The `{ "ok", "data" }` envelope is not part of the result. **Errors:** a failure is a GraphQL error whose `extensions.code` is the REST error code and whose `extensions.status` is the HTTP status, with the field `null`. **Where declared:** the template's public reads follow this rule and need no table here (a template read that matches one of the reasons below, such as `GET /server/contact`, or the OpenAPI JSON, is not a field); each project-defined public read lists its field in the IDEA.md `### API routes` inventory (a `GraphQL field` column, or `-` for a read that is not a field, with the reason: `Binary`, `service` auth, `Internal`, `Authenticated` (an owner, operator or token-gated read, which GraphQL never carries), `Transport` (the GraphQL endpoint's own GET route, which is the transport itself and has no field) `Cookie write` (a sanctioned GET that writes preference cookies) `Personalized` (a read whose result depends on the visitor's own cookies) `Redirect` (a GET whose only documented response is a `3xx` redirect, a project route that only redirects; the trailing-slash `/api/{api_version}/` is not a route at all, PART 16 normalization answers it, and `GET /api/{api_version}` itself returns data and IS a field), `Document` (an API description document, the OpenAPI JSON and the GraphQL schema, whose content is a schema of arbitrary JSON rather than typed data), `Compatibility` (a third-party compatibility path, whose body is the other service's native format) or `Stateful` (a read that issues a one-use value such as a form token or a CAPTCHA challenge, which is never cacheable as `public`, for example `GET /server/contact`)). The generated `schema.graphql` is compared with this derivation by the drift test, so a read without its field, or a field with no read, fails the build |
+| **GraphQL mapping (the contract for every public read)** | Each public read operation is ONE `Query` field, derived the same way for every route so the schema is predictable. **Name:** the route's `operationId` (required and unique in the OpenAPI document) in lowerCamelCase with a leading `get`, `list`, `read` or `fetch` removed (`getHealth` is `health`, `listItems` is `items`, `getItem` is `item`); a collision, or a removal that would leave an empty name, keeps the verb (an operationId of just `get` is the field `get`). **Health exception:** every public health read (`/healthz`, `/api/{api_version}/server/healthz` and their aliases, whatever their operationIds) is the ONE `health` field, whose result is the bare health payload of `GET /api/{api_version}/server/healthz` (the health response has no `{ "ok", "data" }` envelope, so nothing is unwrapped) with `checks` and `stats` as the entry lists described above; no other field is derived from a health route. **State-changing GET exception:** the sanctioned GETs that write the visitor's preference cookies (`GET /server/preferences/sync/import` and its API mirror) are never fields, because a GraphQL query never mutates. **Personalized read exception:** a GET whose result depends on the requesting visitor's own cookies (`GET /server/preferences`, `GET /server/preferences/sync` and their API mirrors) is never a field, because GraphQL carries public data only; public cache headers apply only to GET/HEAD requests admitted by the API cache scope, never to GraphQL POST requests. **Arguments:** every path and query parameter is an argument with the same name in lowerCamelCase and the type of its OpenAPI schema; required ones are non-null. **Result:** the `data` object of the response, typed from the OpenAPI response schema (an object is a GraphQL object type, an array a list, with the same field names in lowerCamelCase; a map whose keys are data rather than a fixed schema, OpenAPI `additionalProperties`, is a list of `{ key, value }` entries in key order, `key: String!` and `value` typed from the map's value schema, the same pattern as the health `checks` and `stats` lists; no JSON scalar is used). **Scalars:** an OpenAPI `integer` of format `int64` or `uint64` is the output-only custom scalar `Int64` or `UInt64`, serialized as a JSON number (a 32-bit GraphQL `Int` would overflow); `int32` and an unformatted integer are `Int`; `number` is `Float`. **Open or mixed schemas:** an OpenAPI schema of `any`, free-form `object` or a heterogeneous array is never exposed through a JSON scalar: the response is normalized to one fixed OpenAPI model first, and a `oneOf` of object schemas that the document declares with a discriminator becomes a GraphQL union; a read whose result stays arbitrary JSON is a `Document` row, not a field. The `{ "ok", "data" }` envelope is not part of the result. **Errors:** a failure is a GraphQL error whose `extensions.code` is the REST error code and whose `extensions.status` is the HTTP status, with the field `null`. **Where declared:** the template's public reads follow this rule and need no table here (a template read that matches one of the reasons below, such as `GET /server/contact`, or the OpenAPI JSON, is not a field); each project-defined public read lists its field in the IDEA.md `### API routes` inventory (a `GraphQL field` column, or `-` for a read that is not a field, with the reason: `Binary`, `service` auth, `Internal`, `Authenticated` (an owner, operator or token-gated read, which GraphQL never carries), `Transport` (the GraphQL endpoint's own GET route, which is the transport itself and has no field) `Cookie write` (a sanctioned GET that writes preference cookies) `Personalized` (a read whose result depends on the visitor's own cookies) `Redirect` (a GET whose only documented response is a `3xx` redirect, a project route that only redirects; the trailing-slash `/api/{api_version}/` is not a route at all, PART 16 normalization answers it, and `GET /api/{api_version}` itself returns data and IS a field), `Document` (an API description document, the OpenAPI JSON and the GraphQL schema, whose content is a schema of arbitrary JSON rather than typed data), `Compatibility` (a third-party compatibility path, whose body is the other service's native format) or `Stateful` (a read that issues a one-use value such as a form token or a CAPTCHA challenge, which is never cacheable as `public`, for example `GET /server/contact`)). The generated `schema.graphql` is compared with this derivation by the drift test, so a read without its field, or a field with no read, fails the build |
 | **Auto-generated** | Both specs generated from code (annotations, comments, or schema) |
 | **Never manual** | NEVER manually edit the generated OpenAPI JSON or generated GraphQL output (code-first: the schema built from the code; schema-first: the generated Go types). In schema-first the hand-written `schema.graphqls` is the one source and IS edited |
 | **Committed snapshots** | `src/swagger/openapi.json` and `src/graphql/schema.graphql` are generated source assets embedded by the binary; never edit them by hand |
@@ -23170,13 +23198,14 @@ Startup (for configured FQDN)
 
 ## Instance Switcher (Core)
 
-**The web UI is a door into the same product as the native surfaces (PART 2).** After a web session authenticates as a system user (PART 8 → "Per-System-User Tokens"), the header exposes an instance switcher that lists that user's running instances — discovered live via the user's broker socket (PART 4 → "Instance Registry & Sockets") — and switches between them like a desktop window switcher.
+**The web UI is a door into the same product as the native surfaces (PART 2).** After a web session authenticates as a system user (PART 8 → "Per-System-User Tokens"), the header exposes an instance switcher next to the theme toggle inside the signed-in User Menu. It lists that user's running instances — discovered live via the user's broker socket (PART 4 → "Instance Registry & Sockets") — and switches between them like a desktop window switcher.
 
 | Rule | Detail |
 |---|---|
-| Placement | Header widget next to the theme toggle; keyboard shortcut cycles instances |
+| Placement | Instance-switcher control inside the signed-in User Menu, next to the theme toggle. `Alt+Shift+ArrowUp` and `Alt+Shift+ArrowDown` cycle to the previous and next instance when focus is outside an editable control or terminal surface. The handler prevents the browser default only after matching the shortcut; it does not use Ctrl/Cmd, so browser tab and navigation shortcuts remain available |
 | Listing | One row per registered instance: title, surface badge (GUI/TUI/CLI/headless), started time (human-readable, e.g. "2 hours 15 minutes ago"), and a live/stale indicator |
 | Switching | Selecting an instance attaches the web session to it through the server and renders it in the browser; the previous attachment detaches cleanly. With `Component: agent`, each row also names its machine |
+| Terminal attachment | The browser decodes base64 `instance.output` data, processes notifications in `sequence` order and writes terminal bytes only to a terminal emulator that supports the ANSI/VT control sequences used by the attached PTY surface; any project-specific extension is documented in IDEA.md. Keyboard input works in the emulator, and a screen-reader-accessible text view exposes output in sequence order rather than relying on a canvas alone. User input is encoded as raw terminal bytes for `instance.input`; resize uses the negotiated rows and columns, each from 1 to 1000. Never insert PTY output as HTML, execute OSC 52 clipboard writes, or open terminal-provided links without a user action. Switching and connection loss detach the stream |
 | New instance | The switcher offers "New instance", which the user's relay starts as that user; "Close" ends one (`instance.close` on its `{name}.sock`) |
 | Isolation | The switcher shows ONLY the authenticated system user's instances — never another user's (enforced server-side via peer-credential-scoped enumeration, PART 4) |
 | Empty state | With no running instances, the switcher shows a clear empty state with the "New instance" action — never an error |
@@ -23354,6 +23383,7 @@ async fn url_normalize_middleware(
 | **Forms** | Work (submit) | Enhanced validation |
 | **Content** | Visible | Maybe enhanced |
 | **CRUD** | Works via forms | AJAX enhanced |
+| **Instance switcher terminal** | Server-rendered instance discovery and ordinary controls remain available. An attached PTY panel shows an accessible notice that live terminal input/output requires JavaScript; raw PTY bytes are never rendered as HTML | Full terminal emulator handles the attached PTY stream |
 
 **JavaScript enhances, it does not enable.**
 
@@ -24421,6 +24451,7 @@ The `.btn-sm`, `.btn-lg`, `.btn-xl` sizes, the busy state and the print and forc
 | Consent banner enhancement | Optional: submits the banner and preferences forms in the background (the same POST, CSRF field included) and opens the preferences `<dialog>`; every form works without it, and the server alone sets `cookie_consent` ("Cookie Consent") |
 | Theme switch without a reload | An optional enhancement of the theme form: it sends the SAME form POST in the background and sets the class from the server's answer ("Theme Toggle"); the no-JS path is the form itself |
 | Banner dismissal without a reload | An optional enhancement of the dismiss form: it sends the SAME form POST in the background (CSRF field included) and removes the banner when the server answers; the server alone sets and reads the `dismissed_announcements` cookie, JavaScript never reads or writes it, and the no-JS path is the form itself ("Site Banner") |
+| Core instance terminal attachment | Uses a documented vendored terminal emulator for bounded raw `instance.output` bytes and the ANSI/VT control sequences used by the PTY surface, with project-specific extensions documented in IDEA.md; the app.js adapter never inserts PTY output as HTML or triggers clipboard or link actions |
 | Project features declared in IDEA.md | Each in its own scoped file with its own line budget ("Scoped JavaScript files"), or, when every page needs it, in its own section of `app.js` with its own line count |
 
 **Never in JavaScript** (each was found in shipped projects; the server or CSS owns it):
@@ -25205,7 +25236,7 @@ html.theme-light {
 | **Customize through properties** | A component exposes custom properties for what may vary; overriding its selectors from another file is a defect |
 | **No `!important`, no ID selectors** | The `!important` of the print block and of the reduced-motion block is the only exception; both live in `utilities` |
 | **Examples are unwrapped** | The CSS examples in this document are shown without their `@layer` wrapper to stay readable; in a project every rule sits inside its layer |
-| **Lint gate** | A CSS lint test runs in `make test` (Phase 1, no Node and no `package.json`): a unit test in the package that embeds the static files parses every embedded project stylesheet (not the vendored and generated-theme files of the exemption) with a pure-Rust CSS parser (the `lightningcss` crate, a dev-dependency pinned to its exact prerelease, `lightningcss = "1.0.0-alpha.72"`: it has no stable release, so `"*"` cannot resolve it, the same rule as `saml`; raise it deliberately) and fails on an unlayered rule, `!important`, an ID selector, a selector above `(0,4,1)` in `components`, and a descendant or child selector whose subject is the class of ANOTHER component (a component styles only its own elements: `.search-form-input`, never `.search-form-row > .input`) or a bare element under a generic or foreign component class (a component's own block may style its own `dt`, `dd`, `th`, `td`, `pre`, `code`, `input` and `label`, and `.site-footer` its `p` rows and the `a` links in them), plus every check of "CSS lint rules" above (token-bound values, logical properties, cataloged classes). The same test parses every embedded HTML template and fails on a class in markup that no project stylesheet styles (a cataloged name with no rule renders unstyled just like an invented one), except a page hook or a `data-js-*`/state name that sits beside a styled class, or a vendor widget hook class that a third-party script requires (`g-recaptcha`, `h-captcha`: the CAPTCHA contract), which the gate accepts from a fixed list on the same terms and no project stylesheet ever styles; the two lists together are the complete gate; the "Lint additions" of "Frontend Conformance Contract" are the remaining checks |
+| **Lint gate** | A CSS lint test runs in `make test` (Phase 1, no Node and no `package.json`): a unit test in the package that embeds the static files parses every embedded project stylesheet (not the vendored and generated-theme files of the exemption) with a pure-Rust CSS parser (`cssparser`, a dev-dependency pinned to `cssparser = "0.37.0"`; keep the parser version aligned with the implementation) and fails on an unlayered rule, `!important`, an ID selector, a selector above `(0,4,1)` in `components`, and a descendant or child selector whose subject is the class of ANOTHER component (a component styles only its own elements: `.search-form-input`, never `.search-form-row > .input`) or a bare element under a generic or foreign component class (a component's own block may style its own `dt`, `dd`, `th`, `td`, `pre`, `code`, `input` and `label`, and `.site-footer` its `p` rows and the `a` links in them), plus every check of "CSS lint rules" above (token-bound values, logical properties, cataloged classes). The same test parses every embedded HTML template and fails on a class in markup that no project stylesheet styles (a cataloged name with no rule renders unstyled just like an invented one), except a page hook or a `data-js-*`/state name that sits beside a styled class, or a vendor widget hook class that a third-party script requires (`g-recaptcha`, `h-captcha`: the CAPTCHA contract), which the gate accepts from a fixed list on the same terms and no project stylesheet ever styles; the two lists together are the complete gate; the "Lint additions" of "Frontend Conformance Contract" are the remaining checks |
 
 ## Reuse Before Creating
 
@@ -25888,13 +25919,13 @@ document.querySelectorAll(".site-banner .site-banner-dismiss").forEach((form) =>
 
 ### Theme Toggle
 
-**Theme toggle button in header — the default header action, always present.** When a session menu is shown (see "User Menu" below) the toggle moves into that dropdown. **One exception:** on `/server/preferences` the header theme-toggle form is omitted, because that page's own form carries the theme control ("Header and Navigation Conformance" rule 7).
+**Theme toggle button in the header — the default header action, always present.** When a session menu is shown (see "User Menu" below), the toggle moves into that dropdown. In HYBRID, the instance switcher sits beside it in the same dropdown ("Instance Switcher (Core)"). **One exception:** on `/server/preferences` the header theme-toggle form is omitted, because that page's own form carries the theme control ("Header and Navigation Conformance" rule 7).
 
 **Theme Toggle Behavior:**
 
 | Feature | Description |
 |---------|-------------|
-| **Position** | Header, right side, last item |
+| **Position** | Last item in the signed-in User Menu dropdown; in the Guest Header it remains the last header action |
 | **Options** | Dark / Light / Auto (follows OS preference) |
 | **Persistence** | `theme` cookie (`light` \| `dark` \| `auto`) — server-readable, so the theme class is rendered on `<html>` with no init JS and no FOUC |
 | **Keyboard** | Enter/Space cycles modes |
@@ -25979,7 +26010,7 @@ No JS required — the button is a real form submit whose target is the server-c
 
 | Feature | Description |
 |---------|-------------|
-| **Position** | Header, right side, before the theme toggle, which is the last item |
+| **Position** | In the signed-in User Menu dropdown, before the theme toggle, which is the last item. In HYBRID, the instance switcher is adjacent to the theme toggle |
 | **Icon** | Default user icon (no uploaded avatars — identity is the system user) |
 | **Size** | 32x32px, circular |
 | **Click** | Opens dropdown menu below icon |
@@ -25990,12 +26021,14 @@ No JS required — the button is a real form submit whose target is the server-c
 | Item | Link | Description |
 |------|------|-------------|
 | **Username** | - | Display authenticated system username (not clickable, header) |
-| **Preferences** | `/server/preferences` | Theme, language, cookie/privacy preferences |
+| **Instance switcher** | Control (HYBRID only) | Lists only the authenticated system user's running instances and provides the "New instance" action ("Instance Switcher (Core)") |
+| **Preferences** | `/server/preferences` | Language and cookie/privacy preferences; theme is controlled by the adjacent theme-toggle form |
 | *(divider)* | - | - |
 | **Help** | `/server/help` | Help documentation |
+| **Theme toggle** | Form POST to `/server/preferences` | Server-computed next theme mode; in HYBRID it is next to the instance switcher |
 | **Sign out** | `/server/auth/logout` | End the token session |
 
-**HTML Structure:**
+**HTML Structure:** The example below shows the shared User Menu skeleton. Feature-specific entries defined above, including the HYBRID instance switcher and theme-toggle form, occupy their listed positions in the dropdown.
 ```html
 <div class="profile-menu" aria-label="User menu">
   <button class="profile-button" aria-haspopup="true" aria-expanded="false">
@@ -31282,7 +31315,7 @@ These rules tighten "Header Layout" above. A header that breaks one of them is a
 
 | No. | Rule |
 |-----|------|
-| 1 | **Allowed elements, in this order, and nothing else:** the brand link, `<nav class="nav-links">`, the hamburger label (below the desktop breakpoint), then `.site-header-actions` containing exactly: the Guest Header (the preferences link, then the theme-toggle form, which is left out on `/server/preferences`, rule 7) when there is no session; otherwise the User Menu, followed by the theme-toggle form (the button after the profile menu; the dropdown has no theme item) ("Theme Toggle", "User Menu"). No language selector, no search box (a project's search lives in `<main>`), no install button, no sign-in or sign-up buttons in `.site-header-actions` (the Login link is a nav link, rule 2), no sponsor or social icons, no second preferences link for mobile. The one addition is the operator's `branding.content.header` fragment ("Page Content"): when the operator sets it, it is rendered as the last child of `<header>`, after `.site-header-actions`; with the entry unset nothing is rendered. The conformance test renders every page with it unset, and one more render with it set asserts the fragment is the last child and that nothing else in the header changed. This list is the content of `<header>`: the `nav-toggle` checkbox, the drawer panel and the scrim are not header elements but siblings of `<header>` in `<body>` (as in the example), and the `~` selectors need only those three to share that parent |
+| 1 | **Allowed elements, in this order, and nothing else:** the brand link, `<nav class="nav-links">`, the hamburger label (below the desktop breakpoint), then `.site-header-actions` containing exactly: the Guest Header (the preferences link, then the theme-toggle form, which is left out on `/server/preferences`, rule 7) when there is no session; otherwise the User Menu, whose dropdown ends with the theme-toggle form ("Theme Toggle", "User Menu"). The HYBRID User Menu also includes the instance switcher adjacent to that form, as defined by "Instance Switcher (Core)". No language selector, no search box (a project's search lives in `<main>`), no install button, no sign-in or sign-up buttons in `.site-header-actions` (the Login link is a nav link, rule 2), no sponsor or social icons, no second preferences link for mobile. The one addition is the operator's `branding.content.header` fragment ("Page Content"): when the operator sets it, it is rendered as the last child of `<header>`, after `.site-header-actions`; with the entry unset nothing is rendered. The conformance test renders every page with it unset, and one more render with it set asserts the fragment is the last child and that nothing else in the header changed. This list is the content of `<header>`: the `nav-toggle` checkbox, the drawer panel and the scrim are not header elements but siblings of `<header>` in `<body>` (as in the example), and the `~` selectors need only those three to share that parent |
 | 2 | **Nav is application sections only:** Home plus the project's own sections, plus the Login link while nobody is signed in; labels of one or two words, plain `<a>` elements, no dropdowns. About, Help, Privacy, Terms, Preferences and API or documentation links belong to the footer; the Contact form is linked nowhere (see "/server/contact" → "Who can reach the form"). The current page carries `aria-current="page"`, and the stylesheet selects that attribute (`.nav-link[aria-current="page"]`); no `.active` class. A project with many sections groups them behind a landing page instead of growing the bar **Home is not a lone link:** when Home (`/`) would be the ONLY link of the nav and the current page is `/`, the nav renders no links at all (and no drawer toggle); the brand already links to `/`. |
 | 3 | **Mobile:** one hamburger (checkbox plus label, no JavaScript) opens the drawer; the preferences link and the theme toggle stay in the bar and never move into the drawer; the drawer holds the nav links plus the `.nav-close` label |
 | 4 | **No JavaScript required:** the theme toggle is a form `POST` whose target is the server-computed next mode; no `<noscript>` copy of a control; option and button labels come from the value enum (`dark`, `light`, `auto` → their translated names), never by position |
@@ -33921,8 +33954,10 @@ metrics:
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `rust_async_tasks` | Gauge | - | Current number of async tasks |
-| `rust_mem_alloc_bytes` | Gauge | - | Bytes allocated and in use (heap) |
-| `rust_mem_sys_bytes` | Gauge | - | Total bytes obtained from system |
+| `rust_mem_alloc_bytes` | Gauge | - | Bytes allocated and in use, only when the selected global allocator exposes this live-byte counter |
+| `rust_mem_sys_bytes` | Gauge | - | Bytes obtained from the system, only when the selected global allocator exposes this counter |
+
+These allocator gauges are conditional. IDEA.md must name the selected global allocator and the exact APIs it exposes before either gauge is required. Emit each gauge only when that API supplies its stated value; omit an unsupported gauge rather than reporting zero, estimating from RSS, or treating `sysinfo` process-memory data as allocator data. `rust_async_tasks` remains available independently.
 
 ### Rate Limiting Metrics (always: rate limiting is always on)
 
@@ -34976,6 +35011,7 @@ groups:
 | `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `backup.encryption.password` are blanked in the backup copy (the backup password is never inside an archive) |
 | `{data_dir}/assets/` | ✓ If exists | Branding image files, included even without `--include-data`, because the branding keys refer to them by name and a restore without them would lose the configured branding |
 | `server.db` | ✓ When the local file exists | The local SQLite database: the main database with the SQLite driver (resource state, rate-limit counters, the `audit_log` mirror; configuration is never stored there); with a remote driver there is no local `server.db`: the mirror file `cache.db` is a derived replica, never part of a backup (the next sync rebuilds it from the remote; while degraded its journaled writes are replayed to the remote first, PART 8). A remote database is never part of a backup (see below) |
+| `users.db` | ✓ When the local file exists | The node-local SQLite database for `system_users` metadata and token hashes. It is included whether `server.db` is local or remote and is not a mirror of the remote database. |
 | `app_secrets.json` | ✓ Always | EVERY `app_secrets` row (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and all `{name}_previous` and `{name}_previous_until` rows, including `encryption_key_previous` and `encryption_key_previous_until` during the 30-day grace period, so a restore inside it can still decrypt data that depends on the previous key), exported by the server whether the database is local or remote, so a restore can decrypt the PGP private key (PART 11) even when the database is remote with no local cache. A restore into SQLite writes them back and replaces rows that exist; a restore into a remote database applies them only when its `app_secrets` rows are absent, because other nodes use the live rows |
 | `{config_dir}/template/` | ✓ If exists | Custom email templates |
 | `{config_dir}/ssl/` | Optional | SSL certificates (flag: `--include-ssl`) |
@@ -34985,13 +35021,13 @@ groups:
 | External TLS files | ✓ Always, when referenced | The files named by `ssl.cert` and `ssl.key` that lie OUTSIDE `{config_dir}/ssl/` (a manually supplied certificate), even without `--include-ssl`: only those two files, stored under `ssl-external/` in the archive. On restore they are written into `{config_dir}/ssl/` (the key with mode `0600`) and `ssl.cert` and `ssl.key` are rewritten to those paths, so the restored config never points at a file the archive lacks |
 | `{data_dir}/` | Optional | Data files (flag: `--include-data`) |
 
-**Only the selected items.** A backup reads the items of this table and nothing else. `{config_dir}` is never walked: only its listed items are opened, by name, so a file the table does not name there (a provisioning or entrypoint marker such as a `.service-account-created` file, an editor swap file, anything a script left behind) can neither fail a backup nor enter an archive. `{data_dir}` is walked only for `--include-data`, which adds every regular file below it except the database files (they are taken once, by the snapshot of their own rows) and without following symlinks; without the flag only the listed items under `{data_dir}` are opened. Every file the server or its entrypoint creates in `{config_dir}` or `{data_dir}` is owned by the service user (a step that runs as root creates it with `chown` to that user, or does not create it there). A SELECTED file that cannot be read fails the run, which sends `backup_failed`, and the error names the path, its owner and mode and the uid the server runs as (`open {path}: permission denied (owner {uid}, mode {mode}, running as {uid})`), never only the bare system error.
+**Only the selected items.** A backup reads the items of this table and nothing else. `{config_dir}` is never walked: only its listed items are opened, by name, so a file the table does not name there (a provisioning or entrypoint marker such as a `.service-account-created` file, an editor swap file, anything a script left behind) can neither fail a backup nor enter an archive. `{data_dir}` is walked only for `--include-data`, which adds every regular file below it except `server.db` and `users.db` (they are each taken once, by the snapshot of their own rows) and without following symlinks; without the flag only the listed items under `{data_dir}` are opened. Every file the server or its entrypoint creates in `{config_dir}` or `{data_dir}` is owned by the service user (a step that runs as root creates it with `chown` to that user, or does not create it there). A SELECTED file that cannot be read fails the run, which sends `backup_failed`, and the error names the path, its owner and mode and the uid the server runs as (`open {path}: permission denied (owner {uid}, mode {mode}, running as {uid})`), never only the bare system error.
 
 **Where a backup stages its files.** The snapshot and the archive are staged in `{cache_dir}/tmp/` (the application's temporary directory, "Auto-cleaned"), with the archive finished beside its final path in the target directory (`{backup_dir}` or its fallback) so the rename stays on one filesystem. A backup never uses the project temp root of the build and test rules (`${TMPDIR:-$HOME/.local/tmp}/...`): that tree is for development and tests, and a service user's `$HOME` may not exist or be writable (`mkdir /root/.local: permission denied`). `{cache_dir}/tmp/` is created at startup with the other app directories (step 8b, or step 9 in user mode), and a run that finds it missing creates it ("Path Checks"), and `{backup_dir}` is the directory step 8b creates and step 8j probes.
 
 **Remote restore and mismatched key material.** A restore into a remote database compares the archive's `installation_secret` and PGP fingerprint with the live remote rows. When they differ, the archive's secrets and `pgp.*` files are NOT installed (the live remote key material stays authoritative, because other nodes use it), the restore logs one `restore.key_material_kept` WARN naming the mismatch, and reports encrypted under the archived key stay unreadable unless the operator imports that key explicitly (`--maintenance pgp import`).
 
-**Remote database (libSQL/Turso driver):** the remote database itself is never part of a backup (its `app_secrets` rows are the one exception, exported as `app_secrets.json`), and that is neither an error nor a warning (a remote database is backed up by its own provider; the backup writes one `info` line naming the driver and records it as the manifest field `source_driver`). On restore with a remote driver configured there is no `server.db` to restore: the archive's `app_secrets.json` is applied to the remote database ONLY when its `app_secrets` rows are absent (a new setup generates them exactly as at first start), and a remote database that already holds application data (any row in a table other than `app_secrets`) is left untouched, which includes never seeding it from the archive's local databases. The two conditions are independent and never override one another: `app_secrets.json` is applied exactly when the remote has no `app_secrets` rows, whether or not it holds application data, and the seeding or untouched rule looks only at the application tables. An archive taken with the SQLite driver (manifest `source_driver` is `sqlite`; an older archive without the field counts as SQLite exactly when its `contents` list `server.db`) seeds an empty remote database from its `server.db`, exactly as a new setup initializes it.
+**Remote database (libSQL/Turso driver):** the remote database itself is never part of a backup (its `app_secrets` rows are the one exception, exported as `app_secrets.json`), and that is neither an error nor a warning (a remote database is backed up by its own provider; the backup writes one `info` line naming the driver and records it as the manifest field `source_driver`). On restore with a remote driver configured there is no `server.db` to restore; the node-local `users.db` is restored separately when present: the archive's `app_secrets.json` is applied to the remote database ONLY when its `app_secrets` rows are absent (a new setup generates them exactly as at first start), and a remote database that already holds application data (any row in a table other than `app_secrets`) is left untouched, which includes never seeding it from the archive's local databases. The two conditions are independent and never override one another: `app_secrets.json` is applied exactly when the remote has no `app_secrets` rows, whether or not it holds application data, and the seeding or untouched rule looks only at the application tables. An archive taken with the SQLite driver (manifest `source_driver` is `sqlite`; an older archive without the field counts as SQLite exactly when its `contents` list `server.db`) seeds an empty remote database from its `server.db`, exactly as a new setup initializes it. Its `users.db`, when present, is restored separately to the node-local system-user store.
 
 ### What Is in server.db
 
@@ -35004,6 +35040,14 @@ groups:
 | Audit log entries | Config changes, security events |
 | Scheduler task definitions | Scheduled task state |
 | Backup metadata | History of backups |
+
+### What Is in users.db
+
+**When present, the backup includes `users.db` which contains:**
+
+| Data | Notes |
+|------|-------|
+| System-user metadata | The `system_users` metadata and token hashes; plaintext tokens are not stored. |
 
 ### Backup Format
 
@@ -35022,6 +35066,7 @@ groups:
   "contents": [
     "server.yml",
     "server.db",
+    "users.db",
     "template/",
     "ssl/"
   ],
@@ -36577,7 +36622,7 @@ All gates execute inside the project Docker container (PART 6 → "Docker Rule")
 | Tests | `cargo test --workspace --all-features` | `docker compose run --rm dev cargo test …` |
 | Docs | `cargo doc --workspace --no-deps` | `docker compose run --rm dev cargo doc …` |
 | Licenses + advisories + bans + sources | `cargo deny check licenses advisories bans sources` | `docker compose run --rm dev cargo deny check …` |
-| Attribution drift | `cargo about generate about.hbs` (output diffed against the GENERATED region of `LICENSE.md`) | see PART 24 → "Suggested CI Steps" |
+| Attribution drift | `cargo about generate --all-features about.hbs` (output diffed against the GENERATED region of `LICENSE.md`) | see PART 24 → "Suggested CI Steps" |
 | GUI smoke (X11) | `cargo run` against an X11 socket | see PART 6 → "X11 and Wayland Forwarding" |
 | GUI smoke (Wayland) | `cargo run` against a Wayland socket | see PART 6 → "X11 and Wayland Forwarding" |
 
@@ -38906,6 +38951,7 @@ The release job MUST NOT publish the Docker image (server-mode artifact) unless 
 
 | Rule | Description |
 |------|-------------|
+| **Shell context values** | In GitHub Actions, Gitea Actions and Forgejo Actions, pass every `github.*` value used by a `run:` script through that step's `env:` map and use the shell variable. Never interpolate a context expression directly into shell text. This rule covers `run:` scripts; provider expressions in YAML fields such as `if:`, `with:` and `env:` remain valid. |
 | Explicit commands | CI must run explicit Cargo commands, not hide core release logic behind undocumented wrappers |
 | Least privilege | CI tokens/permissions default to read-only |
 | Pinned actions | Third-party actions pinned to full commit SHAs; verify runtime and maintenance status on every SHA update |
@@ -39039,7 +39085,7 @@ In addition to the workflows, every repository ships:
 - `release.yml`: `build` → `release` (needs: build); release job always re-runs its own build inline
 - Cross-workflow ordering via branch protection; never `workflow_run`
 
-**GitLab CI**: security jobs run in the `security` stage (parallel by default). Release stage triggered by `$CI_COMMIT_TAG`.
+**GitLab CI**: independent security jobs run concurrently in the `security` stage. An artifact-dependent job such as `image-scan` may declare `needs: [image-build]`, which makes it wait for that producer even though both jobs use the `security` stage. Release stage is triggered by `$CI_COMMIT_TAG`.
 
 **Jenkins**: `Security` stage uses `parallel {}`. `Release` stage uses `when { tag pattern: '^[vV]?[0-9]+\\.[0-9]+\\.[0-9]+$', comparator: 'REGEXP' }`.
 
@@ -39079,12 +39125,18 @@ jobs:
       # Empty base/head = full-history scan (schedule runs and new-branch pushes)
       - name: Determine scan range
         id: range
+        env:
+          CONTEXT_EVENT_BEFORE: ${{ github.event.before }}
+          CONTEXT_EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CONTEXT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CONTEXT_SHA: ${{ github.sha }}
         run: |
           BASE=""; HEAD=""
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE="${{ github.event.before }}"; HEAD="${{ github.sha }}"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"; HEAD="${{ github.event.pull_request.head.sha }}"
+          if [ "${CONTEXT_EVENT_NAME}" = "push" ] && [ "${CONTEXT_EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${CONTEXT_EVENT_BEFORE}"; HEAD="${CONTEXT_SHA}"
+          elif [ "${CONTEXT_EVENT_NAME}" = "pull_request" ]; then
+            BASE="${CONTEXT_PR_BASE_SHA}"; HEAD="${CONTEXT_PR_HEAD_SHA}"
           fi
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "head=$HEAD" >> "$GITHUB_OUTPUT"
@@ -39119,9 +39171,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: cargo audit (inside casjaysdev/rust:latest)
         if: hashFiles('Cargo.lock') != ''
+        env:
+          CONTEXT_REPOSITORY_NAME: ${{ github.event.repository.name }}
         run: |
           docker run --rm -i \
-            --name "${{ github.event.repository.name }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+            --name "${CONTEXT_REPOSITORY_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/work -w /work casjaysdev/rust:latest cargo audit
 
   image-scan:
@@ -39224,11 +39278,15 @@ docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | 
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
   cargo deny check licenses advisories bans sources
 
-# Attribution-drift check: regenerate the GENERATED region and compare to committed.
-# The `>` redirection runs on the host shell, capturing the container's stdout
-# into a host-side file (the cwd is bind-mounted at /work, so this is intentional).
+# Attribution-drift check: regenerate the GENERATED region, stamp the exact
+# Cargo.lock digest into the header, and compare it to the committed region.
+LOCK_SHA256="$(sha256sum Cargo.lock | cut -d' ' -f1)"
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-  cargo about generate about.hbs > LICENSE.generated.md
+  cargo about generate --all-features about.hbs | sed "s/@@CARGO_LOCK_SHA256@@/${LOCK_SHA256}/" > LICENSE.generated.md
+if grep -qF '@@CARGO_LOCK_SHA256@@' LICENSE.generated.md; then
+  echo "cargo-about template did not emit the Cargo.lock digest marker" >&2
+  exit 1
+fi
 sed -n '/<!-- GENERATED:/,$p' LICENSE.md > LICENSE.committed-generated.md
 diff LICENSE.committed-generated.md LICENSE.generated.md
 
@@ -39250,21 +39308,29 @@ for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
 
   cp "target/$TARGET/release/{project_name}" "binaries/$ARTIFACT"
 
-  # Verify static linkage for this target — fails the build if unexpected
-  # dynamic deps appear. Use the appropriate inspector per target family:
-  #   Linux musl     → ldd  (expect "not a dynamic executable" / "statically linked")
-  #   Apple darwin   → otool -L (expect only Apple-provided frameworks)
-  #   Windows GNU    → dumpbin /dependents (expect no MinGW runtime DLLs; image has no MSVC toolchain)
-  docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-    sh -c "ldd target/$TARGET/release/{project_name} 2>&1 | grep -qE 'not a dynamic executable|statically linked'"
+  # Linux musl release gate: fail closed on inspection errors, non-ELF input,
+  # an interpreter program header, or any DT_NEEDED entry.
+  ELF_REPORT="$(llvm23-readobj --program-headers --dynamic-table "binaries/$ARTIFACT")" || {
+    echo "ERROR: ELF metadata inspection failed for $ARTIFACT" >&2
+    exit 1
+  }
+  if ! printf '%s\n' "$ELF_REPORT" | grep -q '^Format: elf' ||
+    ! printf '%s\n' "$ELF_REPORT" | grep -q '^ProgramHeaders \['; then
+    echo "ERROR: incomplete ELF metadata inspection for $ARTIFACT" >&2
+    exit 1
+  fi
+  if printf '%s\n' "$ELF_REPORT" | grep -Eq 'Type: PT_INTERP|Tag: DT_NEEDED'; then
+    echo "ERROR: $ARTIFACT has a dynamic interpreter or dependency" >&2
+    exit 1
+  fi
 done
 
 # Generate the SBOM (CycloneDX) — published alongside the release artifacts.
 # cargo-cyclonedx is pre-installed in casjaysdev/rust:latest.
-# `--override-filename bom` writes `bom.cdx.json` next to Cargo.toml;
+# `--override-filename bom.cdx` writes `bom.cdx.json` next to Cargo.toml;
 # rename into binaries/ for inclusion in the release.
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-  sh -c 'cargo cyclonedx --format json --override-filename bom'
+  sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
 cp bom.cdx.json "binaries/{project_name}-bom.json"
 
 # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
@@ -39309,8 +39375,10 @@ The `release` job already has `contents: write` to push assets — this covers t
     fetch-depth: 0
 
 - name: Ensure release tag
+  env:
+    CONTEXT_REF: ${{ github.ref }}
   run: |
-    ref="${{ github.ref }}"
+    ref="${CONTEXT_REF}"
     if [[ "$ref" != refs/tags/* ]]; then
       echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
       exit 1
@@ -39486,12 +39554,18 @@ jobs:
       # Empty base/head = full-history scan (schedule runs and new-branch pushes)
       - name: Determine scan range
         id: range
+        env:
+          CONTEXT_EVENT_BEFORE: ${{ github.event.before }}
+          CONTEXT_EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CONTEXT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CONTEXT_SHA: ${{ github.sha }}
         run: |
           BASE=""; HEAD=""
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE="${{ github.event.before }}"; HEAD="${{ github.sha }}"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"; HEAD="${{ github.event.pull_request.head.sha }}"
+          if [ "${CONTEXT_EVENT_NAME}" = "push" ] && [ "${CONTEXT_EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${CONTEXT_EVENT_BEFORE}"; HEAD="${CONTEXT_SHA}"
+          elif [ "${CONTEXT_EVENT_NAME}" = "pull_request" ]; then
+            BASE="${CONTEXT_PR_BASE_SHA}"; HEAD="${CONTEXT_PR_HEAD_SHA}"
           fi
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "head=$HEAD" >> "$GITHUB_OUTPUT"
@@ -39528,9 +39602,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run tests with coverage
+        env:
+          CONTEXT_REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
-          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs"
-          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs/${{ env.INTERNAL_NAME }}-XXXXXX")
+          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${CONTEXT_REPOSITORY_OWNER}/${{ env.INTERNAL_NAME }}/runs"
+          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${CONTEXT_REPOSITORY_OWNER}/${{ env.INTERNAL_NAME }}/runs/${{ env.INTERNAL_NAME }}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
           cargo tarpaulin --out Xml --output-dir "$COVDIR"
       - name: Enforce coverage threshold
@@ -39727,8 +39803,10 @@ jobs:
           fetch-depth: 0
 
       - name: Ensure release tag
+        env:
+          CONTEXT_REF: ${{ github.ref }}
         run: |
-          ref="${{ github.ref }}"
+          ref="${CONTEXT_REF}"
           if [[ "$ref" != refs/tags/* ]]; then
             echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
             exit 1
@@ -39778,7 +39856,7 @@ jobs:
           docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/app -w /app \
             casjaysdev/rust:latest \
-            sh -c 'cargo cyclonedx --format json --override-filename bom'
+            sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
 
       # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
@@ -39844,12 +39922,15 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Compute version
         id: v
         run: |
-          VERSION="$(date -u +%Y%m%d%H%M%S)-beta"
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#[vV]}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   build:
@@ -39964,7 +40045,7 @@ jobs:
           docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/app -w /app \
             casjaysdev/rust:latest \
-            sh -c 'cargo cyclonedx --format json --override-filename bom'
+            sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
 
       # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
@@ -39994,7 +40075,7 @@ jobs:
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
         with:
           tag_name: ${{ needs.version.outputs.tag }}
-          name: ${{ env.VERSION }}
+          name: ${{ needs.version.outputs.tag }}
           files: binaries/*
           prerelease: true
           body_path: release-notes.md
@@ -40160,7 +40241,7 @@ jobs:
           docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/app -w /app \
             casjaysdev/rust:latest \
-            sh -c 'cargo cyclonedx --format json --override-filename bom'
+            sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
 
       # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
@@ -40283,9 +40364,11 @@ jobs:
       - name: Set build info
         env:
           SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_REF: ${{ github.ref }}
         run: |
           # ghcr.io requires a lowercase image path
-          echo "IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "IMAGE_NAME=$(echo "$CONTEXT_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
@@ -40294,11 +40377,11 @@ jobs:
           if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
           printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
           echo "YYMM=$(date +"%y%m")" >> $GITHUB_ENV
-          if [[ "${{ github.ref }}" == refs/tags/* && "${{ github.ref }}" != refs/tags/*-beta ]]; then
+          if [[ "$CONTEXT_REF" == refs/tags/* && "$CONTEXT_REF" != refs/tags/*-beta ]]; then
             VERSION="${GITHUB_REF#refs/tags/}"
             echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
             echo "IS_TAG=true" >> $GITHUB_ENV
-          elif [[ "${{ github.ref }}" == refs/tags/*-beta ]]; then
+          elif [[ "$CONTEXT_REF" == refs/tags/*-beta ]]; then
             BETA_TAG="${GITHUB_REF#refs/tags/}"
             echo "VERSION=${BETA_TAG#[vV]}" >> $GITHUB_ENV
             echo "IS_TAG=false" >> $GITHUB_ENV
@@ -40312,6 +40395,8 @@ jobs:
 
       - name: Determine tags (standard)
         id: tags
+        env:
+          CONTEXT_REF: ${{ github.ref }}
         run: |
           TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
 
@@ -40320,7 +40405,7 @@ jobs:
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
           else
-            if [[ "${{ github.ref }}" == refs/tags/*-beta ]]; then
+            if [[ "$CONTEXT_REF" == refs/tags/*-beta ]]; then
               TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
             fi
           fi
@@ -40429,9 +40514,11 @@ jobs:
       - name: Set build info
         env:
           SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_REF: ${{ github.ref }}
         run: |
           # ghcr.io requires a lowercase image path
-          echo "IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "IMAGE_NAME=$(echo "$CONTEXT_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
@@ -40640,12 +40727,18 @@ jobs:
       # Empty base/head = full-history scan (schedule runs and new-branch pushes)
       - name: Determine scan range
         id: range
+        env:
+          CONTEXT_EVENT_BEFORE: ${{ github.event.before }}
+          CONTEXT_EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CONTEXT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CONTEXT_SHA: ${{ github.sha }}
         run: |
           BASE=""; HEAD=""
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE="${{ github.event.before }}"; HEAD="${{ github.sha }}"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"; HEAD="${{ github.event.pull_request.head.sha }}"
+          if [ "${CONTEXT_EVENT_NAME}" = "push" ] && [ "${CONTEXT_EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${CONTEXT_EVENT_BEFORE}"; HEAD="${CONTEXT_SHA}"
+          elif [ "${CONTEXT_EVENT_NAME}" = "pull_request" ]; then
+            BASE="${CONTEXT_PR_BASE_SHA}"; HEAD="${CONTEXT_PR_HEAD_SHA}"
           fi
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "head=$HEAD" >> "$GITHUB_OUTPUT"
@@ -40682,9 +40775,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run tests with coverage
+        env:
+          CONTEXT_REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
-          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs"
-          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ env.INTERNAL_NAME }}/runs/${{ env.INTERNAL_NAME }}-XXXXXX")
+          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${CONTEXT_REPOSITORY_OWNER}/${{ env.INTERNAL_NAME }}/runs"
+          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${CONTEXT_REPOSITORY_OWNER}/${{ env.INTERNAL_NAME }}/runs/${{ env.INTERNAL_NAME }}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
           cargo tarpaulin --out Xml --output-dir "$COVDIR"
       - name: Enforce coverage threshold
@@ -40859,8 +40954,10 @@ jobs:
           fetch-depth: 0
 
       - name: Ensure release tag
+        env:
+          CONTEXT_REF: ${{ github.ref }}
         run: |
-          ref="${{ github.ref }}"
+          ref="${CONTEXT_REF}"
           if [[ "$ref" != refs/tags/* ]]; then
             echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
             exit 1
@@ -40910,7 +41007,7 @@ jobs:
           docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/app -w /app \
             casjaysdev/rust:latest \
-            sh -c 'cargo cyclonedx --format json --override-filename bom'
+            sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
 
       # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
@@ -40973,12 +41070,15 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Compute version
         id: v
         run: |
-          VERSION="$(date -u +%Y%m%d%H%M%S)-beta"
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#[vV]}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   build:
@@ -41091,7 +41191,7 @@ jobs:
           docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/app -w /app \
             casjaysdev/rust:latest \
-            sh -c 'cargo cyclonedx --format json --override-filename bom'
+            sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
 
       # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
@@ -41120,7 +41220,7 @@ jobs:
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
         with:
           tag_name: ${{ needs.version.outputs.tag }}
-          name: ${{ env.VERSION }}
+          name: ${{ needs.version.outputs.tag }}
           files: binaries/*
           body_path: release-notes.md
           prerelease: true
@@ -41283,7 +41383,7 @@ jobs:
           docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/app -w /app \
             casjaysdev/rust:latest \
-            sh -c 'cargo cyclonedx --format json --override-filename bom'
+            sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
 
       # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
@@ -41296,14 +41396,17 @@ jobs:
           sha512sum $FILES > sha512.txt
 
       - name: Delete previous devel release
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
           # Use Gitea API to delete previous devel release
           curl -X DELETE \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases/tags/devel" || true
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/devel" || true
           curl -X DELETE \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/tags/devel" || true
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/tags/devel" || true
 
       - name: Create Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
@@ -41367,10 +41470,12 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Set registry from server URL
+        env:
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
           # Extract registry from Gitea server URL (works with self-hosted)
           # Example: https://git.example.com -> git.example.com
-          SERVER_URL="${{ github.server_url }}"
+          SERVER_URL="$CONTEXT_SERVER_URL"
           REGISTRY="${SERVER_URL#https://}"
           REGISTRY="${REGISTRY#http://}"
           echo "REGISTRY=${REGISTRY}" >> $GITHUB_ENV
@@ -41385,9 +41490,11 @@ jobs:
       - name: Set build info
         env:
           SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_REF: ${{ github.ref }}
         run: |
           # ghcr.io requires a lowercase image path
-          echo "IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "IMAGE_NAME=$(echo "$CONTEXT_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
@@ -41396,12 +41503,12 @@ jobs:
           if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
           printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
           echo "YYMM=$(date +"%y%m")" >> $GITHUB_ENV
-          if [[ "${{ github.ref }}" == refs/tags/* && "${{ github.ref }}" != refs/tags/*-beta ]]; then
+          if [[ "$CONTEXT_REF" == refs/tags/* && "$CONTEXT_REF" != refs/tags/*-beta ]]; then
             VERSION="${GITHUB_REF_NAME}"
             # Strip 'v' prefix
             echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
             echo "IS_TAG=true" >> $GITHUB_ENV
-          elif [[ "${{ github.ref }}" == refs/tags/*-beta ]]; then
+          elif [[ "$CONTEXT_REF" == refs/tags/*-beta ]]; then
             BETA_TAG="${GITHUB_REF_NAME}"
             echo "VERSION=${BETA_TAG#[vV]}" >> $GITHUB_ENV
             echo "IS_TAG=false" >> $GITHUB_ENV
@@ -41415,6 +41522,8 @@ jobs:
 
       - name: Determine tags (standard)
         id: tags
+        env:
+          CONTEXT_REF: ${{ github.ref }}
         run: |
           # Use self-hosted registry URL
           TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
@@ -41426,7 +41535,7 @@ jobs:
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
           else
             # A *-beta tag also gets the beta image tag; :devel is built by the build-devel job below
-            if [[ "${{ github.ref }}" == refs/tags/*-beta ]]; then
+            if [[ "$CONTEXT_REF" == refs/tags/*-beta ]]; then
               TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
             fi
           fi
@@ -41522,9 +41631,11 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Set registry from server URL
+        env:
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
           # Extract registry from Gitea server URL (works with self-hosted)
-          SERVER_URL="${{ github.server_url }}"
+          SERVER_URL="$CONTEXT_SERVER_URL"
           REGISTRY="${SERVER_URL#https://}"
           REGISTRY="${REGISTRY#http://}"
           echo "REGISTRY=${REGISTRY}" >> $GITHUB_ENV
@@ -41539,9 +41650,11 @@ jobs:
       - name: Set build info
         env:
           SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_REF: ${{ github.ref }}
         run: |
           # ghcr.io requires a lowercase image path
-          echo "IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "IMAGE_NAME=$(echo "$CONTEXT_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
@@ -41994,7 +42107,7 @@ release:
     - echo "Creating release ${CI_COMMIT_TAG} (${RELEASE_VERSION})"
     - echo "${RELEASE_VERSION}" > binaries/version.txt
     - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='target' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
-    - cargo cyclonedx --format json --override-filename bom
+    - cargo cyclonedx --format json --override-filename bom.cdx
     - cp bom.cdx.json ${PROJECT_NAME}-bom.json
     # Consolidated sha256.txt/sha512.txt over every release asset (version.txt +
     # binaries) - the job runs in the full repo checkout, not an isolated directory,
@@ -42096,7 +42209,7 @@ release:beta:
     - echo "Creating beta release ${RELEASE_VERSION}"
     - echo "${RELEASE_VERSION}" > binaries/version.txt
     - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='target' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
-    - cargo cyclonedx --format json --override-filename bom
+    - cargo cyclonedx --format json --override-filename bom.cdx
     - cp bom.cdx.json ${PROJECT_NAME}-bom.json
     # FILES pre-captured so sha256.txt/sha512.txt cover the identical asset set
     # (version.txt + binaries + source archive + SBOM) and never hash each other
@@ -42112,8 +42225,8 @@ release:beta:
       - binaries/${PROJECT_NAME}-*
     expire_in: 1 week
   release:
-    tag_name: $RELEASE_VERSION
-    name: "Beta Release $RELEASE_VERSION"
+    tag_name: $CI_COMMIT_TAG
+    name: "$CI_COMMIT_TAG"
     description: "Beta build created by GitLab CI"
     assets:
       links:
@@ -42201,7 +42314,7 @@ release:devel:
     # release.txt version, not a timestamp
     - echo "${CI_COMMIT_SHA:0:7}" > binaries/version.txt
     - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='target' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf binaries/${PROJECT_NAME}-${CI_COMMIT_SHA:0:7}-source.tar.gz .
-    - cargo cyclonedx --format json --override-filename bom
+    - cargo cyclonedx --format json --override-filename bom.cdx
     - cp bom.cdx.json ${PROJECT_NAME}-bom.json
     # FILES pre-captured so sha256.txt/sha512.txt cover the identical asset set
     # (version.txt + binaries + source archive + SBOM) and never hash each other
@@ -42890,7 +43003,7 @@ pipeline {
                         -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
                         -w /app \
                         casjaysdev/rust:latest \
-                        sh -c 'cargo cyclonedx --format json --override-filename bom'
+                        sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
                     cp bom.cdx.json ${RELDIR}/${PROJECT_NAME}-bom.json
                 '''
                 sh '''
@@ -42932,7 +43045,7 @@ pipeline {
                         -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
                         -w /app \
                         casjaysdev/rust:latest \
-                        sh -c 'cargo cyclonedx --format json --override-filename bom'
+                        sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
                     cp bom.cdx.json ${RELDIR}/${PROJECT_NAME}-bom.json
                 '''
                 sh '''
@@ -42974,7 +43087,7 @@ pipeline {
                         -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
                         -w /app \
                         casjaysdev/rust:latest \
-                        sh -c 'cargo cyclonedx --format json --override-filename bom'
+                        sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
                     cp bom.cdx.json ${RELDIR}/${PROJECT_NAME}-bom.json
                 '''
                 sh '''
@@ -43247,7 +43360,7 @@ Before proceeding, confirm you understand:
 - [ ] Docker uses tini as init, Alpine base
 - [ ] Makefile has exactly 6 targets (build, test, release, docker, clean, help); no `all`
 - [ ] Binary naming: NEVER include -musl suffix
-- [ ] All 8 platform builds required (4 OS x 2 arch)
+- [ ] All 7 default platform builds required (Linux, macOS and Windows on amd64 and arm64, plus FreeBSD amd64)
 
 **CI/CD Equivalence:**
 
@@ -43457,14 +43570,14 @@ The `license` field uses an SPDX expression. Do not set `license-file`; `LICENSE
 (verbatim NOTICE / COPYING from any vendored C dependency)
 
 <!-- GENERATED: third-party crate attributions -->
-<!-- Generated by cargo-about; Cargo.lock sha256: {64 lowercase hex characters} — do not edit by hand -->
+<!-- Generated by cargo-about; Cargo.lock sha256: @@CARGO_LOCK_SHA256@@ — do not edit by hand -->
 
 # Third-Party Crate Attributions
 
 (cargo-about output here)
 ```
 
-The generated region is regenerated on every dependency change. The hand-written region is preserved across regenerations. `cargo-about` renders the crate attribution body from `Cargo.lock`; the generation command then stamps the SHA-256 digest of the exact lockfile bytes into the header. The digest changes only when those bytes change. It carries no repository commit hash or date, so regeneration without a dependency change is byte-identical and the drift check compares the whole region, including the digest. `about.hbs` emits the fixed generator/header prefix; the Rust generation command supplies the digest.
+The generated region is regenerated on every dependency change. The hand-written region is preserved across regenerations. `cargo-about` renders the crate attribution body from `Cargo.lock`; `about.hbs` emits the fixed header with the literal `@@CARGO_LOCK_SHA256@@` marker, and the CI generation command replaces that marker with the SHA-256 digest of the exact lockfile bytes. The digest changes only when those bytes change. It carries no repository commit hash or date, so regeneration without a dependency change is byte-identical and the drift check compares the whole region, including the digest.
 
 ### User-Visible Attribution Surface
 
@@ -43478,7 +43591,7 @@ All three surfaces read the same `LICENSE.md` blob embedded at compile time via 
 
 ### CI Gate (mandatory)
 
-The canonical CI invocation lives in PART 24 → "Suggested CI Steps" (the `cargo deny check …` command and the `cargo about generate about.hbs` + `sed`/`diff` drift check). This section defines the **policy**; PART 24 owns the script template. Do not duplicate the commands here when editing — keep PART 24 as the single source.
+The canonical CI invocation lives in PART 24 → "Suggested CI Steps" (the `cargo deny check …` command and the `cargo about generate --all-features about.hbs` + `sed`/`diff` drift check). This section defines the **policy**; PART 24 owns the script template. Do not duplicate the commands here when editing — keep PART 24 as the single source.
 
 Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI failure, not a warning. The lockfile is the source of truth for what licenses we ship, and `LICENSE.md` MUST match it.
 
@@ -46862,7 +46975,7 @@ GET routes under the admin session that answer with a file, not an HTML page. Th
 | `POST /server/{admin_path}/scheduler/{id}/enable` | none | `POST /api/{api_version}/server/{admin_path}/scheduler/{id}/enable` |
 | `POST /server/{admin_path}/scheduler/{id}/disable` | none | `POST /api/{api_version}/server/{admin_path}/scheduler/{id}/disable` |
 | `POST /server/{admin_path}/backup` | `password` (optional, encrypts the archive) | `POST /api/{api_version}/server/{admin_path}/backup` |
-| `POST /server/{admin_path}/backup/settings` | the keys of the Backup table except `backup.encryption.enabled` and `backup.encryption.password` ("Backup settings API contract") | `PATCH /api/{api_version}/server/{admin_path}/backup/settings` |
+| `POST /server/{admin_path}/backup` | the keys of the Backup table except `backup.encryption.enabled` and `backup.encryption.password` ("Backup settings API contract") | `PATCH /api/{api_version}/server/{admin_path}/backup/settings` |
 | `POST /server/{admin_path}/backup/password` | `token` (the admin token, re-entered), `password`, `confirm_password` (sets `backup.encryption.password` in `secrets.yml`, stored as `enc:v1:`; never echoed) | N/A (admin panel only; a project without an admin panel edits `secrets.yml` itself) |
 | `POST /server/{admin_path}/backup/password/remove` | `token` (the admin token, re-entered) (removes `backup.encryption.password`; refused with `409 COMPLIANCE_REQUIRES_ENCRYPTION` while compliance mode is on) | N/A (admin panel only; a project without an admin panel edits `secrets.yml` itself) |
 | `POST /server/{admin_path}/backup/test` | `backup_file` (optional: omitted tests the default restore set, named tests only that archive), `password` when encrypted | `POST /api/{api_version}/server/{admin_path}/backup/test` |
@@ -47106,7 +47219,7 @@ Every `Setting` below is a key of the "Configuration Key Reference" (the full do
 | `import.max_file_size` | Text | `"512M"` | No | Max size of any single extracted file (import feature only) |
 | `import.max_ratio` | Number | `100` | No | Max expanded-to-compressed ratio (`100` = `100:1`); extraction aborts above it (import feature only) |
 
-**Backup settings API contract.** The Backup page and `GET` and `PATCH` `/api/{api_version}/server/{admin_path}/backup/settings` cover exactly the keys of the Backup table above except `backup.encryption.enabled` and `backup.encryption.password`. `backup.encryption.enabled` is derived (true exactly when the backup password is set): `GET` returns it and a `PATCH` that carries it answers `400`. The password is written only by the web routes `POST /server/{admin_path}/backup/password` (set or change) and `POST /server/{admin_path}/backup/password/remove` (remove it; refused with `409 COMPLIANCE_REQUIRES_ENCRYPTION` while compliance mode is on), and no route ever returns it. `backup.enabled`, `backup.hourly_enabled` and `backup.schedule` are the setting names of the scheduler task fields given in the table and are stored there, so this page and the Scheduler page edit the same values. The web form posts the keys verbatim and JSON nests them as written (`{ "backup": { "enabled": true, "schedule": "0 2 * * *", "retention": { "max_backups": 3 } }, "import": { "max_files": 5000 } }`). `PATCH` takes a partial body: an unknown key answers `400`, an invalid value `422` (a `schedule` that is not a five-field cron expression, a count below its minimum, a size that does not parse); it returns the full `settings` object in the standard envelope.
+**Backup settings API contract.** The Backup page and `GET` and `PATCH` `/api/{api_version}/server/{admin_path}/backup/settings` cover exactly the keys of the Backup table above except `backup.encryption.enabled` and `backup.encryption.password`. `backup.encryption.enabled` is derived (true exactly when the backup password is set): `GET` returns it and a `PATCH` that carries it answers `400`. During initial setup, `POST /server/{admin_path}/setup/security` and its paired API route write `backup.encryption.password` from `backup_password` after it matches `confirm_password`, using the setup authorization defined in "Setup state and token acknowledgement". After setup, the password is written only by the web routes `POST /server/{admin_path}/backup/password` (set or change) and `POST /server/{admin_path}/backup/password/remove` (remove it; refused with `409 COMPLIANCE_REQUIRES_ENCRYPTION` while compliance mode is on), and no route ever returns it. `backup.enabled`, `backup.hourly_enabled` and `backup.schedule` are the setting names of the scheduler task fields given in the table and are stored there, so this page and the Scheduler page edit the same values. The web form posts the keys verbatim and JSON nests them as written (`{ "backup": { "enabled": true, "schedule": "0 2 * * *", "retention": { "max_backups": 3 } }, "import": { "max_files": 5000 } }`). `PATCH` takes a partial body: an unknown key answers `400`, an invalid value `422` (a `schedule` that is not a five-field cron expression, a count below its minimum, a size that does not parse); it returns the full `settings` object in the standard envelope.
 
 #### Update Section (`/server/{admin_path}/updates`)
 
@@ -47941,7 +48054,7 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 
 # PART 29: LOCAL ACCESS (companion to PART 8)
 
-**There is no remote client.** CLI, TUI and GUI are covered in PART 8 → "CLI, TUI and GUI", the sockets in PART 4 → "Instance Registry & Sockets", and the per-system-user web tokens in PART 8 → "Per-System-User Tokens". A token is used only by a browser or an API consumer of the web server.
+**There is no separate remote CLI/client binary.** The CLI, TUI and GUI described in PART 8 → "CLI, TUI and GUI" are local interfaces, and the sockets in PART 4 → "Instance Registry & Sockets" are local IPC. Remote access is supported through the web server: browsers and API consumers use the per-system-user web tokens in PART 8 → "Per-System-User Tokens".
 
 ---
 
@@ -48063,7 +48176,7 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Release notes match actual changes
 - [ ] Checksums (SHA-256) are published for every artifact
 - [ ] Each release artifact is a single statically linked binary — no companion `.so` / `.dylib` / `.dll` / asset bundle, and no separate frontend build artifact
-- [ ] Static-linkage check (`ldd` / `otool -L` / `dumpbin /dependents`) was run and recorded for every published target
+- [ ] Static-linkage check (`llvm23-readobj --program-headers --dynamic-table` for Linux musl; `llvm23-objdump -p` for Windows and FreeBSD; `llvm23-otool -L` for macOS) was run and recorded for every published target
 - [ ] `LICENSE.md` regenerated and committed if `Cargo.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
 - [ ] Artifact filenames follow `{project_name}-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped

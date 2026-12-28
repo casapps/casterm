@@ -6,22 +6,44 @@
   execution, file/security tools, localization and accessibility support, and
   graceful service lifecycle. Keep route, command, and page inventories paired
   with their docs as each feature lands.
+- Implement the per-system-user token lifecycle: first-run `user.token`
+  generation with private ownership, `token.set` enrollment and broker/database
+  consistency, one-time self-service rotation, and `{project_name} token rotate`.
+- Validate the separate GUI artifact across every supported release workflow
+  and bundle the eight selectable/fallback font faces with their notices. The
+  default binary now excludes GUI dependencies; the GitHub release and
+  Makefile release paths build separate GUI artifacts. GUI startup still
+  searches host font paths instead of embedding the required font catalog.
+- Implement the gated `/debug/*` observability endpoints and operator-token
+  authentication for them. Add the default PID file and graceful signal-driven
+  shutdown for the server persona.
+- Implement `--service` install, enable, start, status, stop, and uninstall
+  behavior for supported init systems, and update the CLI/help/installation
+  docs from the real lifecycle.
 - Implement durable maintenance recovery from AI.md: persist each open episode
   atomically with private permissions and fsync ordering; resume it after
   startup; make the audit exit event idempotent; record the notification
   decision before its at-most-once attempt; and remove the episode state only
   after audit and notification terminal state are durable. Current maintenance
   state is process-local.
-- Complete frontend response mapping and route inventories. Current HTML
-  about/help/health pages negotiate representations, while privacy, terms,
-  DPO, MCP help, and the instance page do not return their paired API document
-  for `Accept: application/json`; check every other server-owned page/action
-  against AI.md's mapping and declared exceptions. Replace the current
-  substring-based `Accept` checks with the specified media-range and quality
-  negotiation. IDEA.md currently has no
-  `### API routes` or `### Page routes` subsection; add the required inventories
-  for project-defined routes, or explicit `No project-defined ...` entries
-  where appropriate, before treating the current router as the contract.
+- Complete frontend response mapping and route inventories. About, help, MCP
+  help, privacy, terms, DPO, health, and instance-list pages now return their
+  paired JSON documents for exact media ranges with positive quality values;
+  the terminal page returns `406 NOT_ACCEPTABLE` because it has no JSON pair.
+  Check every remaining server-owned page/action against AI.md's mapping and
+  declared exceptions. The project-defined POST/DELETE instance API, instance
+  form actions, terminal page, and WebSocket routes are now listed separately
+  in IDEA.md's `### API routes` and `### Page routes`; GET instance listing is
+  now inventoried too. A project-inventory test checks those methods against
+  mounted routes, but the full AI.md drift test must also parse AI.md template
+  inventories and compare RouteRegistry, PageRegistry, OpenAPI, and conditional
+  mounts.
+- Implement the remaining server template routes from AI.md: the security
+  contact form, Swagger and GraphiQL pages, API discovery/root/Swagger/
+  GraphQL/MCP routes, and guest preference pages and API/sync routes. Metrics
+  endpoints and aliases, API discovery aliases, and versioned health text are
+  mounted and documented. The `/healthz` alias is already conditional on
+  `healthz.root.enabled`.
 - Complete the server configuration surface beyond the current `server` and
   `db` fields: validation and precedence, init-only environment seeding,
   migration and reload behavior, runtime administration, database/cache/log
@@ -38,8 +60,9 @@
 - Finish the PART 23 E2E contract. `tests/e2e/main.rs` and `tests/e2e.sh` provide
   ignored SSR, JavaScript-off, and JavaScript-on checks for implemented public
   server pages, static resources, content negotiation, invalid login handling,
-  console errors, and failed asset/XHR requests. Cargo integration is present;
-  its resolved `thirtyfour` version and API compatibility still need validation.
+  console errors, and failed asset/XHR requests. Cargo integration, the pinned
+  `thirtyfour` API, and all three current browser tiers were verified in the
+  isolated E2E runner.
   Keep cases ignored so all-features tests do not launch a browser. Expand the
   suite as the app implements the
   required authenticated instance/session flows, terminal and workspace
@@ -47,8 +70,13 @@
   feature create/read/update/delete/error paths. Add the universal full-link
   crawl, 500 error-page assertions, viewport overflow/navigation assertions,
   positive CSRF rejection coverage, and deterministic scenario fixtures/reset
-  once their routes and supported service behavior exist. The test runner has
-  not been executed, so runtime behavior remains unverified.
+  once their routes and supported service behavior exist.
+- Raise `cargo llvm-cov --workspace --all-features` line coverage from the
+  measured 46.22% to the AI.md minimum of 60%. The all-target report includes
+  untested `src/main.rs` orchestration, `xtask`, server database/identity/
+  registry/socket/websocket code, app instance/PTY/broker paths, and GUI/TUI
+  event handling. Add behavior-focused tests as these implementations are
+  completed; do not weaken the threshold or omit project code from the report.
 - Verify all 89 bundled theme records, including exact source revision,
   retrieval date, license terms, and modifications; restore provenance for
   themes marked with no source in `docs/theme-attributions.md`.

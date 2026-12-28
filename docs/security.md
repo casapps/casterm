@@ -8,8 +8,10 @@ challenge on its `POST` action. Successful login sets an HTTP-only,
 `SameSite=Strict` session cookie with a 12-hour lifetime. The challenge cookie
 lasts five minutes. Logout is a URL-encoded `POST` action that requires the
 session CSRF token and clears the session cookie. Instance API requests use
-only a `sys_` bearer token; browser routes use the session cookie. Credentials
-must not be placed in URLs.
+only a `sys_` bearer token. Protected browser `GET` routes accept a valid
+session cookie or bearer token; HTML form mutations require a session cookie
+and CSRF token. WebSocket requests also require a same-origin `Origin` header.
+Credentials must not be placed in URLs.
 
 The normal server startup currently uses an unavailable system-user provider,
 so login cannot establish a valid session and protected instance operations

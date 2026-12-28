@@ -20,16 +20,32 @@ protected flows cannot complete.
 | `GET` | `/api/v1/server/terms` | Terms document as JSON |
 | `GET` | `/api/v1/server/dpo` | DPO/contact document as JSON |
 | `GET` | `/api/v1/server/healthz` | Health status |
+| `GET` | `/api/v1/server/healthz.txt` | Plain-text health status for probes |
+| `GET` | `/api/v1` | API discovery document |
+| `GET` | `/api/v1/` | API discovery document (trailing-slash alias) |
+| `GET` | `/api/autodiscover` | API discovery compatibility route |
 | `GET` | `/api/healthz` | Compatibility health route |
 
-`/server/about` and `/server/help` negotiate HTML by default, JSON when
-`Accept` contains `application/json`, and plain text when it contains
-`text/plain`. `/server/healthz` and its `/healthz` alias use the same
-negotiation and health data as `/api/v1/server/healthz`; `/api/healthz` is the
-API alias. The privacy, terms, DPO, and MCP information pages return HTML;
-their `/api/v1/server/...` counterparts return JSON and are separate routes.
-The implementation checks for JSON before plain text when both media types
-appear in `Accept`.
+When metrics are enabled, the server also exposes `GET /server/metrics`,
+`/server/metrics/prometheus`, `/server/metrics/grafana`,
+`/server/metrics/loki`, and `/server/metrics/{service}`. Machine-readable
+aliases are `/api/v1/server/metrics`, `/api/v1/server/metrics/{service}`,
+`/api/metrics`, and `/api/metrics/{service}`. These routes require the
+configured service-specific bearer token. When root metrics are enabled too,
+`/metrics` and `/metrics/{service}` are available as aliases. Metrics routes
+are internal telemetry endpoints and are not part of the public API schema.
+
+The about, help, MCP help, privacy, terms, and DPO pages negotiate HTML by
+default, JSON for an exact `application/json` media range with positive `q`,
+and plain text for an exact `text/plain` range with positive `q`. JSON wins
+when both JSON and plain text are explicitly accepted. Wildcards and media
+type substrings do not select a representation. The JSON body is the same
+document returned by the paired `/api/v1/server/...` route. `/server/healthz`
+and its `/healthz` alias use the same negotiation and health data as
+`/api/v1/server/healthz`; `/api/healthz` is the API alias. `/instances` returns
+the same instance data as `GET /api/v1/instances` for explicit JSON requests.
+`/terminal/{name}` has no JSON document pair and returns `406 NOT_ACCEPTABLE`
+for an explicit JSON request.
 
 ## User instance routes
 

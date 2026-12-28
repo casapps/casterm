@@ -47,8 +47,10 @@ route methods, forms, and authentication behavior.
 CASTERM selects an interactive surface when launched in an interactive
 environment. A headless launch selects the user server persona. Use `--help`
 to see the options supported by the installed build.
-The GUI supports both X11 and Wayland on Linux and BSD. A forced GUI selection
-does not silently fall back when GUI support is unavailable.
+The standard artifact contains the server, CLI, and TUI. A separate GUI
+artifact is published for Linux, macOS, and Windows; Linux supports X11 and
+Wayland. A standard artifact reports `gui_unavailable` when the user's CLI
+configuration forces `display.mode: gui`.
 
 ## Configuration
 
@@ -95,7 +97,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
   -v "$XAUTHORITY:/tmp/.docker.xauth:ro" -v "$PWD:/app" \
   -v "$PROJECT_TMP_DIR/rust/target:/app/target" -w /app \
-  casjaysdev/rust:latest cargo run
+  casjaysdev/rust:latest cargo run --features gui
 xhost -SI:localuser:"$(id -un)"
 ```
 
@@ -109,7 +111,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -e XDG_RUNTIME_DIR=/tmp/xdg -e GDK_BACKEND=wayland \
   -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY:/tmp/xdg/$WAYLAND_DISPLAY" \
   -v "$PWD:/app" -v "$PROJECT_TMP_DIR/rust/target:/app/target" \
-  -w /app casjaysdev/rust:latest cargo run
+  -w /app casjaysdev/rust:latest cargo run --features gui
 ```
 
 ## Documentation
