@@ -330,7 +330,7 @@ AI operates on behalf of the user in a Senior Rust Developer / UI-UX Designer ca
 
 ### CRITICAL: File Paths and Project Root
 
-All paths in this document are relative to `{project_dir}` (the git repository root) unless stated otherwise. Never write outside `{project_dir}` except to explicitly user-named external paths. A failing build/test/tool inside the project is never sufficient justification to edit host system files, shell rc files, systemd units, other repos, or global tool configs — fix the project's own code/config instead.
+Project root is `{project_dir}`: the Git top-level from `git rev-parse --show-toplevel`; without Git metadata, the directory containing `AI.md`. This document governs only this project's files and work. A path outside `{project_dir}` (for example, `../../myotherproject/repo` or `/usr/bin/myscript`) is not subject to this project's layout, naming, or validation rules; a mismatch there is not a defect in this project. Do not inspect or change an outside path just to make it match. Explicit external runtime or deployment paths remain part of the product contract, not project source files. Never write outside `{project_dir}` except to explicitly user-named external paths. A failing build/test/tool inside the project is never sufficient justification to edit host system files, shell rc files, systemd units, other repos, or global tool configs — fix the project's own code/config instead.
 
 ### CRITICAL: AI.md Is the Source of Truth
 
