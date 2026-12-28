@@ -72,11 +72,15 @@
   positive CSRF rejection coverage, and deterministic scenario fixtures/reset
   once their routes and supported service behavior exist.
 - Raise `cargo llvm-cov --workspace --all-features` line coverage from the
-  measured 46.22% to the AI.md minimum of 60%. The all-target report includes
-  untested `src/main.rs` orchestration, `xtask`, server database/identity/
-  registry/socket/websocket code, app instance/PTY/broker paths, and GUI/TUI
-  event handling. Add behavior-focused tests as these implementations are
-  completed; do not weaken the threshold or omit project code from the report.
+  latest full-gate measurement of 53.86% to the AI.md minimum of 60%. The
+  all-target report includes untested `src/main.rs` orchestration, `xtask`,
+  server database/identity/registry/socket paths, app instance/PTY/broker
+  paths, and GUI/TUI event handling. AI.md also requires `src/main.rs` to be a
+  thin binary entrypoint and the startup/shutdown runtime to live in a tested
+  library `app::run`; the current binary still owns the orchestration and
+  `src/lib.rs` is absent. Add behavior-focused tests and complete that
+  architecture; do not weaken the threshold or omit project code from the
+  report.
 - Verify all 89 bundled theme records, including exact source revision,
   retrieval date, license terms, and modifications; restore provenance for
   themes marked with no source in `docs/theme-attributions.md`.
