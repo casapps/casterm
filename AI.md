@@ -20792,7 +20792,7 @@ fn get_api_response_format(req: &Request) -> &'static str {
 | **2** | `Accept: application/json` header | `Accept: application/json` | JSON (an explicit header beats client detection) |
 | **3** | `Accept: text/plain` header | `Accept: text/plain` | Plain text |
 | **4** | Non-interactive client or text browser detected (HTTP tools: curl, wget, httpie; text browsers: lynx, w3m, links; an empty or missing User-Agent is NOT one) | `curl /api/{api_version}/joke` with no explicit `Accept` | Plain text |
-| **4** | Default (browsers, API clients) | `/api/{api_version}/joke` | JSON |
+| **5** | Default (browsers, API clients) | `/api/{api_version}/joke` | JSON |
 
 **What counts as an explicit `Accept`.** On `/api/**` only `application/json` and `text/plain` are explicit choices. Any other `Accept` (`*/*`, `text/html`, or an unsupported type) is not an explicit choice: priorities 4 and 5 decide, so a text browser sending `Accept: text/html` gets plain text, a graphical browser gets JSON, and a negotiable API route never answers `406`. Matching is exact and parsed, never a substring test: each comma-separated media range is compared by its full type and subtype, case-insensitively (`application/jsonp` and `application/json-seq` are not `application/json`), a range with `q=0` is "not acceptable" and counts as absent, and other parameters such as `charset` are ignored; the order and the q-values of acceptable ranges do not rank them, because the priorities of this table already do.
 
@@ -48346,9 +48346,17 @@ All gates run inside the project Docker image — never on the host.
 - [ ] `make test` passes with zero i18n validation errors (if i18n is in scope — PART 26)
 - [ ] Web frontend assets are embedded in the release binary — verified by running the release build with the source `assets/`/`src/server/frontend/` tree removed or renamed and confirming the frontend still renders
 - [ ] Browser E2E suite (PART 23) exists and covers every IDEA.md feature with project-scoped scenarios across all three tiers (SSR, no-JS, full-JS) — run on demand for beta testing, never part of the commit gate
-- [ ] New behavior includes tests where practical
+- [ ] Tests cover every new or changed observable behavior required by the spec; no test or gate is skipped or weakened to make it pass
 - [ ] If a GUI surface is in scope: smoke test exercised under both X11 and Wayland forwarding, and the documented X11 (Xorg/XWayland) and Wayland forwarding sample commands both work against a real session (PART 6 → "X11 and Wayland Forwarding")
 - [ ] Health/status endpoint returns correct component states with the database, scheduler, and (if enabled) SSL components stopped or degraded, not just in the fully-healthy case
+- [ ] The WebUI is another client surface of the same product; project-defined web/API routes expose only IDEA.md features through the matching API and page/action inventories, while template examples add no product routes. Tests cover inventory parity, browser HTML/JSON, text-browser no-JS HTML, HTTP-tool text, CLI JSON, and explicit Accept/.txt negotiation.
+- [ ] The ordinary unit-test suite covers signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, including schema-declared text timestamp round-trips; these checks need no database and run with the normal test gate
+- [ ] `./tests/database_compatibility.sh` verifies each supported SQL driver against the schema mapping table (MySQL/MariaDB use `DATETIME`, never `TIMESTAMP`), runs at least quarterly through scheduled CI where supported and after driver/schema/date-time mapping changes, and stays manual outside `make test` and ordinary push/PR gates
+- [ ] Declared protocol services use conventional filenames and applicable RFC/ecosystem record formats (for example, HTTP access/error, DNS query/error/transfer, and mail service logs), with configurable format selection where multiple formats exist; routine protocol outcomes and failures are logged and follow their response/retry contract without per-request webhooks or operator alerts
+- [ ] Keep project work inside `{project_dir}`; paths outside it are not governed by this template, and must not be inspected or changed as a workaround
+- [ ] Research uncertain or changing facts using current authoritative documentation, standards/RFCs, release notes, security advisories/CVEs, or other relevant sources before deciding
+- [ ] Default executable identity is `{project_name}`; an explicit IDEA.md rename is reflected consistently in the executable and its help/version identity while server, client, GUI and agent roles keep their documented names
+- [ ] Report completion only after all applicable AI.md requirements and IDEA.md features are implemented, all required tests and validation gates pass, and the change is committed; never skip or weaken a gate to make it pass
 
 ## Startup Banner Checklist (Server, Client)
 
@@ -48393,7 +48401,9 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Backup and restore were exercised against a built release binary, not just in-tree via `cargo test`
 - [ ] `--status` / the healthz endpoint were verified against the release binary before publishing
 
-## Red Flags (Stop and Ask Human)
+## Review Gates
+
+These are constraints to check against AI.md, IDEA.md, project data and current authoritative sources, not automatic stop-and-ask triggers. Resolve them using the documented authority and type rules; ask only when a project-specific behavior choice remains undefined after that review. Irreversible changes require the confirmation defined by the applicable safety rules.
 
 - required project variables cannot be proven
 - migration would discard meaningful project-specific content

@@ -72,7 +72,7 @@
   positive CSRF rejection coverage, and deterministic scenario fixtures/reset
   once their routes and supported service behavior exist.
 - Raise `cargo llvm-cov --workspace --all-features` line coverage from the
-  latest full-gate measurement of 53.86% to the AI.md minimum of 60%. The
+  latest full-gate measurement of 55.32% to the AI.md minimum of 60%. The
   all-target report includes untested `src/main.rs` orchestration, `xtask`,
   server database/identity/registry/socket paths, app instance/PTY/broker
   paths, and GUI/TUI event handling. AI.md also requires `src/main.rs` to be a
