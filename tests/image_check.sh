@@ -32,13 +32,13 @@ while ((SECONDS < DEADLINE)); do
       exit 0
       ;;
     unhealthy)
-      docker logs "$CONTAINER_NAME" >&2 || true
+      docker logs "$CONTAINER_NAME" 2>/dev/null | sed '/operator token/s/: .*/: [redacted]/' >&2 || true
       echo "ERROR: image became unhealthy: $IMAGE" >&2
       exit 1
       ;;
   esac
   sleep 1
 done
-docker logs "$CONTAINER_NAME" >&2 || true
+docker logs "$CONTAINER_NAME" 2>/dev/null | sed '/operator token/s/: .*/: [redacted]/' >&2 || true
 echo "ERROR: image did not become healthy within 180 seconds: $IMAGE" >&2
 exit 1

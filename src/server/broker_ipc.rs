@@ -5,8 +5,8 @@ use std::{
     ffi::CString,
     io::{self, BufRead, BufReader, Write},
     os::fd::AsRawFd,
-    os::unix::{net::UnixStream, process::CommandExt},
-    path::PathBuf,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt, net::UnixStream, process::CommandExt},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -781,7 +781,19 @@ pub async fn spawn_web_child(
     address_override: Option<&str>,
 ) -> Result<()> {
     let service_user = crate::server::registry_socket::internal_name().to_ascii_lowercase();
-    let account = lookup_service_user(&service_user)?;
+    let service_home = std::env::var_os("DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            crate::config::Config::data_dir()
+                .parent()
+                .map(Path::to_path_buf)
+        })
+        .ok_or_else(|| CastermError::Config("service data directory is unavailable".into()))?;
+    let account = ensure_service_account(&service_user, &service_home)?;
+    prepare_service_directory(&account.home, account.uid, account.gid)?;
+    if let Some(config_dir) = config_path.and_then(Path::parent) {
+        prepare_service_directory(config_dir, account.uid, account.gid)?;
+    }
     let (broker_stream, child_stream) = UnixStream::pair()?;
     let child_fd = child_stream.as_raw_fd();
     use std::os::fd::AsRawFd as _;
@@ -807,6 +819,17 @@ pub async fn spawn_web_child(
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
+    for key in [
+        "CONFIG_DIR",
+        "DATA_DIR",
+        "DATABASE_DIR",
+        "CACHE_DIR",
+        "LOG_DIR",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
     if let Some(path) = config_path {
         command.arg("--config").arg(path);
     }
@@ -857,6 +880,142 @@ pub async fn spawn_web_child(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn ensure_service_account(username: &str, home: &Path) -> Result<UserAccount> {
+    if let Ok(account) = lookup_service_user(username) {
+        return Ok(account);
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        return Err(CastermError::Config(
+            "system server startup requires root to create its service account".into(),
+        ));
+    }
+    if username.is_empty()
+        || !username
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte))
+    {
+        return Err(CastermError::Config("invalid service account name".into()));
+    }
+    let alpine = Path::new("/etc/alpine-release").is_file();
+    let group_command = if alpine { "addgroup" } else { "groupadd" };
+    let group_args = if alpine {
+        vec!["-S", username]
+    } else {
+        vec!["--system", username]
+    };
+    let group_status = Command::new(group_command)
+        .args(group_args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| CastermError::Config("cannot create service group".into()))?;
+    if !group_status.success() && !service_group_exists(username)? {
+        return Err(CastermError::Config("cannot create service group".into()));
+    }
+    let home = home.to_string_lossy();
+    let (user_command, user_args) = if alpine {
+        (
+            "adduser",
+            vec![
+                "-S",
+                "-D",
+                "-H",
+                "-h",
+                home.as_ref(),
+                "-s",
+                "/sbin/nologin",
+                "-G",
+                username,
+                username,
+            ],
+        )
+    } else {
+        (
+            "useradd",
+            vec![
+                "--system",
+                "--no-create-home",
+                "--home-dir",
+                home.as_ref(),
+                "--shell",
+                "/usr/sbin/nologin",
+                "--gid",
+                username,
+                username,
+            ],
+        )
+    };
+    let user_status = Command::new(user_command)
+        .args(user_args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| CastermError::Config("cannot create service account".into()))?;
+    if !user_status.success() {
+        return lookup_service_user(username)
+            .map_err(|_| CastermError::Config("cannot create service account".into()));
+    }
+    lookup_service_user(username)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ensure_service_account(username: &str, _home: &Path) -> Result<UserAccount> {
+    lookup_service_user(username)
+}
+
+#[cfg(target_os = "linux")]
+fn service_group_exists(group: &str) -> Result<bool> {
+    let group =
+        CString::new(group).map_err(|_| CastermError::Config("invalid service group".into()))?;
+    let mut record = std::mem::MaybeUninit::<libc::group>::zeroed();
+    let mut buffer = vec![0u8; 16 * 1024];
+    let mut result = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getgrnam_r(
+            group.as_ptr(),
+            record.as_mut_ptr(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if status != 0 {
+        return Err(CastermError::Config("cannot inspect service group".into()));
+    }
+    Ok(!result.is_null())
+}
+
+fn prepare_service_directory(path: &Path, uid: libc::uid_t, gid: libc::gid_t) -> Result<()> {
+    std::fs::create_dir_all(path)
+        .map_err(|_| CastermError::Config("cannot create a service directory".into()))?;
+    chown_service_tree(path, uid, gid)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o750))
+        .map_err(|_| CastermError::Config("cannot set service directory permissions".into()))
+}
+
+fn chown_service_tree(path: &Path, uid: libc::uid_t, gid: libc::gid_t) -> Result<()> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| CastermError::Config("cannot inspect a service path".into()))?;
+    if metadata.is_dir() {
+        for entry in std::fs::read_dir(path)
+            .map_err(|_| CastermError::Config("cannot inspect a service directory".into()))?
+        {
+            let entry = entry
+                .map_err(|_| CastermError::Config("cannot inspect a service directory".into()))?;
+            chown_service_tree(&entry.path(), uid, gid)?;
+        }
+    }
+    let path_c = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| CastermError::Config("invalid service path".into()))?;
+    if unsafe { libc::lchown(path_c.as_ptr(), uid, gid) } != 0 {
+        return Err(CastermError::Config(
+            "cannot set service path ownership".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn lookup_service_user(username: &str) -> Result<UserAccount> {
     let username_c = CString::new(username)
         .map_err(|_| CastermError::Config("invalid service account".into()))?;
@@ -896,15 +1055,40 @@ fn lookup_service_user(username: &str) -> Result<UserAccount> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_PRIVATE_FRAME, parse_request, read_frame, relay_method_allowed, write_error,
-        write_frame,
+        MAX_PRIVATE_FRAME, parse_request, prepare_service_directory, read_frame,
+        relay_method_allowed, write_error, write_frame,
     };
     use serde_json::{Value, json};
     use std::{
         io::{BufReader, Cursor},
+        os::unix::fs::{MetadataExt, PermissionsExt},
         os::unix::net::UnixStream,
         sync::{Arc, Mutex},
     };
+
+    #[test]
+    fn service_directory_is_private_and_owned_recursively() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("service");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("state.db");
+        std::fs::write(&file, b"state").unwrap();
+
+        let uid = unsafe { libc::getuid() };
+        let gid = unsafe { libc::getgid() };
+        prepare_service_directory(&root, uid, gid).unwrap();
+
+        assert_eq!(
+            std::fs::metadata(&root).unwrap().permissions().mode() & 0o777,
+            0o750
+        );
+        for path in [&root, &nested, &file] {
+            let metadata = std::fs::symlink_metadata(path).unwrap();
+            assert_eq!(metadata.uid(), uid);
+            assert_eq!(metadata.gid(), gid);
+        }
+    }
 
     #[test]
     fn broker_forwards_only_the_closed_relay_method_set() {

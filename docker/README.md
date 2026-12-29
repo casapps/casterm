@@ -16,8 +16,10 @@ the copied file, so configuration and data stay outside the checkout.
 The production file publishes to `172.17.0.1:64580`, suitable for a local
 reverse proxy. Change the published port or bind address for your deployment.
 Configure TLS at the reverse proxy before allowing remote access. The server
-uses `/config/casterm` for configuration and its home-relative data directory
-under `/data/home` for database state.
+uses `/config/casterm` for configuration, `/data/casterm` for application data
+and cache, `/data/db/sqlite` for SQLite databases, and `/data/log/casterm` for
+logs. These paths map to the copied Compose file's `volumes/config` and
+`volumes/data` directories.
 
 ```sh
 mkdir -p /srv/casterm/volumes/config /srv/casterm/volumes/data

@@ -81,9 +81,13 @@
   library `app::run`. The thin entrypoint and library module now exist, and
   `app::run` has a listener-ready, request, cancellation, and clean-return test.
   `ServerConfig` still wraps CLI state instead of aggregating the merged file
-  configuration; path setup, privilege transition, logging, PID handling,
-  startup ordering, and step 13 file-backed config loading remain outside the
-  required application runtime. SIGTERM, SIGINT, and SIGQUIT now enter graceful
+  configuration. Linux system startup now creates the service group and user,
+  prepares the data directory, and repairs ownership of the config and data
+  trees before starting the web child; Docker images set system config, data,
+  database, cache, and log paths. Complete the ordered startup pipeline,
+  cross-platform identity setup, remaining path and mode repair, logging, PID
+  handling, and step 13 file-backed config loading. SIGTERM, SIGINT, and SIGQUIT
+  now enter graceful
   cancellation; SIGHUP handling, log reopen, status dump, and the complete
   startup signal table remain. Move the startup responsibilities into the
   library runtime and test empty-install and prior-release startup shapes.

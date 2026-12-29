@@ -114,17 +114,11 @@ jobs:
           mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ github.event.repository.name }}/runs"
           COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${{ github.repository_owner }}/${{ github.event.repository.name }}/runs/${{ github.event.repository.name }}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
-          cargo tarpaulin --workspace --all-features --out Xml --output-dir "$COVDIR"
+          cargo llvm-cov --workspace --all-features --lcov --output-path "$COVDIR/coverage.lcov"
       - name: Enforce coverage threshold
         run: |
           THRESHOLD=60
-          PCT=$(python3 -c "
-          import xml.etree.ElementTree as ET
-          tree = ET.parse('$COVDIR/cobertura.xml')
-          root = tree.getroot()
-          line_rate = float(root.attrib.get('line-rate', 0))
-          print(int(line_rate * 100))
-          ")
+          PCT=$(awk -F: '$1 == "LF" { total += $2 } $1 == "LH" { hit += $2 } END { if (total == 0) exit 1; printf "%d", 100 * hit / total }' "$COVDIR/coverage.lcov")
           if [ "$PCT" -lt "$THRESHOLD" ]; then
             echo "::error::coverage $PCT% < threshold $THRESHOLD%"
             exit 1

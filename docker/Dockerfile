@@ -17,8 +17,10 @@ ENV COMMIT_ID=${COMMIT_ID}
 ENV BUILD_EPOCH=${BUILD_EPOCH}
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY IDEA.md askama.toml ./
 COPY .cargo ./.cargo
 COPY src ./src
+COPY xtask ./xtask
 COPY build.rs ./
 COPY assets ./assets
 
@@ -30,7 +32,12 @@ FROM alpine:latest
 ARG PROJECT_ORG
 ARG PROJECT_NAME
 
-ENV PROJECT_NAME=${PROJECT_NAME}
+ENV PROJECT_NAME=${PROJECT_NAME} \
+    CONFIG_DIR=/config/${PROJECT_NAME} \
+    DATA_DIR=/data/${PROJECT_NAME} \
+    DATABASE_DIR=/data/db/sqlite \
+    CACHE_DIR=/data/${PROJECT_NAME}/cache \
+    LOG_DIR=/data/log/${PROJECT_NAME}
 
 RUN apk add --no-cache git curl bash tini tzdata ca-certificates
 

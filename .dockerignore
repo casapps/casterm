@@ -26,4 +26,5 @@ Thumbs.db
 
 # docs and metadata not needed by the image
 *.md
+!IDEA.md
 LICENSE*

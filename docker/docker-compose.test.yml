@@ -20,7 +20,6 @@ services:
       DEBUG: true
       MODE: development
       CONFIG_DIR: /config/casterm
-      HOME: /data/home
       TZ: America/New_York
     volumes:
       - ./volumes/config:/config

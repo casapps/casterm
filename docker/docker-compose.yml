@@ -19,7 +19,6 @@ services:
     environment:
       PORT: 80
       CONFIG_DIR: /config/casterm
-      HOME: /data/home
       TZ: America/New_York
     volumes:
       - ./volumes/config:/config

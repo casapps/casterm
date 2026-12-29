@@ -39,6 +39,10 @@ application data in `/srv/casterm/volumes/data`. Configure TLS at the reverse
 proxy before allowing remote access. See [Security](security.md) before
 changing the listener.
 
+Inside the container, configuration is stored in `/config/casterm`, application
+data and cache in `/data/casterm`, SQLite databases in `/data/db/sqlite`, and
+logs in `/data/log/casterm`.
+
 ## System persona
 
 The binary accepts `--server system` to select the system server persona.

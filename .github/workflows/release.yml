@@ -61,6 +61,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
+      - name: Prepare Windows GNU import libraries
+        if: matrix.os == 'windows'
+        run: |
+          if [ "${{ matrix.target }}" = "x86_64-pc-windows-gnu" ]; then
+            mkdir -p target/mingw-links
+            ln -sf /usr/x86_64-w64-mingw32/lib/libkernel32.a target/mingw-links/libKernel32.a
+            ln -sf /usr/x86_64-w64-mingw32/lib/libadvapi32.a target/mingw-links/libAdvapi32.a
+          else
+            mkdir -p /usr/local/lib/windows-arm64
+            zig dlltool -m arm64 -d /usr/lib/zig/libc/mingw/lib32/kernel32.def -l /usr/local/lib/windows-arm64/libKernel32.a
+            zig dlltool -m arm64 -d /usr/lib/zig/libc/mingw/lib32/advapi32.def -l /usr/local/lib/windows-arm64/libAdvapi32.a
+          fi
+
       - name: Set build info
         env:
           SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
@@ -85,7 +98,11 @@ jobs:
           BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
           OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
         run: |
-          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
+          if [ "${{ matrix.target }}" = "x86_64-pc-windows-gnu" ]; then
+            cargo --config .cargo/release-paths.toml rustc --release --target "${{ matrix.target }}" --bin "${PROJECT_NAME}" -- -L native="$PWD/target/mingw-links"
+          else
+            cargo --config .cargo/release-paths.toml zigbuild --release --target "${{ matrix.target }}"
+          fi
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
@@ -103,7 +120,7 @@ jobs:
         if: matrix.os != 'freebsd'
         run: |
           if [ "${{ matrix.gui_target }}" = "x86_64-pc-windows-gnu" ]; then
-            cargo --config .cargo/release-paths.toml build --release --features gui --target "${{ matrix.gui_target }}"
+            cargo --config .cargo/release-paths.toml rustc --release --features gui --target "${{ matrix.gui_target }}" --bin "${PROJECT_NAME}" -- -L native="$PWD/target/mingw-links"
           else
             cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target "${{ matrix.gui_target }}"
           fi
