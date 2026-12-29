@@ -169,7 +169,7 @@ jobs:
           docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/app -w /app \
             casjaysdev/rust:latest \
-            sh -c 'cargo cyclonedx --format json --override-filename bom'
+            sh -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
 
       # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
