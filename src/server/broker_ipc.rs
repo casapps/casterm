@@ -779,6 +779,7 @@ pub async fn spawn_web_child(
     config_path: Option<&std::path::Path>,
     port_override: Option<&str>,
     address_override: Option<&str>,
+    baseurl_override: Option<&str>,
 ) -> Result<()> {
     let service_user = crate::server::registry_socket::internal_name().to_ascii_lowercase();
     let service_home = std::env::var_os("DATA_DIR")
@@ -838,6 +839,9 @@ pub async fn spawn_web_child(
     }
     if let Some(address) = address_override {
         command.arg("--address").arg(address);
+    }
+    if let Some(baseurl) = baseurl_override {
+        command.arg("--baseurl").arg(baseurl);
     }
     unsafe {
         command.pre_exec(move || {

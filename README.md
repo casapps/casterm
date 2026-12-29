@@ -45,6 +45,9 @@ is local; configure TLS before allowing remote access. See the
 [API reference](docs/api.md) for route methods, forms, and authentication
 behavior.
 
+Use `--baseurl /myproject` or set `server.baseurl` to mount the server beneath
+a URL path prefix.
+
 ## GUI, TUI, and CLI modes
 
 CASTERM selects an interactive surface when launched in an interactive

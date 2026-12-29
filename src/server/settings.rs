@@ -14,6 +14,11 @@ pub struct ServerSettings {
     pub db: DatabaseSection,
     pub healthz: HealthzSection,
     pub metrics: MetricsSection,
+    pub web: WebSection,
+    pub seo: SeoSection,
+    pub contact: ContactSection,
+    pub proxy: ProxySection,
+    pub url_detection: UrlDetectionSection,
     #[serde(skip)]
     pub token: String,
     #[serde(skip)]
@@ -26,6 +31,166 @@ pub struct ServerSettings {
     pub metrics_tokens: MetricsTokens,
     #[serde(skip)]
     pub config_path: PathBuf,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ProxySection {
+    pub trusted: Vec<String>,
+    pub ip_header: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct UrlDetectionSection {
+    pub learning: bool,
+    pub min_samples: u32,
+    pub sample_window: String,
+    pub log_changes: bool,
+    pub live_reload: bool,
+}
+
+impl Default for UrlDetectionSection {
+    fn default() -> Self {
+        Self {
+            learning: true,
+            min_samples: 3,
+            sample_window: "5m".into(),
+            log_changes: true,
+            live_reload: true,
+        }
+    }
+}
+
+impl Default for ProxySection {
+    fn default() -> Self {
+        Self {
+            trusted: Vec::new(),
+            ip_header: "auto".into(),
+        }
+    }
+}
+
+impl ProxySection {
+    pub fn valid_trusted_entries(&self) -> Vec<String> {
+        self.trusted
+            .iter()
+            .filter(|value| valid_ip_network(value))
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebSection {
+    pub security: WebSecuritySection,
+    pub llms: WebLlmsSection,
+    pub robots: WebRobotsSection,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SeoSection {
+    pub sitemap: SitemapSection,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SitemapSection {
+    pub max_urls: usize,
+    pub include_images: bool,
+}
+
+impl Default for SitemapSection {
+    fn default() -> Self {
+        Self {
+            max_urls: 50_000,
+            include_images: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebRobotsSection {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+}
+
+impl Default for WebRobotsSection {
+    fn default() -> Self {
+        Self {
+            allow: vec!["/".into(), "/api".into()],
+            deny: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebLlmsSection {
+    pub include_endpoints: bool,
+    pub include_schemas: bool,
+    pub custom_sections: Vec<WebLlmsCustomSection>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebLlmsCustomSection {
+    pub title: String,
+    pub content: String,
+}
+
+impl Default for WebLlmsSection {
+    fn default() -> Self {
+        Self {
+            include_endpoints: true,
+            include_schemas: false,
+            custom_sections: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebSecuritySection {
+    pub report_url: String,
+    pub keyservers: Vec<String>,
+    pub expires: String,
+    pub policy: String,
+}
+
+impl Default for WebSecuritySection {
+    fn default() -> Self {
+        Self {
+            report_url: "https://github.com/{project_org}/{project_name}/security/advisories/new"
+                .into(),
+            keyservers: vec!["keys.openpgp.org".into()],
+            expires: "{1year}".into(),
+            policy: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ContactSection {
+    pub security: ContactSecuritySection,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ContactSecuritySection {
+    pub email: String,
+}
+
+impl Default for ContactSecuritySection {
+    fn default() -> Self {
+        Self {
+            email: "security@{fqdn}".into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -133,6 +298,7 @@ impl Default for DatabaseSection {
 pub struct ServerSection {
     pub address: String,
     pub port: u16,
+    pub baseurl: String,
 }
 
 impl Default for ServerSection {
@@ -141,6 +307,7 @@ impl Default for ServerSection {
         Self {
             address: default_server_address(in_container).into(),
             port: if in_container { 80 } else { 0 },
+            baseurl: "/".into(),
         }
     }
 }
@@ -149,11 +316,75 @@ fn default_server_address(in_container: bool) -> &'static str {
     if in_container { "::" } else { "127.0.0.1" }
 }
 
+fn normalize_baseurl(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value == "/" {
+        return Some("/".into());
+    }
+    let path = value.trim_matches('/');
+    if path.is_empty()
+        || path.split('/').any(|segment| {
+            segment.is_empty()
+                || !segment.bytes().all(|byte| {
+                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte)
+                })
+        })
+    {
+        return None;
+    }
+    Some(format!("/{path}"))
+}
+
+fn valid_llms_custom_section(section: &WebLlmsCustomSection) -> bool {
+    let title_length = section.title.chars().count();
+    if !(1..=80).contains(&title_length)
+        || section.title.contains(['\n', '\r', '<', '>'])
+        || section.content.chars().count() > 4096
+    {
+        return false;
+    }
+    let mut remaining = section.content.as_str();
+    while let Some((_, rest)) = remaining.split_once("](") {
+        let Some((url, tail)) = rest.split_once(')') else {
+            return false;
+        };
+        let url = url.trim();
+        if url.is_empty()
+            || url.starts_with("//")
+            || (url.contains(':') && !url.starts_with("https://"))
+        {
+            return false;
+        }
+        remaining = tail;
+    }
+    true
+}
+
+fn valid_robots_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.contains("..")
+        && !path.contains(['?', '#', '\\'])
+        && path.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+fn normalized_sitemap_limit(limit: usize) -> usize {
+    if (1..=50_000).contains(&limit) {
+        limit
+    } else {
+        tracing::warn!(
+            setting = "seo.sitemap.max_urls",
+            "invalid sitemap URL limit; using the default"
+        );
+        SitemapSection::default().max_urls
+    }
+}
+
 impl ServerSettings {
     pub fn load(
         explicit_path: Option<&Path>,
         port_override: Option<&str>,
         address_override: Option<&str>,
+        baseurl_override: Option<&str>,
     ) -> Result<Self> {
         let path = resolve_config_path(explicit_path)?;
         if let Some(parent) = path.parent() {
@@ -197,6 +428,86 @@ impl ServerSettings {
             CastermError::Config(format!("invalid effective server configuration: {error}"))
         })?;
         settings.config_path = path.clone();
+        if !valid_absolute_https_url(&settings.web.security.report_url) {
+            tracing::warn!(
+                setting = "web.security.report_url",
+                "ignoring invalid security report URL"
+            );
+            settings.web.security.report_url = WebSecuritySection::default().report_url;
+        }
+        if settings.web.security.expires != "{1year}"
+            && !valid_rfc3339_timestamp(&settings.web.security.expires)
+        {
+            tracing::warn!(
+                setting = "web.security.expires",
+                "ignoring invalid security expiration"
+            );
+            settings.web.security.expires = "{1year}".into();
+        }
+        settings.web.security.keyservers.retain(|host| {
+            if valid_bare_hostname(host) {
+                true
+            } else {
+                tracing::warn!(
+                    setting = "web.security.keyservers",
+                    "ignoring invalid keyserver host"
+                );
+                false
+            }
+        });
+        if !valid_security_email(&settings.contact.security.email) {
+            tracing::warn!(
+                setting = "contact.security.email",
+                "ignoring invalid public security contact"
+            );
+            settings.contact.security.email = String::new();
+        }
+        if settings.web.llms.custom_sections.len() > 10 {
+            tracing::warn!(
+                setting = "web.llms.custom_sections",
+                "ignoring excess custom sections"
+            );
+            settings.web.llms.custom_sections.truncate(10);
+        }
+        settings.web.llms.custom_sections.retain(|section| {
+            if valid_llms_custom_section(section) {
+                true
+            } else {
+                tracing::warn!(
+                    setting = "web.llms.custom_sections",
+                    "ignoring invalid custom section"
+                );
+                false
+            }
+        });
+        settings.web.robots.allow.retain(|path| {
+            if valid_robots_path(path) {
+                true
+            } else {
+                tracing::warn!(setting = "web.robots.allow", "ignoring invalid robots path");
+                false
+            }
+        });
+        settings.web.robots.deny.retain(|path| {
+            if valid_robots_path(path) {
+                true
+            } else {
+                tracing::warn!(setting = "web.robots.deny", "ignoring invalid robots path");
+                false
+            }
+        });
+        settings.seo.sitemap.max_urls = normalized_sitemap_limit(settings.seo.sitemap.max_urls);
+        settings.proxy.trusted.retain(|network| {
+            if valid_ip_network(network) {
+                true
+            } else {
+                tracing::warn!(
+                    setting = "proxy.trusted",
+                    "ignoring invalid trusted proxy network"
+                );
+                false
+            }
+        });
         let default_server = ServerSection::default();
         if parse_address(&settings.server.address).is_none() {
             tracing::warn!(
@@ -260,6 +571,17 @@ impl ServerSettings {
                 ),
             }
         }
+        if let Some(baseurl) = baseurl_override {
+            settings.server.baseurl = baseurl.to_owned();
+        }
+        settings.server.baseurl =
+            normalize_baseurl(&settings.server.baseurl).unwrap_or_else(|| {
+                tracing::warn!(
+                    setting = "server.baseurl",
+                    "ignoring invalid URL path prefix"
+                );
+                "/".into()
+            });
         settings.server.address = parse_address(&settings.server.address)
             .unwrap_or(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED))
             .to_string();
@@ -299,6 +621,132 @@ impl ServerSettings {
         }
         Ok(settings)
     }
+}
+
+fn valid_absolute_https_url(value: &str) -> bool {
+    value.bytes().all(|byte| byte.is_ascii_graphic())
+        && !value.contains(['<', '>', '"', '\\'])
+        && url::Url::parse(value).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host_str().is_some_and(|host| !host.is_empty())
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+}
+
+fn valid_rfc3339_timestamp(value: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(value).is_ok()
+}
+
+fn valid_security_email(value: &str) -> bool {
+    if value == "security@{fqdn}" {
+        return true;
+    }
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'.' | b'!'
+                        | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'/'
+                        | b'='
+                        | b'?'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'{'
+                        | b'|'
+                        | b'}'
+                        | b'~'
+                )
+        })
+        && valid_bare_hostname(domain)
+}
+
+pub(super) fn valid_bare_hostname(value: &str) -> bool {
+    !value.is_empty()
+        && value.contains('.')
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && !value.parse::<IpAddr>().is_ok()
+        && value.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                && label.as_bytes()[0].is_ascii_alphanumeric()
+                && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+        })
+}
+
+fn valid_ip_network(value: &str) -> bool {
+    let (address, prefix) = match value.split_once('/') {
+        Some((address, prefix)) if !prefix.is_empty() => (address, Some(prefix)),
+        Some(_) => return false,
+        None => (value, None),
+    };
+    let Ok(address) = address.parse::<IpAddr>() else {
+        return false;
+    };
+    let max = if address.is_ipv4() { 32 } else { 128 };
+    prefix.is_none_or(|prefix| prefix.parse::<u8>().is_ok_and(|prefix| prefix <= max))
+}
+
+fn valid_proxy_header_name(value: &str) -> bool {
+    value == "auto"
+        || (!value.is_empty()
+            && value.len() <= 64
+            && value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || matches!(
+                        byte,
+                        b'!' | b'#'
+                            | b'$'
+                            | b'%'
+                            | b'&'
+                            | b'\''
+                            | b'*'
+                            | b'+'
+                            | b'-'
+                            | b'.'
+                            | b'^'
+                            | b'_'
+                            | b'`'
+                            | b'|'
+                            | b'~'
+                    )
+            }))
+}
+
+fn valid_sample_window(value: &str) -> bool {
+    let (number, multiplier) = if let Some(number) = value.strip_suffix('m') {
+        (number, 60u64)
+    } else if let Some(number) = value.strip_suffix('h') {
+        (number, 3_600u64)
+    } else {
+        return false;
+    };
+    number
+        .parse::<u64>()
+        .ok()
+        .and_then(|number| number.checked_mul(multiplier))
+        .is_some_and(|seconds| (60..=86_400).contains(&seconds))
 }
 
 fn resolve_database_path(configured: &str) -> Result<PathBuf> {
@@ -787,6 +1235,167 @@ fn validate_server_layer(
             }
         }
     }
+    let proxy_key = serde_yaml::Value::String("proxy".into());
+    if root
+        .get(&proxy_key)
+        .is_some_and(|proxy| !proxy.is_mapping())
+    {
+        tracing::warn!(file = %path.display(), key = "proxy", "ignoring invalid configuration value");
+        root.remove(&proxy_key);
+    }
+    if let Some(proxy) = root
+        .get_mut(&proxy_key)
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    {
+        let trusted_key = serde_yaml::Value::String("trusted".into());
+        if let Some(trusted) = proxy.get_mut(&trusted_key) {
+            if let Some(entries) = trusted.as_sequence_mut() {
+                entries.retain(|entry| {
+                    let valid = entry.as_str().is_some_and(valid_ip_network);
+                    if !valid {
+                        tracing::warn!(file = %path.display(), key = "proxy.trusted", "ignoring invalid trusted proxy entry");
+                    }
+                    valid
+                });
+            } else {
+                tracing::warn!(file = %path.display(), key = "proxy.trusted", "ignoring invalid configuration value");
+                proxy.remove(&trusted_key);
+            }
+        }
+        let header_key = serde_yaml::Value::String("ip_header".into());
+        if proxy
+            .get(&header_key)
+            .is_some_and(|value| !value.as_str().is_some_and(valid_proxy_header_name))
+        {
+            tracing::warn!(file = %path.display(), key = "proxy.ip_header", "ignoring invalid configuration value");
+            proxy.remove(&header_key);
+        }
+    }
+    let detection_key = serde_yaml::Value::String("url_detection".into());
+    if root
+        .get(&detection_key)
+        .is_some_and(|detection| !detection.is_mapping())
+    {
+        tracing::warn!(file = %path.display(), key = "url_detection", "ignoring invalid configuration value");
+        root.remove(&detection_key);
+    }
+    if let Some(detection) = root
+        .get_mut(&detection_key)
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    {
+        for key_name in ["learning", "log_changes", "live_reload"] {
+            let key = serde_yaml::Value::String(key_name.into());
+            if detection.get(&key).is_some_and(|value| !value.is_bool()) {
+                tracing::warn!(file = %path.display(), key = %format!("url_detection.{key_name}"), "ignoring invalid configuration value");
+                detection.remove(&key);
+            }
+        }
+        let samples_key = serde_yaml::Value::String("min_samples".into());
+        if detection.get(&samples_key).is_some_and(|value| {
+            !value
+                .as_u64()
+                .is_some_and(|number| (1..=1_000).contains(&number))
+        }) {
+            tracing::warn!(file = %path.display(), key = "url_detection.min_samples", "ignoring invalid configuration value");
+            detection.remove(&samples_key);
+        }
+        let window_key = serde_yaml::Value::String("sample_window".into());
+        if detection
+            .get(&window_key)
+            .is_some_and(|value| !value.as_str().is_some_and(valid_sample_window))
+        {
+            tracing::warn!(file = %path.display(), key = "url_detection.sample_window", "ignoring invalid configuration value");
+            detection.remove(&window_key);
+        }
+    }
+    let web_key = serde_yaml::Value::String("web".into());
+    if root.get(&web_key).is_some_and(|value| !value.is_mapping()) {
+        tracing::warn!(file = %path.display(), key = "web", "ignoring invalid configuration value");
+        root.remove(&web_key);
+    }
+    if let Some(web) = root
+        .get_mut(&web_key)
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    {
+        let security_key = serde_yaml::Value::String("security".into());
+        if web
+            .get(&security_key)
+            .is_some_and(|value| !value.is_mapping())
+        {
+            tracing::warn!(file = %path.display(), key = "web.security", "ignoring invalid configuration value");
+            web.remove(&security_key);
+        }
+        if let Some(security) = web
+            .get_mut(&security_key)
+            .and_then(serde_yaml::Value::as_mapping_mut)
+        {
+            for (key_name, predicate) in [
+                ("report_url", valid_absolute_https_url as fn(&str) -> bool),
+                ("expires", |value| {
+                    value == "{1year}" || valid_rfc3339_timestamp(value)
+                }),
+                ("policy", |_| true),
+            ] {
+                let key = serde_yaml::Value::String(key_name.into());
+                if security
+                    .get(&key)
+                    .is_some_and(|value| !value.as_str().is_some_and(predicate))
+                {
+                    tracing::warn!(file = %path.display(), key = %format!("web.security.{key_name}"), "ignoring invalid configuration value");
+                    security.remove(&key);
+                }
+            }
+            let keyservers_key = serde_yaml::Value::String("keyservers".into());
+            if let Some(keyservers) = security.get_mut(&keyservers_key) {
+                if let Some(entries) = keyservers.as_sequence_mut() {
+                    entries.retain(|entry| {
+                        let valid = entry.as_str().is_some_and(valid_bare_hostname);
+                        if !valid {
+                            tracing::warn!(file = %path.display(), key = "web.security.keyservers", "ignoring invalid keyserver entry");
+                        }
+                        valid
+                    });
+                } else {
+                    tracing::warn!(file = %path.display(), key = "web.security.keyservers", "ignoring invalid configuration value");
+                    security.remove(&keyservers_key);
+                }
+            }
+        }
+    }
+    let contact_key = serde_yaml::Value::String("contact".into());
+    if root
+        .get(&contact_key)
+        .is_some_and(|value| !value.is_mapping())
+    {
+        tracing::warn!(file = %path.display(), key = "contact", "ignoring invalid configuration value");
+        root.remove(&contact_key);
+    }
+    if let Some(contact) = root
+        .get_mut(&contact_key)
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    {
+        let security_key = serde_yaml::Value::String("security".into());
+        if contact
+            .get(&security_key)
+            .is_some_and(|value| !value.is_mapping())
+        {
+            tracing::warn!(file = %path.display(), key = "contact.security", "ignoring invalid configuration value");
+            contact.remove(&security_key);
+        }
+        if let Some(security) = contact
+            .get_mut(&security_key)
+            .and_then(serde_yaml::Value::as_mapping_mut)
+        {
+            let email_key = serde_yaml::Value::String("email".into());
+            if security
+                .get(&email_key)
+                .is_some_and(|value| !value.as_str().is_some_and(valid_security_email))
+            {
+                tracing::warn!(file = %path.display(), key = "contact.security.email", "ignoring invalid configuration value");
+                security.remove(&email_key);
+            }
+        }
+    }
     layer
 }
 
@@ -1089,6 +1698,31 @@ mod tests {
     }
 
     #[test]
+    fn security_contact_defaults_and_validation_are_safe() {
+        let defaults = ServerSettings::default();
+        assert_eq!(
+            defaults.web.security.report_url,
+            "https://github.com/{project_org}/{project_name}/security/advisories/new"
+        );
+        assert_eq!(defaults.web.security.expires, "{1year}");
+        assert_eq!(defaults.web.security.keyservers, ["keys.openpgp.org"]);
+        assert!(defaults.web.security.policy.is_empty());
+        assert_eq!(defaults.contact.security.email, "security@{fqdn}");
+        assert!(valid_absolute_https_url("https://security.example/report"));
+        assert!(!valid_absolute_https_url("http://security.example/report"));
+        assert!(!valid_absolute_https_url(
+            "https://evil.example/\r\nContact: mailto:bad"
+        ));
+        assert!(valid_security_email("security@example.com"));
+        assert!(!valid_security_email(
+            "security@example.com\r\nPolicy: https://evil"
+        ));
+        assert!(valid_bare_hostname("keys.openpgp.org"));
+        assert!(!valid_bare_hostname("https://keys.openpgp.org/key"));
+        assert!(!valid_bare_hostname("127.0.0.1"));
+    }
+
+    #[test]
     fn default_server_address_is_dual_stack_inside_containers() {
         assert_eq!(default_server_address(true), "::");
     }
@@ -1116,7 +1750,8 @@ mod tests {
         .unwrap();
 
         let settings =
-            ServerSettings::load(Some(&config_path), Some("64030"), Some("127.0.0.2")).unwrap();
+            ServerSettings::load(Some(&config_path), Some("64030"), Some("127.0.0.2"), None)
+                .unwrap();
 
         assert_eq!(settings.server.port, 64030);
         assert_eq!(settings.server.address, "127.0.0.2");
@@ -1405,5 +2040,52 @@ mod tests {
             0o600
         );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn baseurl_normalizes_slashes_and_rejects_unsafe_segments() {
+        assert_eq!(normalize_baseurl("/"), Some("/".into()));
+        assert_eq!(
+            normalize_baseurl(" /myproject/ "),
+            Some("/myproject".into())
+        );
+        assert_eq!(normalize_baseurl("/api/v2"), Some("/api/v2".into()));
+        assert_eq!(normalize_baseurl("/../admin"), None);
+        assert_eq!(normalize_baseurl("/bad.name"), None);
+    }
+
+    #[test]
+    fn llms_custom_sections_reject_bad_links_and_limits() {
+        let valid = WebLlmsCustomSection {
+            title: "Deployment".into(),
+            content: "See [the guide](https://example.com/guide).".into(),
+        };
+        let invalid_link = WebLlmsCustomSection {
+            title: "Bad link".into(),
+            content: "[unsafe](javascript:alert(1))".into(),
+        };
+        assert!(valid_llms_custom_section(&valid));
+        assert!(!valid_llms_custom_section(&invalid_link));
+        assert!(!valid_llms_custom_section(&WebLlmsCustomSection {
+            title: String::new(),
+            content: String::new(),
+        }));
+    }
+
+    #[test]
+    fn robots_paths_reject_traversal_and_query_components() {
+        assert!(valid_robots_path("/api/v1"));
+        assert!(valid_robots_path("/"));
+        assert!(!valid_robots_path("/../private"));
+        assert!(!valid_robots_path("/private?token=x"));
+        assert!(!valid_robots_path("/private\\secret"));
+    }
+
+    #[test]
+    fn sitemap_limit_accepts_only_protocol_bounds() {
+        assert_eq!(normalized_sitemap_limit(0), 50_000);
+        assert_eq!(normalized_sitemap_limit(1), 1);
+        assert_eq!(normalized_sitemap_limit(50_000), 50_000);
+        assert_eq!(normalized_sitemap_limit(50_001), 50_000);
     }
 }

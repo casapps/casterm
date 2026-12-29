@@ -53,10 +53,30 @@
   migration and reload behavior, runtime administration, database/cache/log
   settings, and the full operator reference. `docs/configuration.md` currently
   documents only keys represented by the current loaders.
+- Complete PART 8 URL and FQDN resolution: add Windows public-interface
+  discovery, detect direct HTTPS from the listener, make `live_reload` fully
+  refresh all URL consumers, and integrate the startup URL with the required
+  startup banner. Verify wildcard/eTLD+1 behavior across every consumer. The
+  resolver now validates and de-duplicates normalized `DOMAIN` entries,
+  separates system hostname and `HOSTNAME` priorities, applies trusted proxy
+  base-path headers, mounts configured base paths, and rejects WebSocket
+  origins outside the own-origin set. Public security routes use request-time
+  URL resolution and persisted learned-origin rows.
 - Implement remaining required security/public protocol routes and controls,
-  including security reporting, `security.txt`, PGP publication, discovery
-  resources, and session sharing. Update `docs/api.md`, `docs/security.md`,
-  and `docs/integrations.md` from the implemented route inventory.
+  including the contact/security report flows, acknowledgments and report
+  status pages, PGP publication/key management, MCP, generated llms endpoint
+  discovery/schema output, other discovery resources, and session sharing.
+  The llms.txt aliases, request-scoped API base URL, endpoint summary, custom
+  sections, and anonymous GET/HEAD handling are implemented. `robots.txt` and
+  a public-page `sitemap.xml` now use the configured allow/deny rules. Sitemap
+  splitting is implemented with a configurable 1–50,000 URL file limit and
+  numbered child routes. Sitemap entries include build-date metadata, page
+  priority/frequency, and up to 1,000 HTTPS images when enabled. Add automatic
+  route discovery so every eligible public page is included.
+  Update
+  `docs/integrations.md` from the implemented route inventory. The public
+  security overview, policy page, and `security.txt` are documented in
+  `docs/api.md` and `docs/security.md`.
 - Complete `tests/docker.sh` and `tests/incus.sh` with the full required test
   cases. Incus still lacks the Docker suite parity and the systemd/OpenRC
   service install, lifecycle, and reboot-persistence checks; those depend on
@@ -97,9 +117,8 @@
 - Verify all 89 bundled theme records, including exact source revision,
   retrieval date, license terms, and modifications; restore provenance for
   themes marked with no source in `docs/theme-attributions.md`.
-- Regenerate and verify the third-party `LICENSE.md` section from the current
-  Cargo.lock and complete bundled-asset attribution. Verify the project
-  attribution and license drift gates against the generated output.
+- Complete bundled-asset attribution, including the exact provenance and
+  licensing details for every embedded theme and font.
 - Run and resolve each applicable provider workflow after the current source
   and governance changes are integrated.
 - Run the FreeBSD release binary on a FreeBSD guest and verify startup,

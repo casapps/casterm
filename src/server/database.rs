@@ -177,6 +177,76 @@ fn is_private_address(address: IpAddr) -> bool {
 }
 
 impl SqliteStore {
+    pub async fn learned_origins(&self) -> Result<Vec<(String, Option<String>, u64)>> {
+        if let Some(remote) = &self.remote {
+            let rows = remote
+                .execute(
+                    "SELECT host, scheme, observed_at FROM srv_learned_origins ORDER BY observed_at DESC",
+                    Vec::new(),
+                )
+                .await?;
+            return Ok(rows
+                .iter()
+                .filter_map(|row| {
+                    Some((
+                        hrana_text(row.first()?)?,
+                        hrana_nullable_text(row.get(1)?),
+                        hrana_integer(row.get(2)?)?.max(0) as u64,
+                    ))
+                })
+                .collect());
+        }
+        let pool = self
+            .read_pool
+            .as_ref()
+            .ok_or_else(|| CastermError::Config("SQLite read pool is unavailable".into()))?;
+        let rows = sqlx::query(
+            "SELECT host, scheme, observed_at FROM learned_origins ORDER BY observed_at DESC",
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(database_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("host").map_err(database_error)?,
+                    row.try_get("scheme").map_err(database_error)?,
+                    row.try_get::<i64, _>("observed_at")
+                        .map_err(database_error)?
+                        .max(0) as u64,
+                ))
+            })
+            .collect()
+    }
+
+    pub async fn record_learned_origin(&self, host: &str, scheme: Option<&str>) -> Result<()> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or_default();
+        if let Some(remote) = &self.remote {
+            let sql = "INSERT INTO srv_learned_origins(host, scheme, observed_at) VALUES(?1, ?2, ?3) ON CONFLICT(host) DO UPDATE SET scheme=COALESCE(excluded.scheme, srv_learned_origins.scheme), observed_at=CASE WHEN excluded.observed_at - srv_learned_origins.observed_at >= 60 THEN excluded.observed_at ELSE srv_learned_origins.observed_at END";
+            remote
+                .execute(sql, vec![json!(host), json!(scheme), json!(now)])
+                .await?;
+            return Ok(());
+        }
+        self.write(|connection| {
+            let host = host.to_owned();
+            let scheme = scheme.map(str::to_owned);
+            Box::pin(async move {
+                sqlx::query("INSERT INTO learned_origins(host, scheme, observed_at) VALUES(?, ?, ?) ON CONFLICT(host) DO UPDATE SET scheme=COALESCE(excluded.scheme, learned_origins.scheme), observed_at=CASE WHEN excluded.observed_at - learned_origins.observed_at >= 60 THEN excluded.observed_at ELSE learned_origins.observed_at END")
+                    .bind(host)
+                    .bind(scheme)
+                    .bind(now)
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .await
+    }
+
     pub async fn open(path: &Path) -> Result<Self> {
         let parent = path.parent().ok_or_else(|| {
             CastermError::Config("database path must have a parent directory".into())
@@ -1012,6 +1082,28 @@ mod tests {
         );
         assert!(store.disable_system_user("").await.is_err());
         assert_eq!(store.find_system_user(&first_hash).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn learned_origin_rows_preserve_the_latest_reported_scheme() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(&directory.path().join("server.db"))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        store
+            .record_learned_origin("tenant.example.com", Some("https"))
+            .await
+            .unwrap();
+        store
+            .record_learned_origin("tenant.example.com", None)
+            .await
+            .unwrap();
+        let origins = store.learned_origins().await.unwrap();
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[0].0, "tenant.example.com");
+        assert_eq!(origins[0].1.as_deref(), Some("https"));
+        assert!(origins[0].2 > 0);
     }
 
     #[test]

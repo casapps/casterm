@@ -8,12 +8,18 @@ resolves token hashes through the privileged broker. First-run `user.token`
 creation and token enrollment are unfinished, so a fresh installation cannot
 establish an authenticated browser session.
 
+The server may be mounted beneath `server.baseurl` or `--baseurl`. Trusted
+proxy prefix headers affect generated URLs, page navigation, static assets,
+and the browser WebSocket and service worker paths.
+
 The browser server provides public about, help, MCP status, privacy, terms,
-DPO, and health pages, plus paired JSON endpoints for those public
-representations. These pages negotiate HTML by default, exact JSON or plain
+DPO, health, and security overview and policy pages, plus paired JSON
+endpoints for those public representations. These pages negotiate HTML by
+default, exact JSON or plain
 text media ranges when requested, and positive quality values. The instance
 list also negotiates its JSON representation; the terminal page has no JSON
 pair. Login and instance forms are URL-encoded and CSRF-protected. MCP is
-explicitly disabled. Security discovery, PGP publication, federation, and
-external identity protocols are not currently available. See the
+explicitly disabled. `/robots.txt`, `/sitemap.xml`, `/.well-known/security.txt`,
+`/.well-known/llms.txt`, and `/llms.txt` are public. Security report submission, PGP publication,
+federation, and external identity protocols are not currently available. See the
 [API reference](api.md) for mounted routes and their current availability.

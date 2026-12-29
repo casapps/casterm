@@ -1,6 +1,8 @@
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/service-worker.js").catch(() => {});
+    navigator.serviceWorker
+      .register(new URL("service-worker.js", document.baseURI))
+      .catch(() => {});
   });
 }
 
@@ -12,7 +14,10 @@ if (terminal) {
   const name = terminal.dataset.instance;
   const decoder = new TextDecoder();
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${scheme}//${location.host}/ws?instance=${encodeURIComponent(name)}`);
+  const socketUrl = new URL("ws", document.baseURI);
+  socketUrl.protocol = scheme;
+  socketUrl.searchParams.set("instance", name);
+  const socket = new WebSocket(socketUrl);
   socket.binaryType = "arraybuffer";
 
   socket.addEventListener("open", () => {

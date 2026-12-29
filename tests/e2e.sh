@@ -96,14 +96,14 @@ timeout -k 30 1800 docker run --rm \
   --network "$NETWORK_NAME" \
   --network-alias app \
   --memory=8g --cpus=2 \
-  -v "$PROJECT_DIR:/app" \
+  -v "$PROJECT_DIR:/app:ro" \
   -v "$PROJECT_TMP_DIR/rust/cargo/registry:/usr/local/share/cargo/registry" \
   -v "$PROJECT_TMP_DIR/rust/cargo/git:/usr/local/share/cargo/git" \
   -v "$PROJECT_TMP_DIR/rust/sccache:/root/.cache/sccache" \
-  -v "$PROJECT_TMP_DIR/rust/target:/app/target" \
+  -v "$PROJECT_TMP_DIR/rust/target:/e2e-target" \
   -v "$RUN_DIR:/e2e-run" \
   -e CARGO_HOME=/usr/local/share/cargo \
-  -e CARGO_TARGET_DIR=/app/target \
+  -e CARGO_TARGET_DIR=/e2e-target \
   -e CASTERM_E2E_PORT="$SERVER_PORT" \
   -e CASTERM_WEBDRIVER_URL="http://$BROWSER_IP:4444" \
   -e CASTERM_E2E_ARTIFACT_DIR=/e2e-run/artifacts \

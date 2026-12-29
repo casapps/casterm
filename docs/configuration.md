@@ -57,15 +57,38 @@ Current server settings are:
 |---|---|
 | `server.address` | Listener IP address; defaults to loopback outside a container and all interfaces in a container |
 | `server.port` | Listener port; an unset/zero value selects an available port outside a container and port 80 in a container |
+| `server.baseurl` | Validated URL path prefix for application routes and generated links; `/` by default. Protocol discovery files remain at their canonical root paths |
 | `db.driver` | `sqlite`, `libsql`, or `turso` database mode |
 | `db.url` | Database path or remote database URL, according to `db.driver` |
+| `web.security.report_url` | Absolute HTTPS primary security-reporting URL; defaults to the CASTERM GitHub private vulnerability form |
+| `web.security.keyservers` | Bare keyserver hostnames used to publish a configured PGP key; defaults to `[keys.openpgp.org]` |
+| `web.security.expires` | RFC 3339 expiration timestamp, or `{1year}` for a timestamp generated one year ahead |
+| `web.security.policy` | Markdown disclosure policy text; defaults to empty, selecting built-in safe-harbor text when the policy page is implemented |
+| `web.robots.allow` | Paths emitted as `Allow` rules in the generated `/robots.txt`; defaults to `/` and `/api` |
+| `web.robots.deny` | Paths emitted as `Disallow` rules and excluded from the sitemap; defaults to an empty list |
+| `seo.sitemap.max_urls` | Maximum URLs in one sitemap file, from 1 through 50,000; defaults to 50,000. Larger page sets use an index at `/sitemap.xml` and numbered child files |
+| `seo.sitemap.include_images` | Include qualifying page images in sitemap entries; defaults to `false` |
+| `web.llms.include_endpoints` | Include the implemented API routes in the generated llms.txt; defaults to `true` |
+| `web.llms.include_schemas` | Include request and response schemas when schema publication is available; defaults to `false` |
+| `web.llms.custom_sections` | Up to 10 Markdown sections appended to llms.txt; titles are 1–80 characters, content is at most 4096 characters, and links allow HTTPS or relative paths |
+| `contact.security.email` | Public security-report email; defaults to `security@{fqdn}` and is omitted while the host placeholder is unresolved |
+
+`/.well-known/security.txt` is always public and supports `GET` and `HEAD`.
+The generated file publishes the configured report URL first and the email
+second when it is a usable address. Invalid report URLs and email values are
+ignored with a warning. The request `Host` header is never used to invent a
+public contact URL.
+`/.well-known/llms.txt` and `/llms.txt` are also public and support `GET` and
+`HEAD`; endpoint URLs are resolved for each request.
 
 `PORT` and `LISTEN` provide per-start overrides. `--port` and `--address`
-override those environment values. `--server user` and `--server system`
+override those environment values; `--baseurl` overrides `server.baseurl`.
+Trusted proxy `X-Forwarded-Prefix`, `X-Forwarded-Path`, and `X-Script-Name`
+headers take precedence for request-generated links. `--server user` and `--server system`
 select the server persona; they do not change `MODE`.
 
 The server configuration is loaded at startup. Restart CASTERM after changing
-its listener or database settings. This implementation does not yet provide
+its listener, URL prefix, or database settings. This implementation does not yet provide
 the complete schema, reload, and write-back behavior specified for the final
 configuration surface.
 

@@ -1,11 +1,6 @@
 const cacheName = "casterm-public-v1";
-const publicAssets = [
-  "/static/css/common.css",
-  "/static/css/components.css",
-  "/static/css/public.css",
-  "/static/js/app.js",
-  "/manifest.webmanifest",
-];
+const publicAssets = ["static/css/common.css", "static/css/components.css", "static/css/public.css", "static/js/app.js", "manifest.webmanifest"]
+  .map(path => new URL(path, self.registration.scope).pathname);
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(publicAssets)));

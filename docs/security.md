@@ -38,8 +38,17 @@ of remote access. Keep configuration and credential files private.
 
 ## Public security resources
 
-The application currently exposes public health and policy pages listed in
-the [API reference](api.md). Security contact reporting, a `security.txt`
-resource, PGP key publication, and browser session sharing are not currently
-available. Do not treat their product-scope descriptions as implemented
-security controls.
+The application serves `GET` and `HEAD /.well-known/security.txt` without
+authentication. It includes the configured private vulnerability reporting
+URL, a `mailto:` contact when a public host resolves, an expiration one
+calendar year ahead by default, and a policy link when a safe absolute origin
+resolves. The public `/server/security` overview and `/server/security/policy`
+page use the same request-scoped origin resolver. Forwarded host, scheme, and
+port headers are accepted only from configured or always-trusted proxy peers.
+
+The security report intake form, PGP publication, and browser session sharing
+are not currently implemented.
+
+The server also exposes the public health resources listed in the
+[API reference](api.md). PGP key publication and browser session sharing are
+not currently available.

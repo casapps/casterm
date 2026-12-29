@@ -56,6 +56,10 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "ADDRESS")]
     address: Option<String>,
 
+    /// Override the server URL path prefix
+    #[arg(long, value_name = "PATH")]
+    baseurl: Option<String>,
+
     /// Command to execute
     #[arg(short = 'e', long, value_name = "CMD")]
     command: Option<String>,
@@ -540,6 +544,7 @@ pub(crate) async fn run(
                 cli.config.as_deref(),
                 cli.port.as_deref(),
                 cli.address.as_deref(),
+                cli.baseurl.as_deref(),
             )
             .await;
         }
@@ -575,6 +580,7 @@ pub(crate) async fn run(
                 cli.config.as_deref(),
                 cli.port.as_deref(),
                 cli.address.as_deref(),
+                cli.baseurl.as_deref(),
             )
             .await;
         }
@@ -620,6 +626,20 @@ pub(crate) async fn run(
             cli.config.as_deref(),
             cli.port.as_deref(),
             cli.address.as_deref(),
+            cli.baseurl.as_deref(),
+            cancel.clone(),
+            ready,
+        )
+        .await;
+    }
+
+    if cli.port.is_some() || cli.address.is_some() || cli.baseurl.is_some() {
+        return server::run(
+            server::ServerPersona::User,
+            cli.config.as_deref(),
+            cli.port.as_deref(),
+            cli.address.as_deref(),
+            cli.baseurl.as_deref(),
             cancel.clone(),
             ready,
         )
@@ -734,6 +754,7 @@ pub(crate) async fn run(
                 cli.config.as_deref(),
                 cli.port.as_deref(),
                 cli.address.as_deref(),
+                cli.baseurl.as_deref(),
                 cancel.clone(),
                 ready,
             )

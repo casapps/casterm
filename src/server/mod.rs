@@ -30,13 +30,14 @@ mod registry_socket {
     }
 }
 mod settings;
+mod url;
 mod websocket;
 
 pub use loki::LokiTracingLayer;
 
 use axum::{
     Json, Router,
-    extract::{Extension, Form, Path, Query, State, WebSocketUpgrade},
+    extract::{ConnectInfo, Extension, Form, Path, Query, State, WebSocketUpgrade},
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
@@ -46,7 +47,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::HashMap,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -76,6 +77,15 @@ struct ServerAuthState {
     maintenance: Arc<Mutex<Option<MaintenanceStatus>>>,
     root_health_enabled: bool,
     metrics_config: settings::MetricsSection,
+    security_report_url: String,
+    security_email: String,
+    security_expires: String,
+    security_policy: String,
+    llms: settings::WebLlmsSection,
+    robots: settings::WebRobotsSection,
+    sitemap: settings::SitemapSection,
+    url_resolver: url::UrlResolver,
+    database: Arc<Mutex<Option<Arc<database::SqliteStore>>>>,
     metrics_tokens: settings::MetricsTokens,
     metrics: Arc<metrics::MetricsRuntime>,
     loki: Option<loki::LokiSink>,
@@ -105,10 +115,16 @@ pub async fn run(
     config_path: Option<&std::path::Path>,
     port_override: Option<&str>,
     address_override: Option<&str>,
+    baseurl_override: Option<&str>,
     cancel: tokio_util::sync::CancellationToken,
     ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
 ) -> Result<()> {
-    let settings = settings::ServerSettings::load(config_path, port_override, address_override)?;
+    let settings = settings::ServerSettings::load(
+        config_path,
+        port_override,
+        address_override,
+        baseurl_override,
+    )?;
     if persona == ServerPersona::System {
         return run_system_broker(settings).await;
     }
@@ -261,6 +277,7 @@ async fn run_system_broker(settings: settings::ServerSettings) -> Result<()> {
             Some(&settings.config_path),
             Some(&port),
             Some(&address),
+            Some(&settings.server.baseurl),
         )
         .await
     }
@@ -331,13 +348,17 @@ async fn run_with_settings(
     );
     registry_socket::start(
         persona,
-        database,
+        Arc::clone(&database),
         Arc::clone(&token_valid),
         Arc::clone(&maintenance),
         #[cfg(unix)]
         Arc::clone(&relays),
     )
     .await?;
+    let url_resolver = load_url_resolver(&settings, &database).await;
+    if let Some(url) = url_resolver.build_startup_url("/") {
+        tracing::info!(%url, "server public URL");
+    }
     let auth_state = ServerAuthState {
         token_valid,
         users,
@@ -346,6 +367,15 @@ async fn run_with_settings(
         maintenance,
         root_health_enabled: settings.healthz.root.enabled,
         metrics_config: settings.metrics.clone(),
+        security_report_url: settings.web.security.report_url.clone(),
+        security_email: settings.contact.security.email.clone(),
+        security_expires: settings.web.security.expires.clone(),
+        security_policy: settings.web.security.policy.clone(),
+        llms: settings.web.llms.clone(),
+        robots: settings.web.robots.clone(),
+        sitemap: settings.seo.sitemap.clone(),
+        url_resolver,
+        database: Arc::clone(&database),
         metrics_tokens: settings.metrics_tokens.clone(),
         metrics,
         loki,
@@ -379,6 +409,7 @@ async fn run_with_settings(
             Some(&settings.config_path),
             Some(&port),
             Some(&address),
+            Some(&settings.server.baseurl),
         )
         .await;
     }
@@ -389,10 +420,13 @@ async fn run_with_settings(
         listen = %listener.local_addr().unwrap_or(address),
         "CASTERM server started"
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(signals.cancel.cancelled_owned())
-        .await
-        .map_err(|error| CastermError::Config(format!("server stopped: {error}")))
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(signals.cancel.cancelled_owned())
+    .await
+    .map_err(|error| CastermError::Config(format!("server stopped: {error}")))
 }
 
 #[cfg(unix)]
@@ -402,13 +436,33 @@ pub async fn run_web_child(
     config_path: Option<&std::path::Path>,
     port_override: Option<&str>,
     address_override: Option<&str>,
+    baseurl_override: Option<&str>,
 ) -> Result<()> {
-    let settings = settings::ServerSettings::load(config_path, port_override, address_override)?;
+    let settings = settings::ServerSettings::load(
+        config_path,
+        port_override,
+        address_override,
+        baseurl_override,
+    )?;
     let metrics = Arc::new(metrics::MetricsRuntime::new(&settings.metrics)?);
     metrics.install_global();
     let users = identity::BrokerSystemUserAccess::new(broker);
     let maintenance = Arc::new(Mutex::new(None));
     let token_valid = Arc::new(AtomicBool::new(settings.token_valid));
+    let database = Arc::new(Mutex::new(
+        open_database(&settings).await.ok().map(Arc::new),
+    ));
+    if let Some(database) = database.lock().await.as_ref()
+        && database.ensure_schema().await.is_err()
+    {
+        tracing::warn!(
+            "learned-origin database unavailable; continuing without persisted URL learning"
+        );
+    }
+    let url_resolver = load_url_resolver(&settings, &database).await;
+    if let Some(url) = url_resolver.build_startup_url("/") {
+        tracing::info!(%url, "server public URL");
+    }
     let loki = create_loki_sink(&settings).await;
     spawn_config_watcher(
         settings.config_path.clone(),
@@ -423,6 +477,15 @@ pub async fn run_web_child(
         maintenance,
         root_health_enabled: settings.healthz.root.enabled,
         metrics_config: settings.metrics.clone(),
+        security_report_url: settings.web.security.report_url.clone(),
+        security_email: settings.contact.security.email.clone(),
+        security_expires: settings.web.security.expires.clone(),
+        security_policy: settings.web.security.policy.clone(),
+        llms: settings.web.llms.clone(),
+        robots: settings.web.robots.clone(),
+        sitemap: settings.seo.sitemap.clone(),
+        url_resolver,
+        database: Arc::clone(&database),
         metrics_tokens: settings.metrics_tokens.clone(),
         metrics,
         loki,
@@ -437,9 +500,12 @@ pub async fn run_web_child(
         CastermError::Config(format!("cannot inspect inherited web listener: {error}"))
     })?;
     tracing::info!(persona = ?ServerPersona::System, listen = %address, "CASTERM web child started");
-    axum::serve(listener, server_router(auth_state))
-        .await
-        .map_err(|error| CastermError::Config(format!("web child stopped: {error}")))
+    axum::serve(
+        listener,
+        server_router(auth_state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .map_err(|error| CastermError::Config(format!("web child stopped: {error}")))
 }
 
 #[cfg(windows)]
@@ -449,6 +515,7 @@ pub async fn run_web_child(
     _config_path: Option<&std::path::Path>,
     _port_override: Option<&str>,
     _address_override: Option<&str>,
+    _baseurl_override: Option<&str>,
 ) -> Result<()> {
     Err(CastermError::Config(
         "restricted Windows web-child broker transport is unavailable".into(),
@@ -469,7 +536,7 @@ fn spawn_config_watcher(
                 continue;
             }
             signature = next_signature;
-            match settings::ServerSettings::load(Some(&config_path), None, None) {
+            match settings::ServerSettings::load(Some(&config_path), None, None, None) {
                 Ok(settings) => {
                     if restart_settings_key(&settings) != restart_settings {
                         tracing::info!(
@@ -536,7 +603,35 @@ fn config_signature(config_path: &std::path::Path) -> u64 {
     hasher.finish()
 }
 
+async fn load_url_resolver(
+    settings: &settings::ServerSettings,
+    database: &Arc<Mutex<Option<Arc<database::SqliteStore>>>>,
+) -> url::UrlResolver {
+    let resolver = url::UrlResolver::new(
+        SocketAddr::new(
+            settings
+                .server
+                .address
+                .parse()
+                .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            settings.server.port,
+        ),
+        settings.proxy.valid_trusted_entries(),
+        &settings.url_detection,
+        settings.server.baseurl.clone(),
+    );
+    if let Some(database) = database.lock().await.clone()
+        && let Ok(origins) = database.learned_origins().await
+    {
+        for (host, scheme, _) in origins {
+            resolver.seed_learned(host, scheme);
+        }
+    }
+    resolver
+}
+
 fn server_router(auth_state: ServerAuthState) -> Router {
+    let baseurl = auth_state.url_resolver.baseurl().to_owned();
     let root_health_enabled = auth_state.root_health_enabled;
     let metrics_enabled = auth_state.metrics_config.enabled;
     let metrics_root_enabled = auth_state.metrics_config.root.enabled;
@@ -546,6 +641,8 @@ fn server_router(auth_state: ServerAuthState) -> Router {
         .route("/server/about", get(pages::about_page))
         .route("/server/help", get(pages::help_page))
         .route("/server/help/mcp", get(pages::mcp_help_page))
+        .route("/server/security", get(security_overview_page))
+        .route("/server/security/policy", get(security_policy_page))
         .route("/server/privacy", get(pages::privacy_page))
         .route("/server/terms", get(pages::terms_page))
         .route("/server/dpo", get(pages::dpo_page))
@@ -570,6 +667,8 @@ fn server_router(auth_state: ServerAuthState) -> Router {
         .route("/api/v1/server/about", get(pages::about_api))
         .route("/api/v1/server/help", get(pages::help_api))
         .route("/api/v1/server/help/mcp", get(pages::mcp_help_api))
+        .route("/api/v1/server/security", get(security_overview_api))
+        .route("/api/v1/server/security/policy", get(security_policy_api))
         .route("/api/v1/server/privacy", get(pages::privacy_api))
         .route("/api/v1/server/terms", get(pages::terms_api))
         .route("/api/v1/server/dpo", get(pages::dpo_api))
@@ -607,7 +706,7 @@ fn server_router(auth_state: ServerAuthState) -> Router {
                 pages::static_asset("service-worker.js", "text/javascript; charset=utf-8")
             }),
         )
-        .fallback(pages::not_found);
+        .fallback(sitemap_route_fallback);
     let router = if root_health_enabled {
         router.route("/healthz", get(health_page))
     } else {
@@ -634,12 +733,41 @@ fn server_router(auth_state: ServerAuthState) -> Router {
     } else {
         router
     };
-    router
+    let protocol_router = Router::new()
+        .route(
+            "/.well-known/security.txt",
+            get(security_txt).head(security_txt_head),
+        )
+        .route("/.well-known/llms.txt", get(llms_txt).head(llms_txt_head))
+        .route("/llms.txt", get(llms_txt).head(llms_txt_head))
+        .route("/robots.txt", get(robots_txt).head(robots_txt_head))
+        .route("/sitemap.xml", get(sitemap_xml).head(sitemap_xml_head))
         .layer(
             tower::ServiceBuilder::new()
                 .layer(middleware::from_fn_with_state(
                     auth_state.clone(),
                     metrics_middleware,
+                ))
+                .layer(middleware::from_fn(recover_panic))
+                .layer(middleware::from_fn(request_id))
+                .layer(middleware::from_fn(path_security))
+                .layer(middleware::from_fn(security_headers))
+                .layer(middleware::from_fn_with_state(
+                    auth_state.clone(),
+                    authenticate,
+                )),
+        )
+        .with_state(auth_state.clone());
+    let router = router
+        .layer(
+            tower::ServiceBuilder::new()
+                .layer(middleware::from_fn_with_state(
+                    auth_state.clone(),
+                    metrics_middleware,
+                ))
+                .layer(middleware::from_fn_with_state(
+                    auth_state.clone(),
+                    baseurl_middleware,
                 ))
                 .layer(middleware::from_fn(i18n::language_middleware))
                 .layer(middleware::from_fn(recover_panic))
@@ -651,7 +779,437 @@ fn server_router(auth_state: ServerAuthState) -> Router {
                     authenticate,
                 )),
         )
-        .with_state(auth_state)
+        .with_state(auth_state);
+    if baseurl == "/" {
+        protocol_router.merge(router)
+    } else {
+        let redirect_target = baseurl.clone();
+        let redirect = move || {
+            let location = redirect_target.clone();
+            async move { Redirect::permanent(&location) }
+        };
+        Router::new()
+            .merge(protocol_router)
+            .nest(&baseurl, router)
+            .route(&format!("{baseurl}/"), get(redirect))
+    }
+}
+
+async fn baseurl_middleware(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let prefix = state.url_resolver.request_baseurl(request.headers(), peer);
+    let response = next.run(request).await;
+    if prefix == "/"
+        || !response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|content_type| content_type.starts_with("text/html"))
+    {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, 4 * 1024 * 1024).await else {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RESPONSE_TOO_LARGE",
+            "HTML response could not be prefixed",
+        );
+    };
+    let Ok(html) = String::from_utf8(body.to_vec()) else {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INVALID_RESPONSE",
+            "HTML response was not valid UTF-8",
+        );
+    };
+    let prefix = prefix.trim_end_matches('/');
+    let mut html = html
+        .replace("href=\"/", &format!("href=\"{prefix}/"))
+        .replace("src=\"/", &format!("src=\"{prefix}/"))
+        .replace("action=\"/", &format!("action=\"{prefix}/"));
+    if let Some(head) = html.find("<head>") {
+        html.insert_str(head + "<head>".len(), &format!("<base href=\"{prefix}/\">"));
+    }
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, axum::body::Body::from(html))
+}
+
+async fn security_txt(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let headers = request.headers().clone();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let database = state.database.lock().await.clone();
+    if let Some(database) = &database
+        && let Ok(origins) = database.learned_origins().await
+    {
+        for (host, scheme, _) in origins {
+            state.url_resolver.seed_learned(host, scheme);
+        }
+    }
+    let origin = state.url_resolver.build_absolute_url(&headers, peer, "");
+    let email = if state.security_email == "security@{fqdn}" {
+        state
+            .url_resolver
+            .resolved_fqdn(&headers, peer)
+            .map(|fqdn| format!("security@{fqdn}"))
+            .unwrap_or_default()
+    } else {
+        state.security_email
+    };
+    let report_url = state
+        .security_report_url
+        .replace("{project_org}", "casapps")
+        .replace("{project_name}", "casterm");
+    let policy_url = origin.map(|origin| format!("{origin}/server/security/policy"));
+    pages::security_txt(
+        &report_url,
+        &email,
+        &state.security_expires,
+        policy_url.as_deref(),
+    )
+}
+
+async fn security_policy_page(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let headers = request.headers().clone();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let fqdn = state.url_resolver.resolved_fqdn(&headers, peer);
+    pages::security_policy_page(headers, &state.security_policy, fqdn.as_deref())
+}
+
+async fn security_overview_page(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let headers = request.headers().clone();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let details = security_details(&state, &headers, peer);
+    pages::security_overview_page(&headers, &details)
+}
+
+async fn security_overview_api(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let headers = request.headers().clone();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let details = security_details(&state, &headers, peer);
+    Json(json!({"ok": true, "data": details})).into_response()
+}
+
+async fn security_policy_api(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let headers = request.headers().clone();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let fqdn = state.url_resolver.resolved_fqdn(&headers, peer);
+    Json(json!({
+        "ok": true,
+        "data": {
+            "title": "Security disclosure policy",
+            "content": pages::security_policy_content(&state.security_policy, fqdn.as_deref()),
+            "format": "markdown"
+        }
+    }))
+    .into_response()
+}
+
+fn security_details(
+    state: &ServerAuthState,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> serde_json::Value {
+    let origin = state.url_resolver.build_absolute_url(headers, peer, "");
+    let policy_url = origin.as_ref().map(|_| {
+        state
+            .url_resolver
+            .build_url(headers, peer, "/server/security/policy")
+    });
+    let security_txt_url = origin.as_ref().map(|_| {
+        state
+            .url_resolver
+            .build_url(headers, peer, "/.well-known/security.txt")
+    });
+    let email = if state.security_email == "security@{fqdn}" {
+        state
+            .url_resolver
+            .resolved_fqdn(headers, peer)
+            .map(|fqdn| format!("security@{fqdn}"))
+    } else if state.security_email.is_empty() {
+        None
+    } else {
+        Some(state.security_email.clone())
+    };
+    json!({
+        "report_url": state.security_report_url
+            .replace("{project_org}", "casapps")
+            .replace("{project_name}", "casterm"),
+        "email": email,
+        "expires": if state.security_expires == "{1year}" { pages::security_expiration() } else { state.security_expires.clone() },
+        "policy_url": policy_url,
+        "security_txt_url": security_txt_url
+    })
+}
+
+async fn security_txt_head(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let response = security_txt(State(state), request).await;
+    let (parts, _) = response.into_parts();
+    Response::from_parts(parts, axum::body::Body::empty())
+}
+
+async fn llms_txt(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let headers = request.headers();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let origin = state.url_resolver.build_absolute_url(headers, peer, "");
+    let app_url = origin
+        .map(|origin| origin.trim_end_matches('/').to_owned())
+        .unwrap_or_else(|| {
+            let baseurl = state.url_resolver.request_baseurl(headers, peer);
+            if baseurl == "/" {
+                String::new()
+            } else {
+                baseurl.trim_end_matches('/').to_owned()
+            }
+        });
+    let security_email = if state.security_email == "security@{fqdn}" {
+        state
+            .url_resolver
+            .resolved_fqdn(headers, peer)
+            .map(|fqdn| format!("security@{fqdn}"))
+            .unwrap_or_default()
+    } else {
+        state.security_email.clone()
+    };
+    pages::llms_txt(
+        &app_url,
+        state.llms.include_endpoints,
+        "",
+        &security_email,
+        &state.llms.custom_sections,
+    )
+}
+
+async fn llms_txt_head(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let response = llms_txt(State(state), request).await;
+    let (parts, _) = response.into_parts();
+    Response::from_parts(parts, axum::body::Body::empty())
+}
+
+async fn robots_txt(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let sitemap_url =
+        state
+            .url_resolver
+            .build_protocol_url(request.headers(), peer, "/sitemap.xml");
+    pages::robots_txt(
+        &state.robots.allow,
+        &state.robots.deny,
+        sitemap_url.as_deref(),
+    )
+}
+
+async fn robots_txt_head(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let response = robots_txt(State(state), request).await;
+    let (parts, _) = response.into_parts();
+    Response::from_parts(parts, axum::body::Body::empty())
+}
+
+async fn sitemap_xml(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let entries = sitemap_page_urls(&state, request.headers(), peer);
+    if entries.len() <= state.sitemap.max_urls {
+        return pages::sitemap_xml(&entries, state.sitemap.include_images);
+    }
+    let sitemap_count = entries.len().div_ceil(state.sitemap.max_urls);
+    let sitemap_urls = (1..=sitemap_count)
+        .filter_map(|number| {
+            state.url_resolver.build_protocol_url(
+                request.headers(),
+                peer,
+                &format!("/sitemap-{number}.xml"),
+            )
+        })
+        .collect::<Vec<_>>();
+    pages::sitemap_index(&sitemap_urls)
+}
+
+async fn sitemap_xml_head(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let response = sitemap_xml(State(state), request).await;
+    let (parts, _) = response.into_parts();
+    Response::from_parts(parts, axum::body::Body::empty())
+}
+
+async fn sitemap_child_xml(
+    State(state): State<ServerAuthState>,
+    Path(number): Path<String>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let Some(number) = number.parse::<usize>().ok().filter(|number| *number > 0) else {
+        return pages::not_found().await;
+    };
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let entries = sitemap_page_urls(&state, request.headers(), peer);
+    let count = entries.len().div_ceil(state.sitemap.max_urls);
+    if count <= 1 || number > count {
+        return pages::not_found().await;
+    }
+    let start = (number - 1) * state.sitemap.max_urls;
+    let end = (start + state.sitemap.max_urls).min(entries.len());
+    pages::sitemap_xml(&entries[start..end], state.sitemap.include_images)
+}
+
+async fn sitemap_child_xml_head(
+    State(state): State<ServerAuthState>,
+    Path(number): Path<String>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let response = sitemap_child_xml(State(state), Path(number), request).await;
+    let (parts, _) = response.into_parts();
+    Response::from_parts(parts, axum::body::Body::empty())
+}
+
+async fn sitemap_route_fallback(
+    State(state): State<ServerAuthState>,
+    request: Request<axum::body::Body>,
+) -> Response {
+    let Some(number) = request
+        .uri()
+        .path()
+        .strip_prefix("/sitemap-")
+        .and_then(|path| path.strip_suffix(".xml"))
+        .map(str::to_owned)
+    else {
+        return pages::not_found().await;
+    };
+    if request.method() == Method::HEAD {
+        sitemap_child_xml_head(State(state), Path(number), request).await
+    } else if request.method() == Method::GET {
+        sitemap_child_xml(State(state), Path(number), request).await
+    } else {
+        let mut response = pages::not_found().await;
+        *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+        response
+            .headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
+        response
+    }
+}
+
+fn sitemap_page_urls(
+    state: &ServerAuthState,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> Vec<pages::SitemapEntry> {
+    [
+        "/",
+        "/server/about",
+        "/server/help",
+        "/server/help/mcp",
+        "/server/privacy",
+        "/server/terms",
+        "/server/dpo",
+        "/server/healthz",
+        "/server/security",
+        "/server/security/policy",
+    ]
+    .into_iter()
+    .filter(|path| robots_path_allowed(path, &state.robots))
+    .filter_map(|path| {
+        let location = state.url_resolver.build_absolute_url(headers, peer, path)?;
+        (location.starts_with("http://") || location.starts_with("https://")).then(|| {
+            pages::SitemapEntry {
+                location,
+                lastmod: sitemap_build_date(),
+                changefreq: if path == "/" { "daily" } else { "weekly" },
+                priority: if path == "/" { "1.0" } else { "0.8" },
+                image_urls: Vec::new(),
+            }
+        })
+    })
+    .collect()
+}
+
+fn sitemap_build_date() -> Option<String> {
+    let timestamp = crate::build_info::BUILD_EPOCH
+        .parse::<i64>()
+        .ok()
+        .filter(|timestamp| *timestamp > 0)?;
+    let build_time = chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0)?;
+    Some(build_time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
+fn robots_path_allowed(path: &str, settings: &settings::WebRobotsSection) -> bool {
+    let rules = settings
+        .allow
+        .iter()
+        .map(|rule| (rule.as_str(), true))
+        .chain(settings.deny.iter().map(|rule| (rule.as_str(), false)));
+    rules
+        .filter(|(rule, _)| path.starts_with(rule.trim_end_matches('*')))
+        .max_by_key(|(rule, _)| rule.len())
+        .map(|(_, allowed)| allowed)
+        .unwrap_or(true)
 }
 
 async fn metrics_middleware(
@@ -659,6 +1217,21 @@ async fn metrics_middleware(
     request: Request<axum::body::Body>,
     next: Next,
 ) -> Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    if let Some((host, scheme)) = state
+        .url_resolver
+        .observe_trusted_proxy(request.headers(), peer)
+        && let Some(database) = state.database.lock().await.clone()
+        && database
+            .record_learned_origin(&host, scheme.as_deref())
+            .await
+            .is_err()
+    {
+        tracing::warn!("could not persist trusted proxy URL observation");
+    }
     let method = metrics::metric_method(request.method().as_str()).to_owned();
     let path = metrics::normalize_path(request.uri().path());
     let request_bytes = request
@@ -1267,25 +1840,14 @@ fn valid_instance_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
+fn same_origin(headers: &HeaderMap, resolver: &url::UrlResolver) -> bool {
     let Some(origin) = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
     else {
         return false;
     };
-    let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return false;
-    };
-    ["http://", "https://"].into_iter().any(|scheme| {
-        origin
-            .strip_prefix(scheme)
-            .and_then(|authority| authority.split('/').next())
-            .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
-    })
+    resolver.is_own_origin(origin)
 }
 
 #[derive(Deserialize)]
@@ -1524,7 +2086,7 @@ async fn websocket_upgrade(
     Query(query): Query<WebSocketQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !same_origin(&headers) {
+    if !same_origin(&headers, &state.url_resolver) {
         return api_error(
             StatusCode::FORBIDDEN,
             "ORIGIN_REJECTED",
@@ -1923,6 +2485,28 @@ mod tests {
     }
 
     fn test_router_with_users(users: Arc<dyn identity::SystemUserAccess>) -> Router {
+        test_router_with_users_and_baseurl(users, "/")
+    }
+
+    fn test_router_with_users_and_baseurl(
+        users: Arc<dyn identity::SystemUserAccess>,
+        baseurl: &str,
+    ) -> Router {
+        test_router_with_sitemap_limit(users, baseurl, 50_000)
+    }
+
+    fn test_router_with_sitemap_limit(
+        users: Arc<dyn identity::SystemUserAccess>,
+        baseurl: &str,
+        max_urls: usize,
+    ) -> Router {
+        let url_resolver = url::UrlResolver::new(
+            SocketAddr::from(([127, 0, 0, 1], 80)),
+            Vec::new(),
+            &settings::UrlDetectionSection::default(),
+            baseurl.into(),
+        );
+        url_resolver.seed_learned("example.com".into(), None);
         server_router(ServerAuthState {
             token_valid: Arc::new(AtomicBool::new(true)),
             users,
@@ -1931,6 +2515,18 @@ mod tests {
             maintenance: Arc::new(Mutex::new(None)),
             root_health_enabled: false,
             metrics_config: settings::MetricsSection::default(),
+            security_report_url: settings::WebSecuritySection::default().report_url,
+            security_email: settings::ContactSecuritySection::default().email,
+            security_expires: settings::WebSecuritySection::default().expires,
+            security_policy: settings::WebSecuritySection::default().policy,
+            llms: settings::WebLlmsSection::default(),
+            robots: settings::WebRobotsSection::default(),
+            sitemap: settings::SitemapSection {
+                max_urls,
+                ..settings::SitemapSection::default()
+            },
+            url_resolver,
+            database: Arc::new(Mutex::new(None)),
             metrics_tokens: settings::MetricsTokens {
                 prometheus: "mtr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
                 grafana: "mtr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
@@ -1943,6 +2539,258 @@ mod tests {
             ),
             loki: None,
         })
+    }
+
+    #[tokio::test]
+    async fn security_txt_is_public_and_supports_get_and_head_only() {
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/.well-known/security.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; charset=utf-8"
+        );
+
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri("/.well-known/security.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn llms_well_known_resource_is_public_at_both_paths_and_supports_head() {
+        for path in ["/.well-known/llms.txt", "/llms.txt"] {
+            let response = test_router()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/plain; charset=utf-8"
+            );
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let text = std::str::from_utf8(&body).unwrap();
+            assert!(text.starts_with("# CASTERM\n> Modern terminal emulator"));
+            assert!(text.contains("GET /api/v1/server/healthz"));
+        }
+
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri("/.well-known/llms.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn sitemap_splits_pages_and_rejects_nonexistent_children() {
+        let router =
+            test_router_with_sitemap_limit(Arc::new(identity::UnavailableSystemUserAccess), "/", 3);
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/sitemap.xml")
+                    .header(header::HOST, "example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let index = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let index = std::str::from_utf8(&index).unwrap();
+        assert!(index.contains("<sitemapindex"), "{index}");
+        assert_eq!(index.matches("<sitemap><loc>").count(), 4);
+
+        let image_sitemap = pages::sitemap_xml(
+            &[pages::SitemapEntry {
+                location: "https://example.com/page".into(),
+                lastmod: Some("2026-12-29T00:00:00Z".into()),
+                changefreq: "weekly",
+                priority: "0.8",
+                image_urls: vec![
+                    "https://example.com/image.png".into(),
+                    "http://example.com/insecure.png".into(),
+                ],
+            }],
+            true,
+        );
+        let image_sitemap = axum::body::to_bytes(image_sitemap.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let image_sitemap = std::str::from_utf8(&image_sitemap).unwrap();
+        assert!(
+            image_sitemap
+                .contains("xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\"")
+        );
+        assert!(image_sitemap.contains("<image:loc>https://example.com/image.png</image:loc>"));
+        assert!(!image_sitemap.contains("http://example.com/insecure.png"));
+
+        for (number, expected_urls) in [("1", 3), ("2", 3), ("3", 3), ("4", 1)] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/sitemap-{number}.xml"))
+                        .header(header::HOST, "example.com")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let document = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let document = std::str::from_utf8(&document).unwrap();
+            assert!(document.contains("<urlset"));
+            assert_eq!(document.matches("<url>").count(), expected_urls);
+        }
+
+        for path in ["/sitemap-0.xml", "/sitemap-5.xml", "/sitemap-abc.xml"] {
+            let response = router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        }
+
+        for path in ["/sitemap.xml", "/sitemap-1.xml"] {
+            let get = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header(header::HOST, "example.com")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let head = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::HEAD)
+                        .uri(path)
+                        .header(header::HOST, "example.com")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(head.status(), get.status());
+            assert_eq!(
+                head.headers()[header::CONTENT_TYPE],
+                get.headers()[header::CONTENT_TYPE]
+            );
+            assert!(
+                axum::body::to_bytes(head.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn robots_and_sitemap_are_public_and_use_fixed_formats() {
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/robots.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let robots = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let robots = std::str::from_utf8(&robots).unwrap();
+        assert!(robots.starts_with("User-agent: *\nAllow: /\nAllow: /api\n"));
+
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/sitemap.xml")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/xml; charset=utf-8"
+        );
+        let sitemap = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let sitemap = std::str::from_utf8(&sitemap).unwrap();
+        assert!(sitemap.starts_with("<?xml version=\"1.0\""));
+        assert!(sitemap.contains("<urlset"));
+        assert!(!sitemap.contains("/api/v1/"));
+
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri("/sitemap.xml")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
     }
 
     #[derive(Default)]
@@ -2337,6 +3185,20 @@ mod tests {
             maintenance: Arc::new(Mutex::new(None)),
             root_health_enabled: false,
             metrics_config: settings::MetricsSection::default(),
+            security_report_url: settings::WebSecuritySection::default().report_url,
+            security_email: settings::ContactSecuritySection::default().email,
+            security_expires: settings::WebSecuritySection::default().expires,
+            security_policy: settings::WebSecuritySection::default().policy,
+            llms: settings::WebLlmsSection::default(),
+            robots: settings::WebRobotsSection::default(),
+            sitemap: settings::SitemapSection::default(),
+            url_resolver: url::UrlResolver::new(
+                SocketAddr::from(([127, 0, 0, 1], 80)),
+                Vec::new(),
+                &settings::UrlDetectionSection::default(),
+                "/".into(),
+            ),
+            database: Arc::new(Mutex::new(None)),
             metrics_tokens: settings::MetricsTokens::default(),
             metrics: Arc::new(
                 metrics::MetricsRuntime::new(&settings::MetricsSection::default())
@@ -2353,6 +3215,82 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn configured_baseurl_mounts_server_routes() {
+        let response = test_router_with_users_and_baseurl(
+            Arc::new(identity::UnavailableSystemUserAccess),
+            "/myproject",
+        )
+        .oneshot(
+            Request::builder()
+                .uri("/myproject/server/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn configured_baseurl_rewrites_public_html_navigation_and_assets() {
+        let router = test_router_with_users_and_baseurl(
+            Arc::new(identity::UnavailableSystemUserAccess),
+            "/myproject",
+        );
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/myproject/")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(response.headers()[header::LOCATION], "/myproject");
+        let protocol_response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/.well-known/llms.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(protocol_response.status(), StatusCode::OK);
+        let nested_protocol_response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/myproject/.well-known/llms.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(nested_protocol_response.status(), StatusCode::NOT_FOUND);
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/myproject")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains("<base href=\"/myproject/\">"));
+        assert!(html.contains("href=\"/myproject/server/about\""));
+        assert!(html.contains("src=\"/myproject/static/js/app.js\""));
     }
 
     #[tokio::test]

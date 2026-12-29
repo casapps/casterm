@@ -14,6 +14,11 @@ system-scope startup resolves tokens through the privileged broker. First-run
 
 | Method | Path | Response |
 |---|---|---|
+| `GET`, `HEAD` | `/.well-known/security.txt` | Public RFC 9116 security contacts as plain text; `HEAD` returns headers without a body |
+| `GET` | `/server/security` | Public security reporting overview; negotiates HTML, JSON, or plain text |
+| `GET` | `/server/security/policy` | Public disclosure policy; negotiates HTML, JSON, or plain text |
+| `GET` | `/api/v1/server/security` | Request-resolved security contact document |
+| `GET` | `/api/v1/server/security/policy` | Disclosure policy document |
 | `GET` | `/api/v1/server/about` | About document as JSON |
 | `GET` | `/api/v1/server/help` | Help document as JSON |
 | `GET` | `/api/v1/server/help/mcp` | MCP status (`enabled: false`) |
@@ -98,7 +103,23 @@ text control messages and terminal byte stream are defined in the
 
 The server serves `/static/css/common.css`, `/static/css/components.css`,
 `/static/css/public.css`, `/static/js/app.js`, `/manifest.webmanifest`, and
-`/service-worker.js`. There is no Swagger or GraphQL documentation endpoint.
+`/service-worker.js`. `server.baseurl` and `--baseurl` mount application routes
+beneath a validated path prefix. Protocol resources stay at their standard
+root paths. Trusted requests may supply
+`X-Forwarded-Prefix`, `X-Forwarded-Path`, or `X-Script-Name` for generated
+links. There is no Swagger or GraphQL documentation endpoint.
+`/.well-known/security.txt` is generated from server security settings and
+uses only a validated host from a trusted proxy, an own `DOMAIN` host, or the
+configured host fallback to construct absolute links. The public security
+overview and policy page use the same request-scoped resolver.
+`/.well-known/llms.txt` and `/llms.txt` publish the generated API and capability
+summary as plain text. Both well-known resources support anonymous `GET` and
+`HEAD` requests. `/robots.txt` publishes configured crawler rules and
+`/sitemap.xml` lists public pages allowed by those rules; both support `GET`
+and `HEAD`. `seo.sitemap.max_urls` sets each file's URL limit, up to 50,000;
+larger sitemaps use `/sitemap.xml` as an index and `/sitemap-{n}.xml` children.
+Entries include build-date, priority, and change-frequency metadata; enabling
+`seo.sitemap.include_images` emits qualifying HTTPS images.
 
 ## Token lifecycle status
 

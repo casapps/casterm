@@ -42,7 +42,9 @@ casterm --server user --address 127.0.0.1 --port 64580
 ```
 
 `--server` accepts `user` or `system`. `--address ADDRESS` and `--port PORT`
-override the listener settings for that run. Headless auto-selection uses the
+override the listener settings for that run. `--baseurl PATH` overrides
+`server.baseurl` and runs the server persona with that URL path prefix.
+Headless auto-selection uses the
 user server persona; use `--server system` to select the system persona.
 `--status` queries the system registry first, then the user's registry, and
 prints a healthy result to stdout. A missing, degraded, or unhealthy server

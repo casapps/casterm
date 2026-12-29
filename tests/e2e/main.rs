@@ -414,6 +414,58 @@ async fn tier1_ssr_public_pages_metadata_routes_and_content_negotiation() -> Res
         );
     }
 
+    for route in ["/.well-known/llms.txt", "/llms.txt"] {
+        let response = client
+            .get(format!("{}{route}", fixture.base_url))
+            .send()
+            .await?;
+        ensure!(
+            response.status() == StatusCode::OK,
+            "{route} did not return 200"
+        );
+        ensure!(
+            response.headers()[header::CONTENT_TYPE] == "text/plain; charset=utf-8",
+            "{route} did not return plain text"
+        );
+        let body = response.text().await?;
+        ensure!(
+            body.contains("GET /api/v1/server/healthz"),
+            "{route} omitted the public health endpoint"
+        );
+    }
+    let response = client
+        .head(format!("{}/.well-known/llms.txt", fixture.base_url))
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::OK && response.content_length() == Some(0),
+        "llms.txt HEAD did not return an empty successful response"
+    );
+    let response = client
+        .get(format!("{}/robots.txt", fixture.base_url))
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "robots.txt did not return 200"
+    );
+    let robots = response.text().await?;
+    ensure!(
+        robots.starts_with("User-agent: *\nAllow: /"),
+        "robots.txt is invalid"
+    );
+
+    let response = client
+        .get(format!("{}/sitemap.xml", fixture.base_url))
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "sitemap.xml did not return 200"
+    );
+    let sitemap = response.text().await?;
+    ensure!(sitemap.contains("<urlset"), "sitemap.xml is invalid");
+
     let text_response = client
         .get(format!("{}/server/about", fixture.base_url))
         .header(header::ACCEPT, "text/plain")

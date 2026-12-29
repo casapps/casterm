@@ -50,6 +50,286 @@ pub struct HealthMaintenance {
     pub next_attempt: Option<String>,
 }
 
+/// Builds the public RFC 9116 security contact file from validated settings.
+pub fn security_txt(
+    report_url: &str,
+    email: &str,
+    expires: &str,
+    policy_url: Option<&str>,
+) -> Response {
+    let mut contacts = Vec::new();
+    if !report_url.is_empty() {
+        contacts.push(format!("Contact: {report_url}"));
+    }
+    if !email.is_empty() && email != "security@{fqdn}" {
+        contacts.push(format!("Contact: mailto:{email}"));
+    }
+    if contacts.is_empty() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "security contacts are unavailable\n",
+        )
+            .into_response();
+    }
+    if let Some(policy_url) = policy_url {
+        contacts.push(format!("Policy: {policy_url}"));
+    }
+    let expires = if expires == "{1year}" {
+        security_expiration()
+    } else {
+        expires.to_owned()
+    };
+    contacts.push(format!("Expires: {expires}"));
+    let mut response = Response::new(axum::body::Body::from(format!("{}\n", contacts.join("\n"))));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
+pub fn llms_txt(
+    app_url: &str,
+    include_endpoints: bool,
+    api_contact: &str,
+    security_contact: &str,
+    custom_sections: &[super::settings::WebLlmsCustomSection],
+) -> Response {
+    let api_base = if app_url.is_empty() {
+        "/api/v1".to_owned()
+    } else {
+        format!("{app_url}/api/v1")
+    };
+    let mut content = format!(
+        "# CASTERM\n> {}\n\n## API\nBase URL: {api_base}\nAuthentication: Bearer token for protected instance routes\n",
+        env!("CARGO_PKG_DESCRIPTION")
+    );
+    if include_endpoints {
+        content.push_str(
+            "\n## Endpoints\n- GET /api/v1/server/about - Product information (no auth)\n- GET /api/v1/server/help - Help information (no auth)\n- GET /api/v1/server/healthz - Health check (no auth)\n- GET /api/v1/instances - List instances (Bearer token required)\n- POST /api/v1/instances - Create an instance (Bearer token required)\n- DELETE /api/v1/instances/{name} - Close an instance (Bearer token required)\n",
+        );
+    }
+    content.push_str(
+        "\n## Capabilities\n- Local terminal sessions, SSH, and serial connections\n- Browser server pages and health reporting\n- Authenticated instance management and terminal WebSocket access\n",
+    );
+    if !api_contact.is_empty() {
+        content.push_str(&format!("\n## Contact\nAPI issues: {api_contact}\n"));
+    }
+    if !security_contact.is_empty() && security_contact != "security@{fqdn}" {
+        if !api_contact.is_empty() {
+            content.push_str(&format!("Security: {security_contact}\n"));
+        } else {
+            content.push_str(&format!("\n## Contact\nSecurity: {security_contact}\n"));
+        }
+    }
+    for section in custom_sections {
+        content.push_str(&format!(
+            "\n## {}\n{}\n",
+            section.title,
+            section.content.replace('<', "&lt;").replace('>', "&gt;")
+        ));
+    }
+    text_response(content)
+}
+
+pub fn robots_txt(allow: &[String], deny: &[String], sitemap_url: Option<&str>) -> Response {
+    let mut content = String::from("User-agent: *\n");
+    for path in allow {
+        content.push_str(&format!("Allow: {path}\n"));
+    }
+    for path in deny {
+        content.push_str(&format!("Disallow: {path}\n"));
+    }
+    if let Some(sitemap_url) = sitemap_url {
+        content.push_str(&format!("Sitemap: {sitemap_url}\n"));
+    }
+    text_response(content)
+}
+
+#[derive(Clone, Debug)]
+pub struct SitemapEntry {
+    pub location: String,
+    pub lastmod: Option<String>,
+    pub changefreq: &'static str,
+    pub priority: &'static str,
+    pub image_urls: Vec<String>,
+}
+
+pub fn sitemap_xml(entries: &[SitemapEntry], include_images: bool) -> Response {
+    let image_namespace = if include_images {
+        " xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\""
+    } else {
+        ""
+    };
+    let mut content = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"{image_namespace}>\n"
+    );
+    for entry in entries {
+        content.push_str("  <url>\n");
+        content.push_str(&format!("    <loc>{}</loc>\n", escape_xml(&entry.location)));
+        if let Some(lastmod) = &entry.lastmod {
+            content.push_str(&format!("    <lastmod>{}</lastmod>\n", escape_xml(lastmod)));
+        }
+        content.push_str(&format!(
+            "    <changefreq>{}</changefreq>\n",
+            entry.changefreq
+        ));
+        content.push_str(&format!("    <priority>{}</priority>\n", entry.priority));
+        if include_images {
+            for image in entry
+                .image_urls
+                .iter()
+                .filter(|image| image.starts_with("https://"))
+                .take(1_000)
+            {
+                content.push_str(&format!(
+                    "    <image:image><image:loc>{}</image:loc></image:image>\n",
+                    escape_xml(image)
+                ));
+            }
+        }
+        content.push_str("  </url>\n");
+    }
+    content.push_str("</urlset>\n");
+    let mut response = Response::new(axum::body::Body::from(content));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/xml; charset=utf-8"),
+    );
+    response
+}
+
+pub fn sitemap_index(urls: &[String]) -> Response {
+    let mut content = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for url in urls {
+        content.push_str(&format!(
+            "  <sitemap><loc>{}</loc></sitemap>\n",
+            escape_xml(url)
+        ));
+    }
+    content.push_str("</sitemapindex>\n");
+    let mut response = Response::new(axum::body::Body::from(content));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/xml; charset=utf-8"),
+    );
+    response
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn text_response(content: String) -> Response {
+    let mut response = Response::new(axum::body::Body::from(content));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
+pub fn security_expiration() -> String {
+    use chrono::{Months, Utc};
+
+    Utc::now()
+        .checked_add_months(Months::new(12))
+        .unwrap_or_else(Utc::now)
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+pub fn security_overview_page(headers: &HeaderMap, details: &Value) -> Response {
+    let report_url = details
+        .get("report_url")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let email = details.get("email").and_then(Value::as_str);
+    let expires = details
+        .get("expires")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let policy_url = details
+        .get("policy_url")
+        .and_then(Value::as_str)
+        .map(|url| format!("<a href=\"{}\">Disclosure policy</a> · ", escape_html(url)))
+        .unwrap_or_default();
+    let security_txt_url = details
+        .get("security_txt_url")
+        .and_then(Value::as_str)
+        .unwrap_or("/.well-known/security.txt");
+    let email_line = email
+        .map(|email| {
+            format!(
+                "<li><a href=\"mailto:{}\">{}</a></li>",
+                escape_html(email),
+                escape_html(email)
+            )
+        })
+        .unwrap_or_default();
+    let body = format!(
+        "<section class=\"section-card\"><h2>Report a security issue</h2><p>Send vulnerability reports privately through the project security reporting channel. Include the affected version, steps to reproduce, and the impact you observed.</p><ol><li><a href=\"{}\">GitHub private vulnerability reporting</a></li>{}</ol><p>Security contact expiration: {}</p><p>{}<a href=\"{}\">Machine-readable security.txt</a></p></section>",
+        escape_html(report_url),
+        email_line,
+        escape_html(expires),
+        policy_url,
+        escape_html(security_txt_url)
+    );
+    negotiated(
+        headers,
+        render(
+            "CASTERM security",
+            "Security reporting",
+            "security",
+            &body,
+            false,
+        ),
+        details.clone(),
+        "Security reporting information is available at the configured project reporting channel.\n",
+    )
+}
+
+/// Renders the default disclosure policy or an operator-provided policy body.
+pub fn security_policy_page(headers: HeaderMap, policy: &str, fqdn: Option<&str>) -> Response {
+    let content = security_policy_content(policy, fqdn);
+    let body = format!(
+        "<section class=\"section-card\"><h2>Disclosure policy</h2><pre class=\"code-block\">{}</pre><p><a href=\"/server/security\">Security reporting information</a></p></section>",
+        escape_html(&content)
+    );
+    negotiated(
+        &headers,
+        render(
+            "CASTERM security policy",
+            "Security disclosure policy",
+            "security-policy",
+            &body,
+            false,
+        ),
+        json!({"title": "Security disclosure policy", "content": content, "format": "markdown"}),
+        &content,
+    )
+}
+
+pub fn security_policy_content(policy: &str, fqdn: Option<&str>) -> String {
+    if !policy.is_empty() {
+        return policy.to_owned();
+    }
+    let fqdn = fqdn.unwrap_or("the configured server");
+    format!(
+        "## Scope\nThe CASTERM application served at {fqdn}, including its API.\n\n## Out of scope\nDenial of service and volumetric testing, social engineering of operators or users, physical attacks, findings in third-party services or dependencies without an exploitable path here, automated scanner output without demonstrated impact, and missing best-practice headers on non-sensitive pages.\n\n## Coordinated disclosure\nPlease report privately through /server/security and allow 90 days from the report to publish. The window ends early once a fix is released and may be extended by agreement.\n\n## Safe harbor\nGood-faith research that follows this policy, avoids privacy violations and service disruption, accesses only what is needed to show an issue and stops when it has done so is authorized, and no legal action will be taken for it.\n\n## Reporting\nSee /server/security for reporting instructions."
+    )
+}
+
 pub async fn index() -> Response {
     render(
         "CASTERM",
@@ -721,6 +1001,42 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(header::ACCEPT, HeaderValue::from_static(value));
         headers
+    }
+
+    #[tokio::test]
+    async fn security_txt_is_valid_plain_text_and_never_uses_request_host() {
+        let response = security_txt(
+            "https://github.com/casapps/casterm/security/advisories/new",
+            "security@example.com",
+            "{1year}",
+            Some("https://example.com/server/security/policy"),
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; charset=utf-8"
+        );
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("security.txt response body");
+        let body = String::from_utf8(body.to_vec()).expect("security.txt UTF-8");
+        assert!(
+            body.starts_with(
+                "Contact: https://github.com/casapps/casterm/security/advisories/new\n"
+            )
+        );
+        assert!(body.contains("Contact: mailto:security@example.com\n"));
+        assert!(body.contains("Expires: "));
+        assert!(body.contains("Policy: https://example.com/server/security/policy\n"));
+        assert!(!body.contains("localhost"));
+    }
+
+    #[test]
+    fn security_txt_returns_unavailable_when_no_contact_exists() {
+        assert_eq!(
+            security_txt("", "security@{fqdn}", "{1year}", None).status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[tokio::test]
