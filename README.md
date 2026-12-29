@@ -9,9 +9,9 @@
 
 CASTERM combines a terminal emulator, multiplexer, SSH and serial connections,
 and terminal-adjacent tools in one Rust application. It provides GUI, TUI, and
-CLI surfaces with optional browser access; the browser system-user provider is
-not currently available, so authenticated browser operations remain
-unfinished.
+CLI surfaces with optional browser access. Authenticated browser operations
+require an enrolled system-user token; first-run token creation and enrollment
+are not yet implemented.
 
 ## Features
 
@@ -36,11 +36,14 @@ Run `casterm` to select an available interactive surface automatically. Use
 
 Start the server explicitly with `casterm --server user` or
 `casterm --server system`. It exposes public information and health pages,
-JSON representations, and login and instance routes. The normal startup
-currently has no working system-user provider, so protected instance and
-terminal operations cannot complete. The default listener is local; configure
-TLS before allowing remote access. See the [API reference](docs/api.md) for
-route methods, forms, and authentication behavior.
+JSON representations, and login and instance routes. User-scope authentication
+uses the SQLite system-user table; system-scope authentication resolves token
+hashes through the privileged broker. First-run `user.token` creation and
+token enrollment are not yet implemented, so a fresh installation cannot
+authenticate to protected instance and terminal routes. The default listener
+is local; configure TLS before allowing remote access. See the
+[API reference](docs/api.md) for route methods, forms, and authentication
+behavior.
 
 ## GUI, TUI, and CLI modes
 

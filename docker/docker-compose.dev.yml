@@ -1,44 +1,42 @@
-# CASTERM Development Compose
-# Human-only development environment
-# Usage: docker compose -f docker/docker-compose.dev.yml run dev
+# Human-only development runtime. The Rust build workspace is docker-compose.test.yml.
+name: casterm
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
 
 services:
-  dev:
-    image: casjaysdev/rust:latest
-    working_dir: /work
-    volumes:
-      - ..:/work
-      - cargo-cache:/usr/local/cargo/registry
-      - target-cache:/work/target
+  casterm:
+    image: ghcr.io/casapps/casterm:devel
+    container_name: casterm-app
+    hostname: casterm
+    pull_policy: always
+    restart: always
+    logging: *default-logging
     environment:
-      - CARGO_HOME=/usr/local/cargo
-      - RUSTFLAGS
-      - RUST_LOG=${RUST_LOG:-debug}
-    stdin_open: true
-    tty: true
-    command: bash
-
-  # X11 forwarding for GUI dev
-  gui:
-    image: casjaysdev/rust:latest
-    working_dir: /work
+      PORT: 80
+      DEBUG: true
+      MODE: development
+      CONFIG_DIR: /config/casterm
+      HOME: /data/home
+      TZ: America/New_York
     volumes:
-      - ..:/work
-      - cargo-cache:/usr/local/cargo/registry
-      - target-cache:/work/target
-      - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      - ${XAUTHORITY:-~/.Xauthority}:/tmp/.docker.xauth:ro
-    environment:
-      - CARGO_HOME=/usr/local/cargo
-      - DISPLAY
-      - XAUTHORITY=/tmp/.docker.xauth
-      - RUST_LOG=${RUST_LOG:-debug}
-    devices:
-      - /dev/dri
-    stdin_open: true
-    tty: true
-    command: cargo run -- --ui gui
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      - "64580:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/casterm", "--server", "system", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - casterm
 
-volumes:
-  cargo-cache:
-  target-cache:
+networks:
+  casterm:
+    name: casterm
+    external: false

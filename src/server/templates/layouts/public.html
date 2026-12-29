@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ direction }}" class="theme-auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CASTERM terminal application">
+  <meta name="color-scheme" content="dark light">
+  <title>{{ title }}</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/css/common.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="stylesheet" href="/static/css/public.css">
+  <script defer src="/static/js/app.js"></script>
+</head>
+<body class="page-{{ page_name }}">
+  <a class="skip-link" href="#main-content">{{ skip_content }}</a>
+  <a class="skip-link" href="#navigation">{{ skip_navigation }}</a>
+  <div class="banner-dock" aria-live="polite"></div>
+  <header class="site-header">
+    <a class="brand" href="/">CASTERM</a>
+    <nav class="nav-links" id="navigation" aria-label="{{ primary_navigation }}">
+      {% if page_name != "home" %}
+        <a class="nav-link" href="/" {% if page_name == "home" %}aria-current="page"{% endif %}>{{ home }}</a>
+      {% endif %}
+      {% if signed_in %}
+        <a class="nav-link" href="/instances" {% if page_name == "instances" %}aria-current="page"{% endif %}>{{ instances }}</a>
+      {% else %}
+        <a class="nav-link" href="/server/auth/login" {% if page_name == "login" %}aria-current="page"{% endif %}>{{ login }}</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main id="main-content" class="site-main">
+    <h1 class="page-title">{{ page_title }}</h1>
+    {{ body_html|safe }}
+  </main>
+  <footer class="site-footer">
+    <nav aria-label="{{ information }}">
+      <a href="/server/about">{{ about }}</a>
+      <a href="/server/privacy">{{ privacy }}</a>
+      <a href="/server/terms">{{ terms }}</a>
+      <a href="/server/help">{{ help }}</a>
+      <a href="/api/v1/server/about">{{ api }}</a>
+    </nav>
+    <span>{{ language_name }}</span>
+  </footer>
+  <nav class="nav-drawer" aria-label="Mobile navigation">
+    {% if signed_in %}
+      <a href="/instances">{{ instances }}</a>
+    {% else %}
+      <a href="/server/auth/login">{{ login }}</a>
+    {% endif %}
+  </nav>
+  <div class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <dialog class="confirm-dialog" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">{{ confirm }}</h2>
+    <form method="dialog"><button type="submit">{{ close }}</button></form>
+  </dialog>
+</body>
+</html>

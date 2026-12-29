@@ -1,0 +1,141 @@
+.section-card {
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--surface-raised);
+}
+
+.section-card h2 {
+  margin: 0 0 0.65rem;
+  font-size: 1.2rem;
+}
+
+.section-card p:last-child,
+.section-card ul:last-child {
+  margin-bottom: 0;
+}
+
+.button,
+.button-secondary,
+.section-card button {
+  min-height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.4rem;
+  background: var(--accent);
+  color: #11131b;
+  font: inherit;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover,
+.section-card button:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #fff;
+}
+
+.button-secondary {
+  background: transparent;
+  color: var(--text);
+}
+
+.info-list {
+  margin: 0;
+}
+
+.info-list div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.info-list div:last-child {
+  border-bottom: 0;
+}
+
+.info-list dd {
+  margin: 0;
+}
+
+.status-ok {
+  color: var(--status-ok);
+}
+
+.status-unavailable {
+  color: var(--status-error);
+}
+
+.code-block {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--surface-inset);
+  color: var(--text);
+}
+
+.section-card label {
+  display: block;
+  margin: 0.8rem 0 0.35rem;
+  font-weight: 650;
+}
+
+.section-card input {
+  width: 100%;
+  min-height: 2.75rem;
+  margin: 0 0 1rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--surface-inset);
+  color: var(--text);
+  font: inherit;
+}
+
+.terminal-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  justify-content: space-between;
+}
+
+.terminal-output {
+  min-height: 14rem;
+  max-height: 65vh;
+  overflow: auto;
+  margin: 0.8rem 0;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--surface-inset);
+  color: var(--text);
+  font: 0.9rem/1.25 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.terminal-input {
+  font: 0.95rem/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
+  resize: vertical;
+}
+
+.terminal-input:disabled {
+  opacity: 0.65;
+}
+
+@media (min-width: 48rem) {
+  .section-card {
+    padding: 1.35rem;
+  }
+}

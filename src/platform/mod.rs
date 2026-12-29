@@ -6,6 +6,7 @@ pub mod macos;
 pub mod windows;
 
 use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 
 use crate::support::error::{CastermError, Result};
@@ -18,7 +19,10 @@ impl Platform {
     pub fn has_display() -> bool {
         #[cfg(target_os = "linux")]
         {
-            std::env::var("WAYLAND_DISPLAY").is_ok() || std::env::var("DISPLAY").is_ok()
+            Self::has_display_from_env(
+                std::env::var_os("WAYLAND_DISPLAY").is_some(),
+                std::env::var_os("DISPLAY").is_some(),
+            )
         }
         #[cfg(target_os = "macos")]
         {
@@ -32,6 +36,11 @@ impl Platform {
         {
             false
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn has_display_from_env(wayland_display: bool, display: bool) -> bool {
+        wayland_display || display
     }
 
     /// Check if running over SSH/remote session
@@ -51,7 +60,11 @@ impl Platform {
     /// silent no-op) when `has_display()` is false, since there is nothing
     /// to hand the file off to in a headless/SSH-only session.
     pub fn open_with_default_app(path: &Path) -> Result<()> {
-        if !Self::has_display() {
+        Self::open_with_default_app_for_display(path, Self::has_display())
+    }
+
+    fn open_with_default_app_for_display(path: &Path, has_display: bool) -> Result<()> {
+        if !has_display {
             return Err(CastermError::NoDisplay);
         }
 
@@ -82,6 +95,7 @@ impl Platform {
     }
 
     /// Get default font families for the current platform
+    #[cfg(feature = "gui")]
     pub fn default_fonts() -> Vec<&'static str> {
         #[cfg(target_os = "macos")]
         {
@@ -109,16 +123,15 @@ impl Platform {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
     use super::*;
 
     #[cfg(target_os = "linux")]
     #[test]
     fn open_with_default_app_errors_clearly_when_headless() {
-        // Fully unit-testable without a real desktop: simulate the
-        // no-display case by clearing the env vars `has_display()` checks.
-        std::env::remove_var("WAYLAND_DISPLAY");
-        std::env::remove_var("DISPLAY");
-        let result = Platform::open_with_default_app(Path::new("/tmp/does-not-matter"));
+        assert!(!Platform::has_display_from_env(false, false));
+        let result =
+            Platform::open_with_default_app_for_display(Path::new("/tmp/does-not-matter"), false);
         assert!(result.is_err());
         assert!(!result.unwrap_err().to_string().is_empty());
     }

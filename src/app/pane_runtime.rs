@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 
+use crate::app::instance_service::InstanceService;
 use crate::app::pty::{Pty, PtyConfig};
 use crate::app::serial::{SerialConfig, SerialConnection};
 use crate::app::serial_transport::SerialMsg;
@@ -42,6 +43,9 @@ pub enum PaneBackend {
     Serial {
         conn: Box<SerialConnection>,
     },
+    Instance {
+        stream: std::sync::Mutex<Box<dyn crate::app::instance_service::InstanceStream>>,
+    },
 }
 
 impl PaneBackend {
@@ -56,6 +60,17 @@ impl PaneBackend {
                 SerialMsg::Data(data) => PtyMsg::Data(data),
                 SerialMsg::Disconnected => PtyMsg::Exit,
             }),
+            PaneBackend::Instance { stream } => stream.lock().ok().and_then(|mut stream| {
+                match stream
+                    .recv_timeout(std::time::Duration::from_millis(1))
+                    .ok()
+                    .flatten()
+                {
+                    Some(data) => Some(PtyMsg::Data(data)),
+                    None if stream.is_closed() => Some(PtyMsg::Exit),
+                    None => None,
+                }
+            }),
         }
     }
 
@@ -67,6 +82,10 @@ impl PaneBackend {
             }
             PaneBackend::Ssh { conn } => conn.write(data),
             PaneBackend::Serial { conn } => conn.write(data),
+            PaneBackend::Instance { stream } => stream
+                .get_mut()
+                .map_err(|_| CastermError::Session("instance stream lock is poisoned".into()))?
+                .input(data),
         }
     }
 
@@ -77,6 +96,10 @@ impl PaneBackend {
             // Serial devices have no concept of a terminal size — resize
             // is a PTY/SSH-only notion.
             PaneBackend::Serial { .. } => Ok(()),
+            PaneBackend::Instance { stream } => stream
+                .lock()
+                .map_err(|_| CastermError::Session("instance stream lock is poisoned".into()))?
+                .resize(cols, rows),
         }
     }
 
@@ -87,9 +110,39 @@ impl PaneBackend {
         match self {
             PaneBackend::Ssh { conn } => conn.disconnect(),
             PaneBackend::Serial { conn } => conn.disconnect(),
+            PaneBackend::Instance { stream } => {
+                if let Ok(stream) = stream.get_mut() {
+                    let _ = stream.detach();
+                }
+            }
             PaneBackend::Local { .. } => {}
         }
     }
+}
+
+/// Attach a pane runtime to an existing named instance's PTY stream.
+pub fn attach_instance_pane_runtime(
+    config: &Config,
+    name: &str,
+    size: TerminalSize,
+) -> Result<PaneRuntime> {
+    if size.cols == 0 || size.rows == 0 {
+        return Err(CastermError::Terminal(
+            "terminal size must be non-zero".to_string(),
+        ));
+    }
+    let service = crate::app::instance_service::CurrentUserInstanceService::for_current_user()?;
+    let stream = service.attach(name, size.cols, size.rows)?;
+    let mut emulator = TerminalEmulator::new(size);
+    emulator.set_scrollback_limit(config.behavior.scrollback_lines as usize);
+    Ok(PaneRuntime {
+        backend: PaneBackend::Instance {
+            stream: std::sync::Mutex::new(stream),
+        },
+        emulator,
+        vte: VteProcessor::new(),
+        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    })
 }
 
 /// The live state backing a single pane: its I/O backend and its own
@@ -202,7 +255,8 @@ pub fn spawn_pane_runtime(
         }
     });
 
-    let emulator = TerminalEmulator::new(size);
+    let mut emulator = TerminalEmulator::new(size);
+    emulator.set_scrollback_limit(config.behavior.scrollback_lines as usize);
     let vte = VteProcessor::new();
 
     Ok(PaneRuntime {
@@ -269,6 +323,110 @@ pub fn spawn_serial_pane_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+    use std::time::Duration;
+
+    struct TestInstanceStream {
+        output: VecDeque<Vec<u8>>,
+        closed: bool,
+        input: Vec<Vec<u8>>,
+        sizes: Vec<(u16, u16)>,
+        detached: bool,
+    }
+
+    impl crate::app::instance_service::InstanceStream for TestInstanceStream {
+        fn input(&mut self, bytes: &[u8]) -> Result<()> {
+            self.input.push(bytes.to_vec());
+            Ok(())
+        }
+
+        fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+            self.sizes.push((cols, rows));
+            Ok(())
+        }
+
+        fn recv_timeout(&mut self, _: Duration) -> Result<Option<Vec<u8>>> {
+            Ok(self.output.pop_front())
+        }
+
+        fn detach(&mut self) -> Result<()> {
+            self.detached = true;
+            Ok(())
+        }
+
+        fn is_closed(&self) -> bool {
+            self.closed
+        }
+    }
+
+    fn test_instance_backend(
+        closed: bool,
+    ) -> (
+        PaneBackend,
+        std::sync::Arc<std::sync::Mutex<TestInstanceStream>>,
+    ) {
+        let stream = std::sync::Arc::new(std::sync::Mutex::new(TestInstanceStream {
+            output: VecDeque::from([b"terminal output".to_vec()]),
+            closed,
+            input: Vec::new(),
+            sizes: Vec::new(),
+            detached: false,
+        }));
+        let backend = PaneBackend::Instance {
+            stream: std::sync::Mutex::new(Box::new(SharedTestStream(stream.clone()))),
+        };
+        (backend, stream)
+    }
+
+    struct SharedTestStream(std::sync::Arc<std::sync::Mutex<TestInstanceStream>>);
+
+    impl crate::app::instance_service::InstanceStream for SharedTestStream {
+        fn input(&mut self, bytes: &[u8]) -> Result<()> {
+            self.0.lock().unwrap().input(bytes)
+        }
+
+        fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+            self.0.lock().unwrap().resize(cols, rows)
+        }
+
+        fn recv_timeout(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>> {
+            self.0.lock().unwrap().recv_timeout(timeout)
+        }
+
+        fn detach(&mut self) -> Result<()> {
+            self.0.lock().unwrap().detach()
+        }
+
+        fn is_closed(&self) -> bool {
+            self.0.lock().unwrap().is_closed()
+        }
+    }
+
+    #[test]
+    fn instance_backend_forwards_input_resize_output_and_detach() {
+        let (mut backend, state) = test_instance_backend(false);
+
+        assert!(
+            matches!(backend.try_recv(), Some(PtyMsg::Data(data)) if data == b"terminal output")
+        );
+        assert!(backend.try_recv().is_none());
+        backend.write(b"typed input").unwrap();
+        backend.resize(30, 90).unwrap();
+        backend.disconnect();
+
+        let state = state.lock().unwrap();
+        assert_eq!(state.input, vec![b"typed input".to_vec()]);
+        assert_eq!(state.sizes, vec![(90, 30)]);
+        assert!(state.detached);
+    }
+
+    #[test]
+    fn instance_backend_reports_exit_after_closed_stream_drains() {
+        let (backend, _) = test_instance_backend(true);
+
+        assert!(matches!(backend.try_recv(), Some(PtyMsg::Data(_))));
+        assert!(matches!(backend.try_recv(), Some(PtyMsg::Exit)));
+    }
 
     /// A zero `cols` or `rows` must be rejected before any backend resource
     /// (shell process, network socket, serial device) is touched — a 0x0

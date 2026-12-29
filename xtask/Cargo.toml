@@ -1,8 +1,18 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.101"
+authors = ["CasjaysDev <casjay@yahoo.com>"]
+license = "MIT"
+repository = "https://github.com/casapps/casterm"
+homepage = ""
+description = "CASTERM build and release task utilities"
 publish = false
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
+
+[dev-dependencies]
+tempfile = "3"

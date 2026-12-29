@@ -13,6 +13,7 @@ implemented command-line options; it does not describe planned commands.
 | `--mode MODE` | Set `production`, `development`, or `debug` runtime posture |
 | `--color WHEN` | Set `auto`, `on`, or `off` terminal colors |
 | `--config FILE`, `-c FILE` | Select configuration file |
+| `--status` | Query the running server; exit `0` only when healthy |
 | `--list-themes` | Print built-in theme names |
 | `--shell COMMAND [SHELL]` | Print shell completions, an eval command, or shell help |
 
@@ -43,7 +44,10 @@ casterm --server user --address 127.0.0.1 --port 64580
 `--server` accepts `user` or `system`. `--address ADDRESS` and `--port PORT`
 override the listener settings for that run. Headless auto-selection uses the
 user server persona; use `--server system` to select the system persona.
-Service installation and lifecycle subcommands are not implemented.
+`--status` queries the system registry first, then the user's registry, and
+prints a healthy result to stdout. A missing, degraded, or unhealthy server
+returns exit status `1` with its reason on stderr. Service installation and
+lifecycle subcommands are not implemented.
 
 ## Native terminal options
 

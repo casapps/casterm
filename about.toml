@@ -23,3 +23,6 @@ accepted = [
 ignore-build-dependencies = false
 ignore-dev-dependencies = false
 private = { ignore = true }
+
+[webpki-roots]
+accepted = ["CDLA-Permissive-2.0"]

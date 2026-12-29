@@ -9,38 +9,43 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
+    event::{
+        self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton,
+        MouseEvent, MouseEventKind,
+    },
     execute,
     terminal::{
-        disable_raw_mode, enable_raw_mode, size as terminal_size, EnterAlternateScreen,
-        LeaveAlternateScreen, SetTitle,
+        EnterAlternateScreen, LeaveAlternateScreen, SetTitle, disable_raw_mode, enable_raw_mode,
+        size as terminal_size,
     },
 };
 use ratatui::{
+    Terminal,
     buffer::Buffer,
     layout::Rect,
     prelude::*,
     style::{Color, Modifier, Style},
     widgets::Widget,
-    Terminal,
 };
 
-use crate::app::editor::{dispatch_editor_key, EditorKeyOutcome};
+use crate::app::App;
+use crate::app::editor::{EditorKeyOutcome, dispatch_editor_key};
+use crate::app::instance_service::InstanceService;
 use crate::app::keybindings::{KeymapResolver, Resolved};
 use crate::app::multiplexer::{Layout, PaneId, SplitDirection, Window};
 use crate::app::pane_runtime::{
-    spawn_pane_runtime, spawn_serial_pane_runtime, spawn_ssh_pane_runtime, PaneBackend,
-    PaneRuntime, PtyMsg,
+    PaneBackend, PaneRuntime, PtyMsg, attach_instance_pane_runtime, spawn_pane_runtime,
+    spawn_serial_pane_runtime, spawn_ssh_pane_runtime,
 };
 use crate::app::serial::SerialConfig;
 use crate::app::session::{Session, SessionId};
 use crate::app::ssh::SshConfig;
 use crate::app::terminal::{Terminal as TerminalEmulator, TerminalSize};
-use crate::app::App;
 use crate::config::{Config, FileBrowserPosition, StatusBarPosition, ThemePalette};
 use crate::state::{PaneState, WindowState};
 use crate::support::error::{CastermError, Result};
-use crate::ui::render_model::{encode_key, resolve_grid, Rgb};
+use crate::ui::render_model::{Rgb, encode_key, resolve_cell, resolve_grid};
 
 use editor::EditorPanel;
 use file_browser::FileBrowserPanel;
@@ -48,7 +53,11 @@ use file_browser::FileBrowserPanel;
 /// Convert a live window + its running panes into a serializable
 /// `WindowState`, pairing each pane with the working directory its
 /// `PaneRuntime` was spawned in.
-fn window_to_state(window: &Window, panes: &HashMap<PaneId, PaneRuntime>) -> WindowState {
+fn window_to_state(
+    window: &Window,
+    panes: &HashMap<PaneId, PaneRuntime>,
+    window_index: usize,
+) -> WindowState {
     let ordered = window.pane_ids_sorted();
     let index_of: HashMap<PaneId, usize> =
         ordered.iter().enumerate().map(|(i, id)| (*id, i)).collect();
@@ -65,11 +74,16 @@ fn window_to_state(window: &Window, panes: &HashMap<PaneId, PaneRuntime>) -> Win
             command: None,
         })
         .collect();
+    let active_pane = window
+        .active_pane()
+        .and_then(|id| ordered.iter().position(|candidate| *candidate == id))
+        .unwrap_or(0);
     WindowState {
         name: window.name().to_string(),
-        index: 0,
+        index: window_index,
         panes,
         layout,
+        active_pane,
     }
 }
 
@@ -80,7 +94,10 @@ fn window_to_state(window: &Window, panes: &HashMap<PaneId, PaneRuntime>) -> Win
 fn window_from_state(state: &WindowState) -> (Window, Vec<Option<PathBuf>>) {
     let mut window = Window::new(state.name.clone());
     let ids = window.restore_panes(state.panes.len());
-    let active = ids.first().copied();
+    let active = ids
+        .get(state.active_pane)
+        .copied()
+        .or_else(|| ids.first().copied());
     match Layout::decode(&state.layout, &ids) {
         Some(layout) => window.set_layout(layout, active),
         None => {
@@ -99,6 +116,10 @@ fn window_from_state(state: &WindowState) -> (Window, Vec<Option<PathBuf>>) {
 /// doc comment for the full precedence rules).
 struct StartupOptions<'a> {
     session_name: String,
+    session_requested: bool,
+    instance_name: Option<String>,
+    workspace: Option<&'a str>,
+    pane_name: Option<&'a str>,
     directory: Option<&'a Path>,
     restore: bool,
     ssh: Option<SshConfig>,
@@ -128,14 +149,57 @@ struct TuiApp {
     /// in place of the hint text (e.g. after `Ctrl+S`) — cleared on the
     /// next key press.
     editor_status: Option<String>,
+    zoomed_pane: Option<PaneId>,
+    copy_mode: Option<CopyMode>,
+    copy_notice: Option<String>,
+    pane_rects: HashMap<PaneId, Rect>,
+}
+
+struct CopyMode {
+    cursor_row: usize,
+    cursor_col: usize,
+    selection_anchor: Option<(usize, usize)>,
+    offset: usize,
+    search_input: Option<String>,
+    last_search: String,
+}
+
+impl CopyMode {
+    fn new(emulator: &TerminalEmulator) -> Self {
+        Self {
+            cursor_row: emulator.scrollback().len() + emulator.cursor().row as usize,
+            cursor_col: emulator.cursor().col as usize,
+            selection_anchor: None,
+            offset: 0,
+            search_input: None,
+            last_search: String::new(),
+        }
+    }
+
+    fn update_offset(&mut self, total_lines: usize, visible_rows: usize) {
+        let visible_rows = visible_rows.max(1);
+        let max_start = total_lines.saturating_sub(visible_rows);
+        let current_start = max_start.saturating_sub(self.offset.min(max_start));
+        let current_end = current_start.saturating_add(visible_rows);
+        let start = if self.cursor_row < current_start {
+            self.cursor_row
+        } else if self.cursor_row >= current_end {
+            self.cursor_row
+                .saturating_add(1)
+                .saturating_sub(visible_rows)
+        } else {
+            current_start
+        }
+        .min(max_start);
+        self.offset = total_lines.saturating_sub(start + visible_rows);
+    }
 }
 
 impl TuiApp {
     /// Construct the TUI application, either starting a fresh session or —
-    /// when `restore` is true and `config.multiplexer.persist_sessions` is
-    /// on — resuming a saved one (`session_name` by exact match, else the
-    /// most-recently-attached saved session), re-spawning each restored
-    /// pane's shell in its saved `cwd`. `directory` seeds the first pane's
+    /// when `restore` is true — resuming the exact named session or the
+    /// most-recently-attached saved session, re-spawning each restored pane's
+    /// shell in its saved `cwd`. `directory` seeds the first pane's
     /// cwd for a fresh session (this is what the `-d`/`--directory` CLI flag
     /// controls). When `ssh` is set and the session is fresh, the starting
     /// pane connects to that remote host instead of spawning a local shell
@@ -146,6 +210,10 @@ impl TuiApp {
     fn new(config: Config, theme: ThemePalette, opts: StartupOptions) -> Result<Self> {
         let StartupOptions {
             session_name,
+            session_requested,
+            instance_name,
+            workspace,
+            pane_name,
             directory,
             restore,
             ssh,
@@ -162,11 +230,14 @@ impl TuiApp {
 
         let mut app = App::new(config.clone())?;
 
-        let saved_state = if restore && app.config().multiplexer.persist_sessions {
+        let saved_state = if restore && instance_name.is_none() {
             app.state()
                 .load_session(&session_name)
                 .cloned()
                 .or_else(|| {
+                    if session_requested {
+                        return None;
+                    }
                     app.state()
                         .list_sessions()
                         .max_by_key(|s| s.last_attached)
@@ -176,38 +247,55 @@ impl TuiApp {
             None
         };
 
-        let (mut window, pane_cwds, restored_name) =
-            match saved_state.as_ref().and_then(|s| s.windows.first()) {
-                Some(window_state) => {
-                    let (window, cwds) = window_from_state(window_state);
-                    (window, cwds, saved_state.as_ref().map(|s| s.name.clone()))
-                }
-                None => (Window::new(session_name.clone()), Vec::new(), None),
-            };
-
-        let effective_name = restored_name.unwrap_or_else(|| session_name.clone());
-        window.set_name(effective_name.clone());
+        let restored_name = saved_state.as_ref().map(|state| state.name.clone());
+        let effective_name = instance_name
+            .clone()
+            .or(restored_name)
+            .unwrap_or_else(|| session_name.clone());
+        let mut windows_with_cwds: Vec<(Window, Vec<Option<PathBuf>>)> = saved_state
+            .as_ref()
+            .map(|state| {
+                let mut saved_windows: Vec<_> = state.windows.iter().collect();
+                saved_windows.sort_by_key(|window| window.index);
+                saved_windows.into_iter().map(window_from_state).collect()
+            })
+            .unwrap_or_default();
+        if windows_with_cwds.is_empty() {
+            windows_with_cwds.push((Window::new(workspace.unwrap_or("main")), Vec::new()));
+        }
 
         let mut panes = HashMap::new();
-        if window.pane_count() == 0 {
-            // Fresh session: create the one starting pane, honoring
-            // `-d`/`--directory` for its initial working directory, or
-            // `--ssh` to connect it to a remote host instead of a local
-            // shell.
-            let pane_id = window.create_pane();
-            let runtime = match (&ssh, &serial) {
-                (Some(ssh_config), _) => spawn_ssh_pane_runtime(ssh_config, size)?,
-                (None, Some(serial_config)) => spawn_serial_pane_runtime(serial_config, size)?,
-                (None, None) => {
-                    let cwd = directory.map(Path::to_path_buf);
-                    spawn_pane_runtime(&config, size, cwd)?
+        for (window_index, (window, pane_cwds)) in windows_with_cwds.iter_mut().enumerate() {
+            if window.pane_count() == 0 {
+                let pane_id = window.create_pane();
+                let mut runtime = if let Some(instance_name) = instance_name.as_deref() {
+                    attach_instance_pane_runtime(&config, instance_name, size)?
+                } else if saved_state.is_none() && window_index == 0 {
+                    match (&ssh, &serial) {
+                        (Some(ssh_config), _) => spawn_ssh_pane_runtime(ssh_config, size)?,
+                        (None, Some(serial_config)) => {
+                            spawn_serial_pane_runtime(serial_config, size)?
+                        }
+                        (None, None) => {
+                            spawn_pane_runtime(&config, size, directory.map(Path::to_path_buf))?
+                        }
+                    }
+                } else {
+                    spawn_pane_runtime(&config, size, directory.map(Path::to_path_buf))?
+                };
+                runtime
+                    .emulator
+                    .set_scrollback_limit(config.behavior.scrollback_lines as usize);
+                if let Some(pane_name) = pane_name {
+                    window.set_name(workspace.unwrap_or("main"));
+                    if let Some(pane) = window.get_pane_mut(pane_id) {
+                        pane.set_title(pane_name);
+                    }
                 }
-            };
-            panes.insert(pane_id, runtime);
-        } else {
-            // Restored session: re-spawn a shell for every saved pane in
-            // its saved cwd (falling back to `-d`/`--directory`, then the
-            // process's own cwd).
+                panes.insert(pane_id, runtime);
+                continue;
+            }
+
             let ordered = window.pane_ids_sorted();
             for (idx, id) in ordered.iter().enumerate() {
                 let cwd = pane_cwds
@@ -215,12 +303,19 @@ impl TuiApp {
                     .cloned()
                     .flatten()
                     .or_else(|| directory.map(Path::to_path_buf));
-                let runtime = spawn_pane_runtime(&config, size, cwd)?;
-                panes.insert(*id, runtime);
+                panes.insert(*id, spawn_pane_runtime(&config, size, cwd)?);
             }
         }
 
-        let session = Session::with_window(effective_name.clone(), window);
+        let windows = windows_with_cwds
+            .into_iter()
+            .map(|(window, _)| window)
+            .collect();
+        let active_window = saved_state
+            .as_ref()
+            .map(|state| state.active_window)
+            .unwrap_or(0);
+        let session = Session::with_windows(effective_name.clone(), windows, active_window);
         let session_id = app.sessions_mut().insert(session);
 
         let hostname = get_hostname();
@@ -239,13 +334,15 @@ impl TuiApp {
             file_browser: None,
             viewer: crate::app::file_browser::ViewerContent::Tree,
             editor_status: None,
+            zoomed_pane: None,
+            copy_mode: None,
+            copy_notice: None,
+            pane_rects: HashMap::new(),
         })
     }
 
-    /// The live window backing this TUI session. Phase 2 scoped the
-    /// multiplexer to one window per session, and `TuiApp::new` always
-    /// leaves its just-inserted session as `self.app`'s active one, so
-    /// `active()`/`active_mut()` always resolve to it.
+    /// The selected window in the TUI session inserted by `TuiApp::new`.
+    /// The app keeps that session active for the lifetime of this view.
     fn window(&self) -> &Window {
         self.app
             .sessions()
@@ -262,9 +359,8 @@ impl TuiApp {
             .window_mut()
     }
 
-    /// Serialize the live window/pane tree and persist it, when
-    /// `config.multiplexer.persist_sessions` is on. Called on clean
-    /// shutdown so the next launch can restore it. Also marks the in-memory
+    /// Serialize the live window/pane tree on clean shutdown so the next
+    /// launch can restore it. Also marks the in-memory
     /// session `Detached` (a clean save, distinct from `Dead` when every
     /// pane already exited on its own) and removes it from the app's
     /// session table, since this `TuiApp`'s process is about to exit.
@@ -276,10 +372,8 @@ impl TuiApp {
             .map(|s| s.state() == crate::app::session::SessionState::Dead)
             .unwrap_or(false);
 
-        if !already_dead {
-            if let Some(session) = self.app.sessions_mut().active_mut() {
-                session.set_state(crate::app::session::SessionState::Detached);
-            }
+        if !already_dead && let Some(session) = self.app.sessions_mut().active_mut() {
+            session.set_state(crate::app::session::SessionState::Detached);
         }
 
         // A `Dead` session (every pane already exited on its own) has
@@ -288,10 +382,8 @@ impl TuiApp {
         let result = if already_dead {
             let _ = self.app.state_mut().remove_session(&self.session_name);
             Ok(())
-        } else if self.config.multiplexer.persist_sessions {
-            self.persist_session_state()
         } else {
-            Ok(())
+            self.persist_session_state()
         };
 
         self.app.sessions_mut().remove(self.session_id);
@@ -309,12 +401,29 @@ impl TuiApp {
             .active()
             .map(|s| s.name().to_string())
             .unwrap_or_else(|| self.session_name.clone());
-        let window_state = window_to_state(self.window(), &self.panes);
+        let session = self
+            .app
+            .sessions()
+            .active()
+            .expect("TuiApp's own session is always active");
+        let windows = session
+            .windows()
+            .iter()
+            .enumerate()
+            .map(|(index, window)| window_to_state(window, &self.panes, index))
+            .collect();
+        let created_at = self
+            .app
+            .state()
+            .load_session(&name)
+            .map(|saved| saved.created_at)
+            .unwrap_or(now);
         let state = crate::state::SessionState {
             name,
-            created_at: now,
+            created_at,
             last_attached: now,
-            windows: vec![window_state],
+            windows,
+            active_window: session.active_window_index(),
         };
         self.app.state_mut().save_session(state)
     }
@@ -335,17 +444,211 @@ impl TuiApp {
         Ok(())
     }
 
+    fn paste_to_pty(&mut self, text: &str) -> Result<()> {
+        if self.copy_mode.is_some() {
+            return Ok(());
+        }
+        let bracketed = self
+            .active_pane_mut()
+            .is_some_and(|pane| pane.emulator.bracketed_paste_enabled());
+        if bracketed {
+            self.write_to_pty(b"\x1b[200~")?;
+            self.write_to_pty(text.as_bytes())?;
+            self.write_to_pty(b"\x1b[201~")
+        } else {
+            self.write_to_pty(text.as_bytes())
+        }
+    }
+
+    fn report_focus(&mut self, focused: bool) -> Result<()> {
+        let report = self
+            .active_pane_mut()
+            .is_some_and(|pane| pane.emulator.focus_reporting_enabled());
+        if report {
+            self.write_to_pty(if focused { b"\x1b[I" } else { b"\x1b[O" })?;
+        }
+        Ok(())
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> Result<()> {
+        let shift = event
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::SHIFT);
+        let hit = self
+            .pane_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(Position::new(event.column, event.row)))
+            .map(|(id, rect)| (*id, *rect));
+
+        if self.copy_mode.is_some() {
+            if let Some((id, rect)) = hit {
+                let row = event.row.saturating_sub(rect.y) as usize;
+                let col = event.column.saturating_sub(rect.x) as usize;
+                if self.active_pane_id() != Some(id) {
+                    self.window_mut().set_active_pane(id);
+                }
+                let visible_start = self
+                    .panes
+                    .get(&id)
+                    .zip(self.copy_mode.as_ref())
+                    .map(|(pane, mode)| {
+                        pane.emulator.total_lines().saturating_sub(
+                            mode.offset
+                                .saturating_add(pane.emulator.size().rows as usize),
+                        )
+                    })
+                    .unwrap_or(0);
+                if let Some(mode) = self.copy_mode.as_mut() {
+                    match event.kind {
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            mode.selection_anchor = Some((visible_start + row, col));
+                            mode.cursor_row = visible_start + row;
+                            mode.cursor_col = col;
+                        }
+                        MouseEventKind::Drag(MouseButton::Left) => {
+                            mode.cursor_row = visible_start + row;
+                            mode.cursor_col = col;
+                        }
+                        MouseEventKind::ScrollUp => {
+                            mode.cursor_row = mode.cursor_row.saturating_sub(3)
+                        }
+                        MouseEventKind::ScrollDown => {
+                            mode.cursor_row = mode.cursor_row.saturating_add(3)
+                        }
+                        _ => {}
+                    }
+                }
+                self.update_copy_viewport();
+            }
+            return Ok(());
+        }
+
+        if shift {
+            if let Some((id, rect)) = hit {
+                if matches!(event.kind, MouseEventKind::Down(MouseButton::Left)) {
+                    self.window_mut().set_active_pane(id);
+                    if let Some(pane) = self.panes.get(&id) {
+                        let mut mode = CopyMode::new(&pane.emulator);
+                        mode.cursor_row = pane
+                            .emulator
+                            .total_lines()
+                            .saturating_sub(pane.emulator.size().rows as usize)
+                            + event.row.saturating_sub(rect.y) as usize;
+                        mode.cursor_col = event.column.saturating_sub(rect.x) as usize;
+                        mode.selection_anchor = Some((mode.cursor_row, mode.cursor_col));
+                        self.copy_mode = Some(mode);
+                    }
+                } else if matches!(
+                    event.kind,
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                ) {
+                    self.copy_mode = self
+                        .panes
+                        .get(&id)
+                        .map(|pane| CopyMode::new(&pane.emulator));
+                    if let Some(mode) = self.copy_mode.as_mut() {
+                        mode.cursor_row = if matches!(event.kind, MouseEventKind::ScrollUp) {
+                            mode.cursor_row.saturating_sub(3)
+                        } else {
+                            mode.cursor_row.saturating_add(3)
+                        };
+                    }
+                    self.update_copy_viewport();
+                }
+            }
+            return Ok(());
+        }
+
+        let Some((id, rect)) = hit else {
+            return Ok(());
+        };
+        if matches!(event.kind, MouseEventKind::Down(MouseButton::Left)) {
+            self.window_mut().set_active_pane(id);
+        }
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return Ok(());
+        };
+        if matches!(event.kind, MouseEventKind::Drag(_) | MouseEventKind::Moved)
+            && !pane.emulator.mouse_motion_reporting_enabled()
+        {
+            return Ok(());
+        }
+        if !pane.emulator.mouse_reporting_enabled() || !pane.emulator.sgr_mouse_enabled() {
+            if matches!(
+                event.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            ) {
+                let mut mode = CopyMode::new(&pane.emulator);
+                mode.cursor_row = if matches!(event.kind, MouseEventKind::ScrollUp) {
+                    mode.cursor_row.saturating_sub(3)
+                } else {
+                    mode.cursor_row.saturating_add(3)
+                };
+                self.copy_mode = Some(mode);
+                self.update_copy_viewport();
+            }
+            return Ok(());
+        }
+
+        let (button, release) = match event.kind {
+            MouseEventKind::Down(MouseButton::Left) => (0u8, false),
+            MouseEventKind::Down(MouseButton::Middle) => (1, false),
+            MouseEventKind::Down(MouseButton::Right) => (2, false),
+            MouseEventKind::Up(MouseButton::Left) => (0, true),
+            MouseEventKind::Up(MouseButton::Middle) => (1, true),
+            MouseEventKind::Up(MouseButton::Right) => (2, true),
+            MouseEventKind::Drag(MouseButton::Left) => (32, false),
+            MouseEventKind::Drag(MouseButton::Middle) => (33, false),
+            MouseEventKind::Drag(MouseButton::Right) => (34, false),
+            MouseEventKind::Moved => (35, false),
+            MouseEventKind::ScrollUp => (64, false),
+            MouseEventKind::ScrollDown => (65, false),
+            MouseEventKind::ScrollLeft => (66, false),
+            MouseEventKind::ScrollRight => (67, false),
+        };
+        let mut button = button;
+        if event
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::SHIFT)
+        {
+            button |= 4;
+        }
+        if event
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::ALT)
+        {
+            button |= 8;
+        }
+        if event
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL)
+        {
+            button |= 16;
+        }
+        let x = event.column.saturating_sub(rect.x) as usize + 1;
+        let y = event.row.saturating_sub(rect.y) as usize + 1;
+        let suffix = if release { 'm' } else { 'M' };
+        pane.backend
+            .write(format!("\x1b[<{button};{x};{y}{suffix}").as_bytes())
+    }
+
     /// Resize every pane to the rect the current layout tree assigns it.
     fn resize_panes(&mut self, term_area: Rect) {
-        let rects = layout_rects(self.window().layout(), term_area);
+        let rects = self
+            .zoomed_pane
+            .filter(|id| self.window().get_pane(*id).is_some())
+            .map(|id| vec![(id, term_area)])
+            .unwrap_or_else(|| layout_rects(self.window().layout(), term_area));
         let pane_count = self.window().pane_count();
         for (id, rect) in rects {
             let size = pane_inner_size(rect, pane_count);
-            if let Some(pane) = self.panes.get_mut(&id) {
-                if pane.emulator.size() != size && size.cols > 0 && size.rows > 0 {
-                    pane.emulator.resize(size);
-                    let _ = pane.backend.resize(size.rows, size.cols);
-                }
+            if let Some(pane) = self.panes.get_mut(&id)
+                && pane.emulator.size() != size
+                && size.cols > 0
+                && size.rows > 0
+            {
+                pane.emulator.resize(size);
+                let _ = pane.backend.resize(size.rows, size.cols);
             }
         }
     }
@@ -379,26 +682,34 @@ impl TuiApp {
         // borrow of `self.panes`) never overlaps the write pass (exclusive
         // borrow of `self.window_mut()`).
         let mut title_updates: Vec<(PaneId, String)> = Vec::new();
-        for (id, pane) in self.panes.iter() {
-            let mut title = pane.emulator.title().to_string();
-            // Serial panes in hex-dump mode get a visible marker in the
-            // title bar, since the raw device stream isn't self-describing
-            // the way an SSH/shell prompt is.
-            if let PaneBackend::Serial { conn } = &pane.backend {
-                if conn.hex_mode() {
-                    title = format!("[HEX] {title}");
+        if let Some(session) = self.app.sessions().active() {
+            for window in session.windows() {
+                for id in window.pane_ids() {
+                    let Some(pane) = self.panes.get(&id) else {
+                        continue;
+                    };
+                    let mut title = pane.emulator.title().to_string();
+                    if let PaneBackend::Serial { conn } = &pane.backend
+                        && conn.hex_mode()
+                    {
+                        title = format!("[HEX] {title}");
+                    }
+                    if window
+                        .get_pane(id)
+                        .is_some_and(|model| model.title() != title)
+                    {
+                        title_updates.push((id, title));
+                    }
                 }
-            }
-            let needs_update = self
-                .window()
-                .get_pane(*id)
-                .is_some_and(|p| p.title() != title);
-            if needs_update {
-                title_updates.push((*id, title));
             }
         }
         for (id, title) in title_updates {
-            if let Some(model_pane) = self.window_mut().get_pane_mut(id) {
+            if let Some(session) = self.app.sessions_mut().active_mut()
+                && let Some(model_pane) = session
+                    .windows_mut()
+                    .iter_mut()
+                    .find_map(|window| window.get_pane_mut(id))
+            {
                 model_pane.set_title(title);
             }
         }
@@ -409,16 +720,24 @@ impl TuiApp {
             pane.backend.disconnect();
         }
         self.panes.remove(&id);
-        self.window_mut().remove_pane(id);
-        if self.window().pane_count() == 0 {
+        let empty_window = self.app.sessions().active().and_then(|session| {
+            session
+                .windows()
+                .iter()
+                .position(|window| window.get_pane(id).is_some())
+        });
+        let Some(index) = empty_window else {
+            return;
+        };
+        let session = self
+            .app
+            .sessions_mut()
+            .active_mut()
+            .expect("TuiApp's own session is always active");
+        session.windows_mut()[index].remove_pane(id);
+        if session.windows()[index].pane_count() == 0 && session.remove_window(index).is_none() {
             self.should_quit = true;
-            // Every pane exited on its own (as opposed to a clean quit-key
-            // shutdown, which `save_session` marks `Detached`) — there is
-            // nothing left to resume, so mark the session `Dead` rather
-            // than `Detached`.
-            if let Some(session) = self.app.sessions_mut().active_mut() {
-                session.set_state(crate::app::session::SessionState::Dead);
-            }
+            session.set_state(crate::app::session::SessionState::Dead);
         }
     }
 
@@ -432,7 +751,10 @@ impl TuiApp {
             .map(|p| p.emulator.size())
             .unwrap_or(TerminalSize { cols: 80, rows: 24 });
         if let Some(new_id) = self.window_mut().split_pane(active, direction) {
-            let runtime = spawn_pane_runtime(&self.config, size, None)?;
+            let mut runtime = spawn_pane_runtime(&self.config, size, None)?;
+            runtime
+                .emulator
+                .set_scrollback_limit(self.config.behavior.scrollback_lines as usize);
             self.panes.insert(new_id, runtime);
             self.window_mut().set_active_pane(new_id);
         }
@@ -453,6 +775,65 @@ impl TuiApp {
         self.window_mut().set_active_pane(next);
     }
 
+    fn create_window(&mut self) -> Result<()> {
+        let mut suffix = self
+            .app
+            .sessions()
+            .active()
+            .map(|session| session.window_count() + 1)
+            .unwrap_or(0);
+        let name = loop {
+            let candidate = format!("window-{suffix}");
+            let exists = self
+                .app
+                .sessions()
+                .active()
+                .is_some_and(|session| session.windows().iter().any(|w| w.name() == candidate));
+            if !exists {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        let mut window = Window::new(name);
+        let pane_id = window.create_pane();
+        let size = self
+            .active_pane_mut()
+            .map(|pane| pane.emulator.size())
+            .unwrap_or(TerminalSize { cols: 80, rows: 24 });
+        let mut runtime = spawn_pane_runtime(&self.config, size, None)?;
+        runtime
+            .emulator
+            .set_scrollback_limit(self.config.behavior.scrollback_lines as usize);
+        self.panes.insert(pane_id, runtime);
+        self.app
+            .sessions_mut()
+            .active_mut()
+            .expect("TuiApp's own session is always active")
+            .add_window(window);
+        Ok(())
+    }
+
+    fn close_window(&mut self) {
+        let active_index = self
+            .app
+            .sessions()
+            .active()
+            .map(Session::active_window_index)
+            .unwrap_or(0);
+        let removed = self
+            .app
+            .sessions_mut()
+            .active_mut()
+            .and_then(|session| session.remove_window(active_index));
+        if let Some(window) = removed {
+            for pane_id in window.pane_ids() {
+                if let Some(mut pane) = self.panes.remove(&pane_id) {
+                    pane.backend.disconnect();
+                }
+            }
+        }
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> Result<()> {
         // While the file-browser panel is open, keys are swallowed by the
         // panel first — same "swallow while active" precedent as the
@@ -470,6 +851,31 @@ impl TuiApp {
             };
         }
 
+        if key.modifiers.contains(
+            crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT,
+        ) {
+            match key.code {
+                KeyCode::Char('c' | 'C') if self.copy_mode.is_some() => {
+                    self.copy_selection_to_clipboard();
+                    return Ok(());
+                }
+                KeyCode::Char('v' | 'V') => {
+                    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+                        Ok(text) => self.paste_to_pty(&text)?,
+                        Err(error) => {
+                            self.copy_notice = Some(format!("Clipboard unavailable: {error}"));
+                        }
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+
+        if self.copy_mode.is_some() {
+            return self.handle_copy_mode_key(key);
+        }
+
         // A sequence already in progress (or locked mode) means an
         // unmatched key must be swallowed rather than sent to the PTY —
         // mirrors tmux's "prefix eats the next key" behavior.
@@ -485,6 +891,251 @@ impl TuiApp {
                 }
                 Ok(())
             }
+        }
+    }
+
+    fn handle_copy_mode_key(&mut self, key: KeyEvent) -> Result<()> {
+        if self
+            .copy_mode
+            .as_ref()
+            .is_some_and(|mode| mode.search_input.is_some())
+        {
+            match key.code {
+                KeyCode::Esc => {
+                    if let Some(mode) = self.copy_mode.as_mut() {
+                        mode.search_input = None;
+                    }
+                }
+                KeyCode::Enter => {
+                    let query = self
+                        .copy_mode
+                        .as_mut()
+                        .and_then(|mode| mode.search_input.take())
+                        .unwrap_or_default();
+                    if !query.is_empty() {
+                        self.copy_notice = if self.search_copy_mode(&query, true) {
+                            Some(format!("/{query}"))
+                        } else {
+                            Some("No match".to_string())
+                        };
+                    }
+                    self.update_copy_viewport();
+                }
+                KeyCode::Backspace => {
+                    if let Some(query) = self
+                        .copy_mode
+                        .as_mut()
+                        .and_then(|mode| mode.search_input.as_mut())
+                    {
+                        query.pop();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(query) = self
+                        .copy_mode
+                        .as_mut()
+                        .and_then(|mode| mode.search_input.as_mut())
+                    {
+                        query.push(character);
+                    }
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.copy_mode = None;
+                self.copy_notice = None;
+            }
+            KeyCode::Up | KeyCode::Char('k') => self.move_copy_cursor(-1, 0),
+            KeyCode::Down | KeyCode::Char('j') => self.move_copy_cursor(1, 0),
+            KeyCode::Left | KeyCode::Char('h') => self.move_copy_cursor(0, -1),
+            KeyCode::Right | KeyCode::Char('l') => self.move_copy_cursor(0, 1),
+            KeyCode::PageUp => self.move_copy_cursor(-12, 0),
+            KeyCode::PageDown => self.move_copy_cursor(12, 0),
+            KeyCode::Home => self.move_copy_to_edge(false),
+            KeyCode::End => self.move_copy_to_edge(true),
+            KeyCode::Char('v') => {
+                if let Some(mode) = self.copy_mode.as_mut() {
+                    mode.selection_anchor = if mode.selection_anchor.is_some() {
+                        None
+                    } else {
+                        Some((mode.cursor_row, mode.cursor_col))
+                    };
+                }
+            }
+            KeyCode::Char('y') => self.copy_selection_to_clipboard(),
+            KeyCode::Char('/') => {
+                if let Some(mode) = self.copy_mode.as_mut() {
+                    mode.search_input = Some(String::new());
+                }
+                self.copy_notice = None;
+            }
+            KeyCode::Char('n') => {
+                let query = self
+                    .copy_mode
+                    .as_ref()
+                    .map(|mode| mode.last_search.clone())
+                    .unwrap_or_default();
+                if !query.is_empty() {
+                    self.copy_notice = if self.search_copy_mode(&query, true) {
+                        Some(format!("/{query}"))
+                    } else {
+                        Some("No match".to_string())
+                    };
+                }
+            }
+            _ => {}
+        }
+        self.update_copy_viewport();
+        Ok(())
+    }
+
+    fn move_copy_cursor(&mut self, row_delta: isize, col_delta: isize) {
+        let total_lines = self
+            .active_pane_id()
+            .and_then(|id| self.panes.get(&id))
+            .map(|pane| pane.emulator.total_lines())
+            .unwrap_or(1);
+        let cols = self
+            .active_pane_id()
+            .and_then(|id| self.panes.get(&id))
+            .map(|pane| pane.emulator.size().cols as usize)
+            .unwrap_or(1);
+        let Some(mode) = self.copy_mode.as_mut() else {
+            return;
+        };
+        mode.cursor_row = (mode.cursor_row as isize + row_delta)
+            .clamp(0, total_lines.saturating_sub(1) as isize) as usize;
+        mode.cursor_col = (mode.cursor_col as isize + col_delta)
+            .clamp(0, cols.saturating_sub(1) as isize) as usize;
+    }
+
+    fn move_copy_to_edge(&mut self, bottom: bool) {
+        let total_lines = self
+            .active_pane_id()
+            .and_then(|id| self.panes.get(&id))
+            .map(|pane| pane.emulator.total_lines())
+            .unwrap_or(1);
+        if let Some(mode) = self.copy_mode.as_mut() {
+            mode.cursor_row = if bottom {
+                total_lines.saturating_sub(1)
+            } else {
+                0
+            };
+            mode.cursor_col = 0;
+        }
+    }
+
+    fn update_copy_viewport(&mut self) {
+        let (total_lines, visible_rows) = self
+            .active_pane_id()
+            .and_then(|id| self.panes.get(&id))
+            .map(|pane| {
+                (
+                    pane.emulator.total_lines(),
+                    pane.emulator.size().rows as usize,
+                )
+            })
+            .unwrap_or((1, 1));
+        if let Some(mode) = self.copy_mode.as_mut() {
+            mode.cursor_row = mode.cursor_row.min(total_lines.saturating_sub(1));
+            mode.update_offset(total_lines, visible_rows);
+        }
+    }
+
+    fn search_copy_mode(&mut self, query: &str, forward: bool) -> bool {
+        let Some(id) = self.active_pane_id() else {
+            return false;
+        };
+        let Some(pane) = self.panes.get(&id) else {
+            return false;
+        };
+        let Some(mode) = self.copy_mode.as_ref() else {
+            return false;
+        };
+        let start = if forward {
+            mode.cursor_row.saturating_add(1)
+        } else {
+            mode.cursor_row.saturating_sub(1)
+        };
+        let total = pane.emulator.total_lines();
+        let query = query.to_lowercase();
+        let ranges: Vec<usize> = if forward {
+            (start..total).chain(0..start.min(total)).collect()
+        } else {
+            (0..=start.min(total.saturating_sub(1))).rev().collect()
+        };
+        let found = ranges.into_iter().find_map(|row| {
+            let line = pane.emulator.line(row)?;
+            let column = find_case_insensitive_cell_column(line, &query)?;
+            Some((row, column))
+        });
+        if let Some(mode) = self.copy_mode.as_mut() {
+            mode.last_search = query;
+            if let Some((row, column)) = found {
+                mode.cursor_row = row;
+                mode.cursor_col = column;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn copy_selection_to_clipboard(&mut self) {
+        let Some(id) = self.active_pane_id() else {
+            return;
+        };
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let Some(mode) = self.copy_mode.as_ref() else {
+            return;
+        };
+        let anchor = mode.selection_anchor.unwrap_or((mode.cursor_row, 0));
+        let current = (mode.cursor_row, mode.cursor_col);
+        let (start, end) = if anchor <= current {
+            (anchor, current)
+        } else {
+            (current, anchor)
+        };
+        let mut copied = String::new();
+        for row in start.0..=end.0 {
+            let Some(cells) = pane.emulator.line(row) else {
+                continue;
+            };
+            let first_col = if row == start.0 { start.1 } else { 0 };
+            let last_col = if row == end.0 {
+                end.1.min(cells.len().saturating_sub(1))
+            } else {
+                cells.len().saturating_sub(1)
+            };
+            if first_col <= last_col {
+                copied.extend(
+                    cells[first_col..=last_col]
+                        .iter()
+                        .filter(|cell| cell.width != 0)
+                        .map(|cell| {
+                            if cell.text.is_empty() {
+                                " ".to_string()
+                            } else {
+                                cell.text.clone()
+                            }
+                        }),
+                );
+                while copied.ends_with(' ') {
+                    copied.pop();
+                }
+            }
+            if row != end.0 {
+                copied.push('\n');
+            }
+        }
+        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(copied)) {
+            Ok(()) => self.copy_notice = Some("Copied selection".to_string()),
+            Err(error) => self.copy_notice = Some(format!("Clipboard unavailable: {error}")),
         }
     }
 
@@ -588,9 +1239,7 @@ impl TuiApp {
         Ok(())
     }
 
-    /// Interpret a resolved keybinding action name. Actions not backed by a
-    /// subsystem yet (copy mode, multiple windows, ...) are accepted but
-    /// currently no-ops — see PART 3+/6 of the stub-subsystem plan.
+    /// Interpret a resolved keybinding action name.
     fn dispatch_action(&mut self, action: &str) -> Result<()> {
         match action {
             "split-horizontal" => self.split(SplitDirection::Horizontal),
@@ -603,6 +1252,50 @@ impl TuiApp {
             }
             "focus-next-pane" => {
                 self.focus_next_pane();
+                Ok(())
+            }
+            "next-window" => {
+                if let Some(session) = self.app.sessions_mut().active_mut() {
+                    session.next_window(1);
+                }
+                Ok(())
+            }
+            "prev-window" => {
+                if let Some(session) = self.app.sessions_mut().active_mut() {
+                    session.next_window(-1);
+                }
+                Ok(())
+            }
+            "new-window" => self.create_window(),
+            "expand-pane" => {
+                self.window_mut().adjust_active_split(0.05);
+                Ok(())
+            }
+            "shrink-pane" => {
+                self.window_mut().adjust_active_split(-0.05);
+                Ok(())
+            }
+            "swap-pane-next" => {
+                self.window_mut().swap_active_with_next();
+                Ok(())
+            }
+            "zoom-pane" => {
+                self.zoomed_pane = if self.zoomed_pane == self.active_pane_id() {
+                    None
+                } else {
+                    self.active_pane_id()
+                };
+                Ok(())
+            }
+            "copy-mode" => {
+                self.copy_mode = self
+                    .active_pane_mut()
+                    .map(|pane| CopyMode::new(&pane.emulator));
+                self.copy_notice = None;
+                Ok(())
+            }
+            "close-window" => {
+                self.close_window();
                 Ok(())
             }
             "detach" | "quit" => {
@@ -627,6 +1320,58 @@ impl TuiApp {
             }
             _ => Ok(()),
         }
+    }
+}
+
+fn find_case_insensitive_column(text: &str, query: &str) -> Option<usize> {
+    if query.is_empty() {
+        return None;
+    }
+    let mut folded = String::new();
+    let mut source_columns = Vec::new();
+    for (column, character) in text.chars().enumerate() {
+        let normalized: String = character.to_lowercase().collect();
+        source_columns.extend(std::iter::repeat_n(column, normalized.chars().count()));
+        folded.push_str(&normalized);
+    }
+    let byte_index = folded.find(query)?;
+    let folded_column = folded[..byte_index].chars().count();
+    source_columns.get(folded_column).copied()
+}
+
+fn find_case_insensitive_cell_column(
+    cells: &[crate::app::terminal::Cell],
+    query: &str,
+) -> Option<usize> {
+    let mut text = String::new();
+    let mut source_cells = Vec::new();
+    for (column, cell) in cells.iter().enumerate() {
+        if cell.width == 0 {
+            continue;
+        }
+        let grapheme = if cell.text.is_empty() {
+            " "
+        } else {
+            &cell.text
+        };
+        for character in grapheme.chars() {
+            text.push(character);
+            source_cells.push(column);
+        }
+    }
+    let char_column = find_case_insensitive_column(&text, query)?;
+    source_cells.get(char_column).copied()
+}
+
+#[cfg(test)]
+mod copy_search_tests {
+    use super::find_case_insensitive_column;
+
+    #[test]
+    fn case_insensitive_search_returns_original_character_columns() {
+        assert_eq!(find_case_insensitive_column("ÄBC", "bc"), Some(1));
+        assert_eq!(find_case_insensitive_column("İx", "x"), Some(1));
+        assert_eq!(find_case_insensitive_column("text", "missing"), None);
     }
 }
 
@@ -709,6 +1454,7 @@ fn pane_inner_size(rect: Rect, pane_count: usize) -> TerminalSize {
 struct TerminalGrid<'a> {
     emulator: &'a TerminalEmulator,
     theme: &'a ThemePalette,
+    copy_mode: Option<&'a CopyMode>,
 }
 
 impl<'a> Widget for TerminalGrid<'a> {
@@ -718,7 +1464,16 @@ impl<'a> Widget for TerminalGrid<'a> {
         let (dbr, dbg, dbb) = self.theme.bg_rgb();
         let default_fg = Color::Rgb(dfr, dfg, dfb);
         let default_bg = Color::Rgb(dbr, dbg, dbb);
-        let resolved = resolve_grid(self.emulator, self.theme);
+        let resolved = if self.copy_mode.is_none() {
+            Some(resolve_grid(self.emulator, self.theme))
+        } else {
+            None
+        };
+        let copy_start = self.copy_mode.map(|mode| {
+            self.emulator
+                .total_lines()
+                .saturating_sub(mode.offset.saturating_add(area.height as usize))
+        });
 
         for row in 0..area.height {
             for col in 0..area.width {
@@ -726,15 +1481,66 @@ impl<'a> Widget for TerminalGrid<'a> {
                 let y = area.y + row;
 
                 // Out-of-bounds terminal cells → render as blank with theme background
-                if row >= size.rows || col >= size.cols {
+                if col >= size.cols || (self.copy_mode.is_none() && row >= size.rows) {
                     if let Some(cell) = buf.cell_mut((x, y)) {
                         cell.set_symbol(" ").set_fg(default_fg).set_bg(default_bg);
                     }
                     continue;
                 }
 
-                let idx = row as usize * size.cols as usize + col as usize;
-                let resolved_cell = resolved[idx];
+                let absolute_row = copy_start
+                    .map(|start| start + row as usize)
+                    .unwrap_or(row as usize);
+                let terminal_cell = self
+                    .copy_mode
+                    .and_then(|_| self.emulator.line(absolute_row))
+                    .and_then(|line| line.get(col as usize))
+                    .cloned()
+                    .or_else(|| {
+                        if self.copy_mode.is_none() {
+                            self.emulator.grid().get(row, col).cloned()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_default();
+                let is_cursor = self.copy_mode.is_some_and(|mode| {
+                    mode.cursor_row == absolute_row && mode.cursor_col == col as usize
+                });
+                let mut resolved_cell = resolved.as_ref().map_or_else(
+                    || {
+                        let (dr, dg, db) = self.theme.fg_rgb();
+                        let (br, bg, bb) = self.theme.bg_rgb();
+                        resolve_cell(
+                            &terminal_cell,
+                            is_cursor,
+                            self.theme,
+                            Rgb(dr, dg, db),
+                            Rgb(br, bg, bb),
+                        )
+                    },
+                    |cells| cells[row as usize * size.cols as usize + col as usize].clone(),
+                );
+                if let Some(mode) = self.copy_mode {
+                    let selected = mode.selection_anchor.is_some_and(|anchor| {
+                        let current = (mode.cursor_row, mode.cursor_col);
+                        let (start, end) = if anchor <= current {
+                            (anchor, current)
+                        } else {
+                            (current, anchor)
+                        };
+                        let cell_start = (absolute_row, col as usize);
+                        let cell_end = (
+                            absolute_row,
+                            col as usize + terminal_cell.width.saturating_sub(1) as usize,
+                        );
+                        cell_start <= end && cell_end >= start
+                    });
+                    if selected {
+                        let (r, g, b) = self.theme.ansi_color(4);
+                        resolved_cell.bg = Rgb(r, g, b);
+                    }
+                }
 
                 let mut modifier = Modifier::empty();
                 if resolved_cell.bold {
@@ -756,13 +1562,11 @@ impl<'a> Widget for TerminalGrid<'a> {
                     modifier |= Modifier::CROSSED_OUT;
                 }
 
-                let mut sym_buf = [0u8; 4];
-                let sym = resolved_cell.ch.encode_utf8(&mut sym_buf);
                 let Rgb(fr, fg, fb) = resolved_cell.fg;
                 let Rgb(br, bg, bb) = resolved_cell.bg;
 
                 if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_symbol(sym)
+                    cell.set_symbol(&resolved_cell.text)
                         .set_fg(Color::Rgb(fr, fg, fb))
                         .set_bg(Color::Rgb(br, bg, bb))
                         .set_style(Style::default().add_modifier(modifier));
@@ -782,6 +1586,7 @@ enum StatusMode {
     Waiting,
     /// Locked mode: all keys except the unlock sequence are swallowed.
     Locked,
+    Copy,
 }
 
 /// Responsive status bar widget with 7 breakpoints
@@ -792,6 +1597,7 @@ struct StatusBar<'a> {
     pane_index: usize,
     hostname: &'a str,
     mode: StatusMode,
+    notice: Option<&'a str>,
     pane_title: &'a str,
     git_branch: Option<&'a str>,
 }
@@ -817,6 +1623,10 @@ impl<'a> Widget for StatusBar<'a> {
                 let (r, g, b) = self.theme.ansi_color(1);
                 Color::Rgb(r, g, b)
             }
+            StatusMode::Copy => {
+                let (r, g, b) = self.theme.ansi_color(5);
+                Color::Rgb(r, g, b)
+            }
         };
         let (mfr, mfg, mfb) = self.theme.bg_rgb();
         let mode_fg = Color::Rgb(mfr, mfg, mfb);
@@ -825,6 +1635,7 @@ impl<'a> Widget for StatusBar<'a> {
             StatusMode::Terminal => "TERM",
             StatusMode::Waiting => "WAIT",
             StatusMode::Locked => "LOCK",
+            StatusMode::Copy => self.notice.unwrap_or("COPY"),
         };
 
         let width = area.width as usize;
@@ -1027,16 +1838,68 @@ fn detect_git_branch(dir: &Path) -> Option<String> {
 }
 
 /// Run the TUI terminal
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     config: &Config,
     _command: &Option<String>,
     directory: Option<&Path>,
     session: Option<&str>,
-    restore: bool,
+    instance: Option<&str>,
+    workspace: Option<&str>,
+    pane_name: Option<&str>,
     ssh: Option<SshConfig>,
     serial: Option<SerialConfig>,
 ) -> Result<()> {
     tracing::info!("Starting TUI mode");
+    let mouse_enabled = config.tui.mouse;
+
+    let saved_sessions = crate::state::StateManager::new()?;
+    let restore = resolve_restore_policy(
+        config.multiplexer.restore_sessions,
+        saved_sessions.list_sessions().next().is_some(),
+        ask_restore,
+    )?;
+
+    let service = crate::app::instance_service::CurrentUserInstanceService::for_current_user()?;
+    let records = service.list()?;
+    let instance_name = if let Some(name) = instance {
+        records
+            .iter()
+            .find(|record| {
+                record.name.eq_ignore_ascii_case(name)
+                    && record.state == crate::app::instance_service::InstanceState::Live
+            })
+            .map(|record| record.name.clone())
+            .ok_or_else(|| {
+                CastermError::Session(format!("named instance `{name}` does not exist"))
+            })?
+    } else if let Some(name) = session {
+        if let Some(record) = records.iter().find(|record| {
+            record.name.eq_ignore_ascii_case(name)
+                && record.state == crate::app::instance_service::InstanceState::Live
+        }) {
+            record.name.clone()
+        } else {
+            service.create_with_restore(Some(name), restore)?.name
+        }
+    } else if let Some(record) = records
+        .into_iter()
+        .find(|record| record.state == crate::app::instance_service::InstanceState::Live)
+    {
+        record.name
+    } else {
+        let saved_name = if restore {
+            saved_sessions
+                .list_sessions()
+                .max_by_key(|saved| saved.last_attached)
+                .map(|saved| saved.name.clone())
+        } else {
+            None
+        };
+        service
+            .create_with_restore(saved_name.as_deref(), restore)?
+            .name
+    };
 
     let theme_name =
         crate::config::ThemeCatalog::resolve_theme_name(&config.theme.name, config.theme.mode);
@@ -1045,20 +1908,41 @@ pub fn run(
 
     enable_raw_mode().map_err(|e| CastermError::Tui(e.to_string()))?;
     let mut out = stdout();
-    execute!(out, EnterAlternateScreen).map_err(|e| CastermError::Tui(e.to_string()))?;
+    if mouse_enabled {
+        execute!(
+            out,
+            EnterAlternateScreen,
+            EnableBracketedPaste,
+            EnableFocusChange,
+            EnableMouseCapture
+        )
+        .map_err(|e| CastermError::Tui(e.to_string()))?;
+    } else {
+        execute!(
+            out,
+            EnterAlternateScreen,
+            EnableBracketedPaste,
+            EnableFocusChange
+        )
+        .map_err(|e| CastermError::Tui(e.to_string()))?;
+    }
     let backend = CrosstermBackend::new(out);
     let mut ratatui_term = Terminal::new(backend).map_err(|e| CastermError::Tui(e.to_string()))?;
     ratatui_term
         .hide_cursor()
         .map_err(|e| CastermError::Tui(e.to_string()))?;
 
-    let session_name = session.unwrap_or("main").to_string();
+    let session_name = instance_name.clone();
     let result = run_app(
         &mut ratatui_term,
         config.clone(),
         theme,
         StartupOptions {
             session_name,
+            session_requested: session.is_some(),
+            instance_name: Some(instance_name),
+            workspace,
+            pane_name,
             directory,
             restore,
             ssh,
@@ -1067,13 +1951,112 @@ pub fn run(
     );
 
     disable_raw_mode().map_err(|e| CastermError::Tui(e.to_string()))?;
-    execute!(ratatui_term.backend_mut(), LeaveAlternateScreen)
+    if mouse_enabled {
+        execute!(
+            ratatui_term.backend_mut(),
+            DisableMouseCapture,
+            DisableBracketedPaste,
+            DisableFocusChange,
+            LeaveAlternateScreen
+        )
         .map_err(|e| CastermError::Tui(e.to_string()))?;
+    } else {
+        execute!(
+            ratatui_term.backend_mut(),
+            DisableBracketedPaste,
+            DisableFocusChange,
+            LeaveAlternateScreen
+        )
+        .map_err(|e| CastermError::Tui(e.to_string()))?;
+    }
     ratatui_term
         .show_cursor()
         .map_err(|e| CastermError::Tui(e.to_string()))?;
 
     result
+}
+
+pub fn resolve_restore_policy(
+    policy: crate::config::RestorePolicy,
+    has_saved_sessions: bool,
+    ask: impl FnOnce() -> Result<bool>,
+) -> Result<bool> {
+    if !has_saved_sessions {
+        return Ok(false);
+    }
+    match policy {
+        crate::config::RestorePolicy::Always => Ok(true),
+        crate::config::RestorePolicy::None => Ok(false),
+        crate::config::RestorePolicy::Ask => ask(),
+    }
+}
+
+pub fn ask_restore() -> Result<bool> {
+    use std::io::{self, IsTerminal, Write};
+
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(CastermError::Tui(
+            "restore policy `ask` requires an interactive terminal".to_string(),
+        ));
+    }
+
+    loop {
+        eprint!("Restore all saved sessions and panes? [yes/no] ");
+        io::stderr()
+            .flush()
+            .map_err(|e| CastermError::Tui(e.to_string()))?;
+        let mut answer = String::new();
+        io::stdin()
+            .read_line(&mut answer)
+            .map_err(|e| CastermError::Tui(e.to_string()))?;
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "yes" | "y" => return Ok(true),
+            "no" | "n" => return Ok(false),
+            _ => eprintln!("Enter yes or no."),
+        }
+    }
+}
+
+#[cfg(test)]
+mod restore_policy_tests {
+    use super::resolve_restore_policy;
+    use crate::config::RestorePolicy;
+
+    #[test]
+    fn always_restores_when_saved_sessions_exist() {
+        let restore = resolve_restore_policy(RestorePolicy::Always, true, || Ok(false))
+            .expect("always policy is resolved");
+
+        assert!(restore);
+    }
+
+    #[test]
+    fn none_never_restores_saved_sessions() {
+        let restore = resolve_restore_policy(RestorePolicy::None, true, || Ok(true))
+            .expect("none policy is resolved");
+
+        assert!(!restore);
+    }
+
+    #[test]
+    fn ask_policy_uses_one_all_or_none_answer() {
+        let restore = resolve_restore_policy(RestorePolicy::Ask, true, || Ok(false))
+            .expect("ask policy is resolved");
+
+        assert!(!restore);
+    }
+
+    #[test]
+    fn empty_state_does_not_prompt() {
+        let restore = resolve_restore_policy(RestorePolicy::Ask, false, || {
+            Err(crate::support::error::CastermError::Tui(
+                "prompt should not run without saved state".to_string(),
+            ))
+        })
+        .expect("empty state never prompts");
+
+        assert!(!restore);
+    }
 }
 
 fn run_app<B: Backend + std::io::Write>(
@@ -1105,6 +2088,7 @@ fn run_app<B: Backend + std::io::Write>(
 
     loop {
         app.drain_pty();
+        app.update_copy_viewport();
 
         if app.should_quit {
             break;
@@ -1207,7 +2191,20 @@ fn run_app<B: Backend + std::io::Write>(
         // touch their PTY/emulator (checked inside resize_panes).
         app.resize_panes(term_area);
 
-        let rects = layout_rects(app.window().layout(), term_area);
+        let rects = app
+            .zoomed_pane
+            .filter(|id| app.window().get_pane(*id).is_some())
+            .map(|id| vec![(id, term_area)])
+            .unwrap_or_else(|| layout_rects(app.window().layout(), term_area));
+        app.pane_rects.clear();
+        for (id, rect) in &rects {
+            let inner = if rects.len() > 1 {
+                ratatui::widgets::Block::bordered().inner(*rect)
+            } else {
+                *rect
+            };
+            app.pane_rects.insert(*id, inner);
+        }
         let active_id = app.active_pane_id();
         let pane_title = active_id
             .and_then(|id| app.panes.get(&id))
@@ -1217,8 +2214,18 @@ fn run_app<B: Backend + std::io::Write>(
         sorted_ids.sort_by_key(|id| id.value());
         let pane_idx = active_id
             .and_then(|id| sorted_ids.iter().position(|&p| p == id))
-            .unwrap_or(0);
-        let mode = if app.keymap.is_locked() {
+            .unwrap_or(0)
+            + 1;
+        let window_index = app
+            .app
+            .sessions()
+            .active()
+            .map(Session::active_window_index)
+            .unwrap_or(0)
+            + 1;
+        let mode = if app.copy_mode.is_some() {
+            StatusMode::Copy
+        } else if app.keymap.is_locked() {
             StatusMode::Locked
         } else if app.keymap.awaiting_input() {
             StatusMode::Waiting
@@ -1255,6 +2262,11 @@ fn run_app<B: Backend + std::io::Write>(
                         TerminalGrid {
                             emulator: &pane.emulator,
                             theme: &app.theme,
+                            copy_mode: if Some(*id) == active_id {
+                                app.copy_mode.as_ref()
+                            } else {
+                                None
+                            },
                         },
                         inner,
                     );
@@ -1265,10 +2277,16 @@ fn run_app<B: Backend + std::io::Write>(
                         StatusBar {
                             theme: &app.theme,
                             session_name: &app.session_name,
-                            window_index: 0,
+                            window_index,
                             pane_index: pane_idx,
                             hostname: &app.hostname,
                             mode,
+                            notice: app.copy_notice.as_deref().or_else(|| {
+                                app.copy_mode
+                                    .as_ref()
+                                    .and_then(|copy| copy.search_input.as_deref())
+                                    .map(|query| if query.is_empty() { "/" } else { query })
+                            }),
                             pane_title: &pane_title,
                             git_branch: branch,
                         },
@@ -1317,6 +2335,10 @@ fn run_app<B: Backend + std::io::Write>(
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     app.handle_key(key)?;
                 }
+                Event::Paste(text) => app.paste_to_pty(&text)?,
+                Event::Mouse(mouse) if app.config.tui.mouse => app.handle_mouse(mouse)?,
+                Event::FocusGained => app.report_focus(true)?,
+                Event::FocusLost => app.report_focus(false)?,
                 // Resize is picked up next iteration via ratatui_term.size()
                 // + resize_panes(), no separate handling needed here.
                 _ => {}
@@ -1331,4 +2353,255 @@ fn run_app<B: Backend + std::io::Write>(
     app.save_session()?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod layout_and_state_tests {
+    use super::{
+        CopyMode, StatusBar, StatusMode, TerminalGrid, detect_git_branch, layout_rects,
+        pane_inner_size, split_rect, truncate, window_from_state, window_to_state,
+    };
+    use crate::app::multiplexer::{SplitDirection, Window};
+    use crate::app::terminal::{Terminal as TerminalEmulator, TerminalSize};
+    use crate::config::ThemePalette;
+    use crate::state::{PaneState, WindowState};
+    use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+    use std::{collections::HashMap, fs};
+
+    #[test]
+    fn split_rect_and_pane_size_preserve_bounded_terminal_geometry() {
+        let area = Rect::new(4, 6, 81, 25);
+        let (left, right) = split_rect(area, SplitDirection::Horizontal, 0.5);
+        assert_eq!(left, Rect::new(4, 6, 41, 25));
+        assert_eq!(right, Rect::new(45, 6, 40, 25));
+        let (top, bottom) = split_rect(area, SplitDirection::Vertical, 0.4);
+        assert_eq!(top, Rect::new(4, 6, 81, 10));
+        assert_eq!(bottom, Rect::new(4, 16, 81, 15));
+        assert_eq!(pane_inner_size(left, 2).cols, 39);
+        assert_eq!(pane_inner_size(left, 2).rows, 23);
+        assert_eq!(pane_inner_size(Rect::new(0, 0, 1, 1), 2).cols, 0);
+        assert_eq!(pane_inner_size(area, 1).cols, 81);
+        assert_eq!(pane_inner_size(area, 1).rows, 25);
+    }
+
+    #[test]
+    fn layout_rects_resolve_empty_single_and_nested_layouts() {
+        let area = Rect::new(0, 0, 100, 40);
+        let mut window = Window::new("main");
+        let first = window.create_pane();
+        assert!(layout_rects(None, area).is_empty());
+        assert_eq!(layout_rects(window.layout(), area), [(first, area)]);
+        let second = window
+            .split_pane(first, SplitDirection::Horizontal)
+            .unwrap();
+        let third = window.split_pane(second, SplitDirection::Vertical).unwrap();
+        let rects = layout_rects(window.layout(), area);
+        assert_eq!(rects.len(), 3);
+        assert_eq!(rects[0], (first, Rect::new(0, 0, 50, 40)));
+        assert_eq!(rects[1], (second, Rect::new(50, 0, 50, 20)));
+        assert_eq!(rects[2], (third, Rect::new(50, 20, 50, 20)));
+    }
+
+    #[test]
+    fn window_state_round_trip_keeps_layout_active_pane_and_directories() {
+        let state = WindowState {
+            name: "restored".into(),
+            index: 3,
+            panes: vec![
+                PaneState {
+                    index: 0,
+                    cwd: Some("/work/one".into()),
+                    command: Some("shell".into()),
+                },
+                PaneState {
+                    index: 1,
+                    cwd: Some("/work/two".into()),
+                    command: None,
+                },
+            ],
+            layout: "V0.25(S0|S1)".into(),
+            active_pane: 1,
+        };
+        let (window, directories) = window_from_state(&state);
+        assert_eq!(window.name(), "restored");
+        assert_eq!(
+            directories,
+            vec![Some("/work/one".into()), Some("/work/two".into())]
+        );
+        assert_eq!(window.pane_ids_sorted().len(), 2);
+        assert_eq!(window.active_pane(), Some(window.pane_ids_sorted()[1]));
+        let saved = window_to_state(&window, &HashMap::new(), 3);
+        assert_eq!(saved.name, "restored");
+        assert_eq!(saved.index, 3);
+        assert_eq!(saved.layout, "V0.25(S0|S1)");
+        assert_eq!(saved.active_pane, 1);
+        assert_eq!(saved.panes.len(), 2);
+        assert!(saved.panes.iter().all(|pane| pane.cwd.is_none()));
+    }
+
+    #[test]
+    fn malformed_window_layout_falls_back_to_one_pane_and_safe_active_index() {
+        let state = WindowState {
+            name: "fallback".into(),
+            index: 0,
+            panes: vec![PaneState {
+                index: 0,
+                cwd: None,
+                command: None,
+            }],
+            layout: "invalid".into(),
+            active_pane: usize::MAX,
+        };
+        let (window, directories) = window_from_state(&state);
+        assert_eq!(window.pane_ids_sorted().len(), 1);
+        assert_eq!(
+            window.active_pane(),
+            window.pane_ids_sorted().first().copied()
+        );
+        assert_eq!(directories, vec![None]);
+    }
+
+    #[test]
+    fn git_branch_detection_handles_ref_detached_and_missing_heads() {
+        let directory = tempfile::tempdir().unwrap();
+        let nested = directory.path().join("nested/child");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(directory.path().join(".git")).unwrap();
+        fs::write(
+            directory.path().join(".git/HEAD"),
+            "ref: refs/heads/topic\n",
+        )
+        .unwrap();
+        assert_eq!(detect_git_branch(&nested).as_deref(), Some(" topic"));
+        fs::write(directory.path().join(".git/HEAD"), "0123456789abcdef\n").unwrap();
+        assert_eq!(detect_git_branch(&nested).as_deref(), Some(" 0123456"));
+        fs::remove_file(directory.path().join(".git/HEAD")).unwrap();
+        assert_eq!(detect_git_branch(&nested), None);
+    }
+
+    #[test]
+    fn truncation_respects_unicode_character_boundaries() {
+        assert_eq!(truncate("terminal", 4), "term");
+        assert_eq!(truncate("éclair", 1), "é");
+        assert_eq!(truncate("short", 100), "short");
+        assert_eq!(truncate("text", 0), "");
+    }
+
+    #[test]
+    fn status_bar_builds_all_seven_responsive_segments_and_mode_badges() {
+        let theme = ThemePalette::default();
+        let status = StatusBar {
+            theme: &theme,
+            session_name: "session-name",
+            window_index: 2,
+            pane_index: 3,
+            hostname: "host",
+            mode: StatusMode::Terminal,
+            notice: None,
+            pane_title: "editor",
+            git_branch: Some("topic"),
+        };
+        assert_eq!(
+            status.build_segments(59, "TERM"),
+            (String::new(), String::new())
+        );
+        assert_eq!(status.build_segments(60, "TERM").0, "session-name");
+        assert_eq!(status.build_segments(80, "TERM").0, "session-name:2");
+        let (medium, _) = status.build_segments(120, "TERM");
+        assert_eq!(medium, "session-name  2:3");
+        let (large, _) = status.build_segments(160, "TERM");
+        assert!(large.contains("editor"));
+        let (xlarge, xlarge_right) = status.build_segments(200, "TERM");
+        assert!(xlarge.contains("editor"));
+        assert!(xlarge_right.starts_with("host  "));
+        let (xxlarge, xxlarge_right) = status.build_segments(240, "TERM");
+        assert!(xxlarge.ends_with("topic"));
+        assert!(xxlarge_right.starts_with("host  "));
+
+        for (mode, label, notice) in [
+            (StatusMode::Terminal, "T", None),
+            (StatusMode::Waiting, "W", None),
+            (StatusMode::Locked, "L", None),
+            (StatusMode::Copy, "S", Some("SELECT")),
+        ] {
+            let area = Rect::new(0, 0, 80, 1);
+            let mut buffer = Buffer::empty(area);
+            StatusBar {
+                theme: &theme,
+                session_name: "session",
+                window_index: 0,
+                pane_index: 0,
+                hostname: "host",
+                mode,
+                notice,
+                pane_title: "",
+                git_branch: None,
+            }
+            .render(area, &mut buffer);
+            assert_eq!(buffer[(1, 0)].symbol(), label);
+        }
+    }
+
+    #[test]
+    fn terminal_grid_renders_visible_cells_copy_selection_and_out_of_bounds_space() {
+        let mut emulator = TerminalEmulator::new(TerminalSize { cols: 2, rows: 1 });
+        emulator.write_char('A');
+        let theme = ThemePalette::default();
+        let area = Rect::new(0, 0, 3, 2);
+        let mut buffer = Buffer::empty(area);
+        TerminalGrid {
+            emulator: &emulator,
+            theme: &theme,
+            copy_mode: None,
+        }
+        .render(area, &mut buffer);
+        assert_eq!(buffer[(0, 0)].symbol(), "A");
+        assert_eq!(buffer[(2, 0)].symbol(), " ");
+        assert_eq!(buffer[(0, 1)].symbol(), " ");
+
+        let copy_mode = CopyMode {
+            cursor_row: 0,
+            cursor_col: 0,
+            selection_anchor: Some((0, 0)),
+            offset: 0,
+            search_input: None,
+            last_search: String::new(),
+        };
+        let mut copy_buffer = Buffer::empty(area);
+        TerminalGrid {
+            emulator: &emulator,
+            theme: &theme,
+            copy_mode: Some(&copy_mode),
+        }
+        .render(area, &mut copy_buffer);
+        assert_eq!(copy_buffer[(0, 0)].symbol(), "A");
+        assert_eq!(copy_buffer[(2, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn copy_mode_scroll_offset_tracks_cursor_and_clamps_small_viewports() {
+        let mut mode = CopyMode {
+            cursor_row: 10,
+            cursor_col: 0,
+            selection_anchor: None,
+            offset: 0,
+            search_input: None,
+            last_search: String::new(),
+        };
+        mode.update_offset(100, 20);
+        assert_eq!(mode.offset, 70);
+
+        mode.cursor_row = 99;
+        mode.offset = 0;
+        mode.update_offset(100, 20);
+        assert_eq!(mode.offset, 0);
+
+        mode.cursor_row = 0;
+        mode.offset = usize::MAX;
+        mode.update_offset(100, 0);
+        assert_eq!(mode.offset, 99);
+
+        mode.update_offset(0, 0);
+        assert_eq!(mode.offset, 0);
+    }
 }

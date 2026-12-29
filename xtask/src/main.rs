@@ -2,7 +2,8 @@
 
 use std::process::{Command, ExitCode};
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::{Shell, generate_to};
 
 #[derive(Parser)]
 #[command(name = "xtask", about = "CASTERM build tasks")]
@@ -83,11 +84,21 @@ fn fmt() -> Result<(), String> {
 }
 
 fn completions(out_dir: &str) -> Result<(), String> {
-    std::fs::create_dir_all(out_dir)
+    let output_dir = std::path::Path::new(out_dir);
+    std::fs::create_dir_all(output_dir)
         .map_err(|e| format!("Failed to create output directory: {}", e))?;
 
-    eprintln!("Generating completions to {}/", out_dir);
-    // TODO: Generate completions using clap_complete
+    for shell in [
+        Shell::Bash,
+        Shell::Elvish,
+        Shell::Fish,
+        Shell::PowerShell,
+        Shell::Zsh,
+    ] {
+        let mut command = Cli::command();
+        generate_to(shell, &mut command, "xtask", output_dir)
+            .map_err(|error| format!("Failed to generate {shell:?} completions: {error}"))?;
+    }
     Ok(())
 }
 
@@ -103,5 +114,27 @@ fn run_command(mut cmd: Command) -> Result<(), String> {
             "Command failed with exit code: {:?}",
             status.code()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completions_generate_all_supported_shell_files() {
+        let directory = tempfile::tempdir().unwrap();
+        completions(directory.path().to_str().unwrap()).unwrap();
+
+        let files = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), 5);
+        for path in files {
+            let content = std::fs::read_to_string(&path).unwrap();
+            assert!(!content.is_empty(), "{}", path.display());
+            assert!(content.contains("completions"), "{}", path.display());
+        }
     }
 }

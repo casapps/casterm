@@ -42,8 +42,9 @@ and plain text for an exact `text/plain` range with positive `q`. JSON wins
 when both JSON and plain text are explicitly accepted. Wildcards and media
 type substrings do not select a representation. The JSON body is the same
 document returned by the paired `/api/v1/server/...` route. `/server/healthz`
-and its `/healthz` alias use the same negotiation and health data as
-`/api/v1/server/healthz`; `/api/healthz` is the API alias. `/instances` returns
+uses the same negotiation and health data as `/api/v1/server/healthz`.
+`/healthz` is an optional alias mounted only when `healthz.root.enabled` is
+true; `/api/healthz` is always available as the API alias. `/instances` returns
 the same instance data as `GET /api/v1/instances` for explicit JSON requests.
 `/terminal/{name}` has no JSON document pair and returns `406 NOT_ACCEPTABLE`
 for an explicit JSON request.
@@ -75,7 +76,7 @@ services return `503`.
 | `GET` | `/server/terms` | Public terms page |
 | `GET` | `/server/dpo` | Public data-protection contact page |
 | `GET` | `/server/healthz` | Public health page |
-| `GET` | `/healthz` | Root alias for the public health page |
+| `GET` | `/healthz` | Optional root alias when `healthz.root.enabled` is true |
 | `GET` | `/server/auth/login` | Login form and CSRF challenge |
 | `POST` | `/server/auth/login` | URL-encoded `token`, `csrf_token`; valid login redirects to `/instances` |
 | `POST` | `/server/auth/logout` | URL-encoded `csrf_token`; expires the session cookie and redirects to login |

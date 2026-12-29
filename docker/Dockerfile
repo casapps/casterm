@@ -32,17 +32,19 @@ ARG PROJECT_NAME
 
 ENV PROJECT_NAME=${PROJECT_NAME}
 
-RUN apk add --no-cache ca-certificates tini
+RUN apk add --no-cache git curl bash tini tzdata ca-certificates
 
 COPY --from=builder "/usr/local/bin/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}"
 COPY docker/rootfs/ /
 
 RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
-STOPSIGNAL SIGTERM
+STOPSIGNAL SIGRTMIN+3
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD pgrep -x "${PROJECT_NAME}" || exit 1
+EXPOSE 80
+
+HEALTHCHECK --start-period=10m --interval=5m --timeout=15s --retries=3 \
+    CMD /usr/local/bin/$PROJECT_NAME --server system --status
 
 ENTRYPOINT ["tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh"]
-CMD ["/bin/sh", "-c", "exec \"/usr/local/bin/$PROJECT_NAME\" --ui cli"]
+CMD ["/bin/sh", "-c", "exec \"/usr/local/bin/$PROJECT_NAME\" --server system"]

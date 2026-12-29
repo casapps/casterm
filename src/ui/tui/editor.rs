@@ -142,3 +142,85 @@ impl<'a> Widget for EditorPanel<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    #[test]
+    fn renders_header_text_and_default_hints_inside_offset_area() {
+        let mut state = EditorState::load("notes.txt".into()).unwrap();
+        for ch in "hello".chars() {
+            state.insert_char(ch);
+        }
+        let theme = ThemePalette::default();
+        let area = Rect::new(2, 3, 14, 4);
+        let mut buffer = Buffer::empty(area);
+
+        EditorPanel {
+            state: &state,
+            theme: &theme,
+            status: None,
+        }
+        .render(area, &mut buffer);
+
+        let header = (area.x..area.x + area.width)
+            .map(|x| buffer.cell((x, area.y)).unwrap().symbol())
+            .collect::<String>();
+        let text = (area.x..area.x + area.width)
+            .map(|x| buffer.cell((x, area.y + 1)).unwrap().symbol())
+            .collect::<String>();
+        let hint = (area.x..area.x + area.width)
+            .map(|x| buffer.cell((x, area.y + area.height - 1)).unwrap().symbol())
+            .collect::<String>();
+
+        assert!(header.starts_with("notes.txt [Mod"));
+        assert!(text.starts_with("hello"));
+        assert_eq!(hint, "^S Save  ^X Ex");
+    }
+
+    #[test]
+    fn transient_status_replaces_hints_and_cursor_scrolls_text() {
+        let mut state = EditorState::load("log.txt".into()).unwrap();
+        for ch in "first\nsecond\nthird".chars() {
+            state.insert_char(ch);
+        }
+        let theme = ThemePalette::default();
+        let area = Rect::new(0, 0, 12, 3);
+        let mut buffer = Buffer::empty(area);
+
+        EditorPanel {
+            state: &state,
+            theme: &theme,
+            status: Some("Saved"),
+        }
+        .render(area, &mut buffer);
+
+        let visible_text = (0..area.width)
+            .map(|x| buffer.cell((x, 1)).unwrap().symbol())
+            .collect::<String>();
+        let status = (0..area.width)
+            .map(|x| buffer.cell((x, 2)).unwrap().symbol())
+            .collect::<String>();
+        assert!(visible_text.starts_with("third"));
+        assert!(status.starts_with("Saved"));
+    }
+
+    #[test]
+    fn zero_sized_area_is_a_noop() {
+        let state = EditorState::load("empty.txt".into()).unwrap();
+        let theme = ThemePalette::default();
+        let area = Rect::new(0, 0, 0, 0);
+        let mut buffer = Buffer::empty(area);
+
+        EditorPanel {
+            state: &state,
+            theme: &theme,
+            status: None,
+        }
+        .render(area, &mut buffer);
+
+        assert!(buffer.content.is_empty());
+    }
+}

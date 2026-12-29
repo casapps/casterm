@@ -11,10 +11,12 @@ Download a release for your platform from [GitHub Releases](https://github.com/c
 
 The server persona is opt-in with `--server user` or `--server system`. It
 serves public information and health pages, JSON representations, login and
-instance forms, and a same-origin WebSocket route. The normal startup currently
-has no working system-user provider, so protected instance and terminal
-operations cannot complete. The default listener is local. Put a TLS reverse
-proxy in front before allowing remote access.
+instance forms, and a same-origin WebSocket route. User-scope authentication
+uses the SQLite system-user table; system-scope authentication resolves token
+hashes through the privileged broker. First-run `user.token` creation and
+token enrollment are not implemented, so a fresh installation cannot
+authenticate to protected instance and terminal routes. The default listener
+is local. Put a TLS reverse proxy in front before allowing remote access.
 
 ## Features
 
@@ -22,8 +24,8 @@ proxy in front before allowing remote access.
 - Local shell, SSH, and serial connection startup
 - Session, pane, and built-in theme support
 - Optional browser server with public information pages and mounted
-  authenticated instance routes; the current system-user provider is
-  unavailable, so protected operations do not complete
+  authenticated instance routes; a fresh installation has no generated
+  system-user token yet
 - Linux virtual-console rendering, X11, and Wayland support
 
 ## Documentation

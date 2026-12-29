@@ -23,6 +23,12 @@ impl VteProcessor {
     }
 }
 
+impl Default for VteProcessor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Implements the VTE Perform trait to apply escape sequences to the terminal
 struct Performer<'a> {
     terminal: &'a mut Terminal,
@@ -63,6 +69,20 @@ impl<'a> Perform for Performer<'a> {
                 b"0" | b"2" => {
                     if let Ok(title) = std::str::from_utf8(params[1]) {
                         self.terminal.set_title(title);
+                    }
+                }
+                // OSC 8: open a hyperlink on subsequent cells; an empty URI closes it.
+                b"8" if params.len() >= 3 => {
+                    if params[2].is_empty() {
+                        self.terminal.set_hyperlink(None);
+                    } else if params[2].len() <= 2048 {
+                        if let Ok(target) = std::str::from_utf8(params[2]) {
+                            self.terminal.set_hyperlink(Some(target.to_string()));
+                        } else {
+                            self.terminal.set_hyperlink(None);
+                        }
+                    } else {
+                        self.terminal.set_hyperlink(None);
                     }
                 }
                 _ => {}
@@ -193,6 +213,12 @@ impl<'a> Perform for Performer<'a> {
                                 self.terminal.leave_alt_screen();
                             }
                         }
+                        // Bracketed paste mode
+                        2004 => self.terminal.set_bracketed_paste_enabled(set),
+                        // Focus reporting
+                        1004 => self.terminal.set_focus_reporting_enabled(set),
+                        // Mouse tracking and SGR coordinates
+                        1000 | 1002 | 1003 | 1006 => self.terminal.set_mouse_mode(p, set),
                         _ => {}
                     }
                 }
@@ -252,29 +278,29 @@ impl<'a> Performer<'a> {
                 n @ 100..=107 => attrs.bg = TermColor::Indexed((n - 100 + 8) as u8),
                 // 256-color foreground: 38;5;n
                 38 if i + 2 < params.len() && params[i + 1] == 5 => {
-                    attrs.fg = TermColor::Indexed(params[i + 2] as u8);
+                    attrs.fg = TermColor::Indexed(color_component(params[i + 2]));
                     i += 2;
                 }
                 // 256-color background: 48;5;n
                 48 if i + 2 < params.len() && params[i + 1] == 5 => {
-                    attrs.bg = TermColor::Indexed(params[i + 2] as u8);
+                    attrs.bg = TermColor::Indexed(color_component(params[i + 2]));
                     i += 2;
                 }
                 // 24-bit RGB foreground: 38;2;r;g;b
                 38 if i + 4 < params.len() && params[i + 1] == 2 => {
                     attrs.fg = TermColor::Rgb(
-                        params[i + 2] as u8,
-                        params[i + 3] as u8,
-                        params[i + 4] as u8,
+                        color_component(params[i + 2]),
+                        color_component(params[i + 3]),
+                        color_component(params[i + 4]),
                     );
                     i += 4;
                 }
                 // 24-bit RGB background: 48;2;r;g;b
                 48 if i + 4 < params.len() && params[i + 1] == 2 => {
                     attrs.bg = TermColor::Rgb(
-                        params[i + 2] as u8,
-                        params[i + 3] as u8,
-                        params[i + 4] as u8,
+                        color_component(params[i + 2]),
+                        color_component(params[i + 3]),
+                        color_component(params[i + 4]),
                     );
                     i += 4;
                 }
@@ -285,6 +311,10 @@ impl<'a> Performer<'a> {
 
         self.terminal.set_attrs(attrs);
     }
+}
+
+fn color_component(value: u16) -> u8 {
+    value.min(u8::MAX as u16) as u8
 }
 
 #[cfg(test)]
@@ -328,5 +358,33 @@ mod tests {
         assert_eq!(terminal.grid().get(0, 4).unwrap().char, 'e');
         assert_eq!(terminal.grid().get(0, 5).unwrap().char, '\0');
         assert_eq!(terminal.grid().get(0, 9).unwrap().char, '\0');
+    }
+
+    #[test]
+    fn bracketed_paste_mode_tracks_set_and_reset() {
+        let mut terminal = Terminal::new(TerminalSize::default());
+        let mut vte = VteProcessor::new();
+
+        vte.process(&mut terminal, b"\x1b[?2004h");
+        assert!(terminal.bracketed_paste_enabled());
+
+        vte.process(&mut terminal, b"\x1b[?2004l");
+        assert!(!terminal.bracketed_paste_enabled());
+    }
+
+    #[test]
+    fn extended_color_components_are_saturated_without_wrapping() {
+        let mut terminal = Terminal::new(TerminalSize::default());
+        let mut vte = VteProcessor::new();
+        vte.process(&mut terminal, b"\x1b[38;5;300mX\x1b[48;2;260;2;999mY");
+
+        assert_eq!(
+            terminal.grid().get(0, 0).unwrap().attrs.fg,
+            TermColor::Indexed(255)
+        );
+        assert_eq!(
+            terminal.grid().get(0, 1).unwrap().attrs.bg,
+            TermColor::Rgb(255, 2, 255)
+        );
     }
 }

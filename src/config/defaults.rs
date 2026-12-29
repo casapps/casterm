@@ -31,10 +31,10 @@ pub fn detect_shell() -> Option<PathBuf> {
         }
 
         // Check passwd entry
-        if let Some(shell) = passwd_shell() {
-            if shell.exists() {
-                return Some(shell);
-            }
+        if let Some(shell) = passwd_shell()
+            && shell.exists()
+        {
+            return Some(shell);
         }
 
         // Fallback list

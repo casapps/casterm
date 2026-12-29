@@ -1,0 +1,61 @@
+.page-home .site-main {
+  padding-top: clamp(2rem, 7vw, 5rem);
+}
+
+.page-home .section-card:first-of-type {
+  border-color: var(--accent);
+}
+
+.page-login .section-card {
+  width: min(100%, 34rem);
+  margin-inline: auto;
+}
+
+.page-login .section-card input {
+  display: block;
+}
+
+.page-health .section-card {
+  max-width: 54rem;
+}
+
+@media (max-width: 40rem) {
+  .site-header {
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+  }
+
+  .nav-links {
+    gap: 0;
+  }
+
+  .site-header-actions {
+    gap: 0;
+  }
+
+  .nav-link,
+  .preferences-link,
+  .site-header-actions button {
+    padding-inline: 0.45rem;
+  }
+
+  .site-main {
+    width: min(100% - 1rem, 68rem);
+  }
+
+  .site-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .info-list div {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border: currentColor;
+  }
+}

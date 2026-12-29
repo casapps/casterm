@@ -15,11 +15,15 @@
   Makefile release paths build separate GUI artifacts. GUI startup still
   searches host font paths instead of embedding the required font catalog.
 - Implement the gated `/debug/*` observability endpoints and operator-token
-  authentication for them. Add the default PID file and graceful signal-driven
-  shutdown for the server persona.
-- Implement `--service` install, enable, start, status, stop, and uninstall
-  behavior for supported init systems, and update the CLI/help/installation
-  docs from the real lifecycle.
+  authentication for them. Add the default PID file and complete the
+  signal-driven server startup and shutdown sequence.
+- Complete `--status` with the Unix PID and Windows Service Control Manager
+  informational lines and the persisted update result. The read-only
+  `server.status` request, healthy-only success exit, CLI help, and Docker
+  healthcheck wiring are implemented. Implement `--service` values `start`,
+  `restart`, `stop`, `reload`, `--install`, `--uninstall`, `--disable`, and
+  `--help` for supported init systems, and update installation docs from the
+  real lifecycle.
 - Implement durable maintenance recovery from AI.md: persist each open episode
   atomically with private permissions and fsync ordering; resume it after
   startup; make the audit exit event idempotent; record the notification
@@ -39,10 +43,10 @@
   inventories and compare RouteRegistry, PageRegistry, OpenAPI, and conditional
   mounts.
 - Implement the remaining server template routes from AI.md: the security
-  contact form, Swagger and GraphiQL pages, API discovery/root/Swagger/
-  GraphQL/MCP routes, and guest preference pages and API/sync routes. Metrics
-  endpoints and aliases, API discovery aliases, and versioned health text are
-  mounted and documented. The `/healthz` alias is already conditional on
+  contact form, Swagger and GraphiQL pages, Swagger/GraphQL/MCP API routes,
+  and guest preference pages and API/sync routes. API discovery/root and
+  compatibility aliases, metrics endpoints and aliases, and versioned health
+  text are mounted and documented. The `/healthz` alias is conditional on
   `healthz.root.enabled`.
 - Complete the server configuration surface beyond the current `server` and
   `db` fields: validation and precedence, init-only environment seeding,
@@ -91,10 +95,9 @@
   attribution and license drift gates against the generated output.
 - Run and resolve each applicable provider workflow after the current source
   and governance changes are integrated.
-- Complete the FreeBSD build path. The Rust image compiles the Rust target
-  but cannot compile the vendored AWS-LC C backend or link FreeBSD base
-  libraries; the available Incus host has `/dev/kvm` but no QEMU executable,
-  so the required FreeBSD guest build and runtime check could not start.
-  Provide the supported target sysroot/cross compiler or QEMU/KVM guest runner,
-  then build and inspect the artifact against AI.md's FreeBSD dependency
-  allowlist.
+- Run the FreeBSD release binary on a FreeBSD guest and verify startup,
+  `--status`, and the required service behavior. The Docker toolchain now
+  cross-compiles the release target with AWS-LC assembly disabled, and
+  `llvm23-objdump -p` confirms that it depends only on AI.md's four permitted
+  FreeBSD base libraries. The available Incus host has `/dev/kvm` but no QEMU
+  executable, so the FreeBSD guest runtime checks remain outstanding.

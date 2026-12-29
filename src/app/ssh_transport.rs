@@ -5,13 +5,13 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::thread;
 
 use russh::keys::agent::client::AgentClient;
-use russh::keys::{load_secret_key, PrivateKeyWithHashAlg, PublicKey};
-use russh::{client, ChannelMsg, Disconnect};
+use russh::keys::{PrivateKeyWithHashAlg, PublicKey, load_secret_key};
+use russh::{ChannelMsg, Disconnect, client};
 
 use super::ssh::{AuthMethod, SshConfig};
 use crate::support::error::{CastermError, Result};
@@ -243,9 +243,16 @@ async fn authenticate_with_agent(
     handle: &mut client::Handle<SshClientHandler>,
     username: &str,
 ) -> Result<bool> {
+    #[cfg(unix)]
     let mut agent = AgentClient::connect_env()
         .await
         .map_err(|e| CastermError::Ssh(format!("failed to connect to ssh-agent: {e}")))?;
+    #[cfg(windows)]
+    let mut agent = AgentClient::connect_named_pipe(
+        std::env::var_os("SSH_AUTH_SOCK").unwrap_or_else(|| r"\\.\pipe\openssh-ssh-agent".into()),
+    )
+    .await
+    .map_err(|e| CastermError::Ssh(format!("failed to connect to ssh-agent: {e}")))?;
     let identities = agent
         .request_identities()
         .await
@@ -265,10 +272,9 @@ async fn authenticate_with_agent(
                 &mut agent,
             )
             .await
+            && res.success()
         {
-            if res.success() {
-                return Ok(true);
-            }
+            return Ok(true);
         }
     }
     Ok(false)

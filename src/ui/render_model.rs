@@ -8,7 +8,9 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::app::terminal::{CursorStyle, TermColor, Terminal as TerminalEmulator};
+#[cfg(feature = "gui")]
+use crate::app::terminal::CursorStyle;
+use crate::app::terminal::{TermColor, Terminal as TerminalEmulator};
 use crate::config::ThemePalette;
 
 /// 24-bit RGB color, already resolved from a `TermColor` + theme palette.
@@ -19,9 +21,11 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 /// character to draw plus final (post reverse-video/cursor-swap) colors and
 /// attribute flags. Renderer-agnostic — `ui::tui` maps this to a ratatui
 /// `Style`, `ui::gui` maps it to vertex colors for a textured quad.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ResolvedCell {
-    pub ch: char,
+    pub text: String,
+    #[cfg(feature = "gui")]
+    pub width: u8,
     pub fg: Rgb,
     pub bg: Rgb,
     pub bold: bool,
@@ -33,6 +37,7 @@ pub struct ResolvedCell {
     /// True for the single cell currently under the (visible) cursor.
     /// `ui::gui` uses this to shape the cursor quad per `CursorStyle`
     /// instead of always filling the whole cell.
+    #[cfg(feature = "gui")]
     pub is_cursor: bool,
 }
 
@@ -86,6 +91,7 @@ fn xterm_256_rgb(index: u8) -> (u8, u8, u8) {
 /// set at runtime via DECSCUSR (CSI `q`). GUI-only consumer: `ui::gui`
 /// varies the cursor quad's geometry per style; `ui::tui` has no partial-
 /// cell drawing primitive and always renders a full-cell swap.
+#[cfg(feature = "gui")]
 pub fn cursor_style(term: &TerminalEmulator) -> CursorStyle {
     term.cursor_style()
 }
@@ -108,36 +114,50 @@ pub fn resolve_grid(emulator: &TerminalEmulator, theme: &ThemePalette) -> Vec<Re
         for col in 0..size.cols {
             let cell = grid.get(row, col).cloned().unwrap_or_default();
             let is_cursor = cursor.row == row && cursor.col == col && emulator.cursor_visible();
-
-            let mut fg = resolve_color(cell.attrs.fg, true, theme, default_fg, default_bg);
-            let mut bg = resolve_color(cell.attrs.bg, false, theme, default_fg, default_bg);
-
-            // Reverse video attribute swaps fg/bg.
-            if cell.attrs.reverse {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            // Cursor: invert the cell colors.
-            if is_cursor {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-
-            let display_char = if cell.char == '\0' { ' ' } else { cell.char };
-
-            out.push(ResolvedCell {
-                ch: display_char,
-                fg,
-                bg,
-                bold: cell.attrs.bold,
-                italic: cell.attrs.italic,
-                underline: cell.attrs.underline,
-                blink: cell.attrs.blink,
-                hidden: cell.attrs.hidden,
-                strikethrough: cell.attrs.strikethrough,
-                is_cursor,
-            });
+            out.push(resolve_cell(
+                &cell, is_cursor, theme, default_fg, default_bg,
+            ));
         }
     }
     out
+}
+
+pub fn resolve_cell(
+    cell: &crate::app::terminal::Cell,
+    is_cursor: bool,
+    theme: &ThemePalette,
+    default_fg: Rgb,
+    default_bg: Rgb,
+) -> ResolvedCell {
+    let mut fg = resolve_color(cell.attrs.fg, true, theme, default_fg, default_bg);
+    let mut bg = resolve_color(cell.attrs.bg, false, theme, default_fg, default_bg);
+    if cell.attrs.reverse {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if is_cursor {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    ResolvedCell {
+        text: if cell.width == 0 {
+            String::new()
+        } else if cell.text.is_empty() {
+            " ".to_string()
+        } else {
+            cell.text.clone()
+        },
+        #[cfg(feature = "gui")]
+        width: cell.width,
+        fg,
+        bg,
+        bold: cell.attrs.bold,
+        italic: cell.attrs.italic,
+        underline: cell.attrs.underline || cell.hyperlink.is_some(),
+        blink: cell.attrs.blink,
+        hidden: cell.attrs.hidden,
+        strikethrough: cell.attrs.strikethrough,
+        #[cfg(feature = "gui")]
+        is_cursor,
+    }
 }
 
 /// Encode a crossterm-shaped `KeyEvent` to the byte sequence sent over the
@@ -285,7 +305,7 @@ mod tests {
         let term = TerminalEmulator::new(TerminalSize { cols: 2, rows: 1 });
         let theme = ThemePalette::default();
         let cells = resolve_grid(&term, &theme);
-        assert_eq!(cells[0].ch, ' ');
+        assert_eq!(cells[0].text, " ");
     }
 
     #[test]

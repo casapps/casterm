@@ -1,40 +1,41 @@
-# CASTERM Production/Human Runtime Compose
-# Usage: docker compose -f docker/docker-compose.yml up
+# Human-only production deployment. Copy this file to a persistent deployment
+# directory before starting it so config and data survive image replacement.
+name: casterm
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
 
 services:
   casterm:
     image: ghcr.io/casapps/casterm:latest
-    restart: unless-stopped
+    container_name: casterm-app
+    hostname: casterm
+    pull_policy: always
+    restart: always
+    logging: *default-logging
     environment:
-      - TERM=xterm-256color
-    stdin_open: true
-    tty: true
-
-  # X11 GUI session (human-only)
-  gui-x11:
-    image: ghcr.io/casapps/casterm:latest
-    environment:
-      - DISPLAY
-      - XAUTHORITY=/tmp/.docker.xauth
+      PORT: 80
+      CONFIG_DIR: /config/casterm
+      HOME: /data/home
+      TZ: America/New_York
     volumes:
-      - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      - ${XAUTHORITY:-~/.Xauthority}:/tmp/.docker.xauth:ro
-    devices:
-      - /dev/dri
-    stdin_open: true
-    tty: true
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      - "172.17.0.1:64580:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/casterm", "--server", "system", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - casterm
 
-  # Wayland GUI session (human-only)
-  gui-wayland:
-    image: ghcr.io/casapps/casterm:latest
-    environment:
-      - WAYLAND_DISPLAY
-      - XDG_RUNTIME_DIR=/tmp/xdg
-      - QT_QPA_PLATFORM=wayland
-      - GDK_BACKEND=wayland
-    volumes:
-      - ${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:/tmp/xdg/${WAYLAND_DISPLAY:-wayland-0}
-    devices:
-      - /dev/dri
-    stdin_open: true
-    tty: true
+networks:
+  casterm:
+    name: casterm
+    external: false

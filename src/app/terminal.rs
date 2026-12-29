@@ -53,15 +53,38 @@ pub struct CellAttrs {
 }
 
 /// A single terminal cell
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     pub char: char,
+    pub text: String,
+    pub width: u8,
     pub attrs: CellAttrs,
+    pub hyperlink: Option<String>,
+}
+
+impl Default for Cell {
+    fn default() -> Self {
+        Self {
+            char: '\0',
+            text: String::new(),
+            width: 1,
+            attrs: CellAttrs::default(),
+            hyperlink: None,
+        }
+    }
 }
 
 impl Cell {
     pub fn with_attrs(char: char, attrs: CellAttrs) -> Self {
-        Self { char, attrs }
+        Self {
+            char,
+            text: char.to_string(),
+            width: unicode_width::UnicodeWidthChar::width(char)
+                .unwrap_or(1)
+                .max(1) as u8,
+            attrs,
+            hyperlink: None,
+        }
     }
 }
 
@@ -73,6 +96,10 @@ pub struct Grid {
 
 impl Grid {
     pub fn new(size: TerminalSize) -> Self {
+        let size = TerminalSize {
+            cols: size.cols.max(1),
+            rows: size.rows.max(1),
+        };
         let capacity = size.cols as usize * size.rows as usize;
         Self {
             cells: vec![Cell::default(); capacity],
@@ -85,8 +112,30 @@ impl Grid {
     }
 
     pub fn resize(&mut self, new_size: TerminalSize) {
+        let new_size = TerminalSize {
+            cols: new_size.cols.max(1),
+            rows: new_size.rows.max(1),
+        };
+        let old_size = self.size;
+        let old_cells = std::mem::take(&mut self.cells);
         let capacity = new_size.cols as usize * new_size.rows as usize;
-        self.cells.resize(capacity, Cell::default());
+        let mut cells = vec![Cell::default(); capacity];
+        for row in 0..old_size.rows.min(new_size.rows) {
+            for col in 0..old_size.cols.min(new_size.cols) {
+                let old_index = row as usize * old_size.cols as usize + col as usize;
+                let new_index = row as usize * new_size.cols as usize + col as usize;
+                if let (Some(source), Some(target)) =
+                    (old_cells.get(old_index), cells.get_mut(new_index))
+                {
+                    target.clone_from(source);
+                }
+            }
+            normalize_cell_row(
+                &mut cells[row as usize * new_size.cols as usize
+                    ..(row as usize + 1) * new_size.cols as usize],
+            );
+        }
+        self.cells = cells;
         self.size = new_size;
     }
 
@@ -97,6 +146,14 @@ impl Grid {
         } else {
             None
         }
+    }
+
+    pub fn row(&self, row: u16) -> Option<&[Cell]> {
+        if row >= self.size.rows {
+            return None;
+        }
+        let start = row as usize * self.size.cols as usize;
+        self.cells.get(start..start + self.size.cols as usize)
     }
 
     pub fn get_mut(&mut self, row: u16, col: u16) -> Option<&mut Cell> {
@@ -133,13 +190,34 @@ impl Grid {
         let n = n.min(self.size.rows) as usize;
         let row_size = self.size.cols as usize;
 
-        // Shift cells up
-        self.cells.copy_within(n * row_size.., 0);
+        // Clone complete cells so grapheme and hyperlink metadata move with text.
+        for row in 0..self.size.rows as usize - n {
+            let source = (row + n) * row_size;
+            let target = row * row_size;
+            for col in 0..row_size {
+                self.cells[target + col] = self.cells[source + col].clone();
+            }
+        }
 
         // Clear the bottom n rows
         let start = (self.size.rows as usize - n) * row_size;
         for cell in &mut self.cells[start..] {
             *cell = Cell::default();
+        }
+    }
+}
+
+fn normalize_cell_row(cells: &mut [Cell]) {
+    for col in 0..cells.len() {
+        let cell = &cells[col];
+        let orphan_continuation = cell.width == 0
+            && (col == 0
+                || cells
+                    .get(col - 1)
+                    .is_none_or(|previous| previous.width <= 1 || previous.text.is_empty()));
+        let clipped_wide_cell = cell.width > 1 && col + cell.width as usize > cells.len();
+        if orphan_continuation || clipped_wide_cell {
+            cells[col] = Cell::default();
         }
     }
 }
@@ -151,7 +229,13 @@ pub struct Terminal {
     cursor: CursorPos,
     cursor_style: CursorStyle,
     cursor_visible: bool,
+    bracketed_paste_enabled: bool,
+    focus_reporting_enabled: bool,
+    mouse_reporting_enabled: bool,
+    mouse_tracking_modes: u8,
+    sgr_mouse_enabled: bool,
     attrs: CellAttrs,
+    current_hyperlink: Option<String>,
     title: String,
     // Scrollback buffer
     scrollback: Vec<Vec<Cell>>,
@@ -166,7 +250,13 @@ impl Terminal {
             cursor: CursorPos::default(),
             cursor_style: CursorStyle::default(),
             cursor_visible: true,
+            bracketed_paste_enabled: false,
+            focus_reporting_enabled: false,
+            mouse_reporting_enabled: false,
+            mouse_tracking_modes: 0,
+            sgr_mouse_enabled: false,
             attrs: CellAttrs::default(),
+            current_hyperlink: None,
             title: String::new(),
             scrollback: Vec::new(),
             scrollback_limit: 10000,
@@ -182,6 +272,15 @@ impl Terminal {
         if let Some(ref mut alt) = self.alt_grid {
             alt.resize(new_size);
         }
+        let size = self.grid.size();
+        for row in &mut self.scrollback {
+            row.resize(size.cols as usize, Cell::default());
+            normalize_cell_row(row);
+        }
+        self.set_cursor(
+            self.cursor.row.min(size.rows - 1),
+            self.cursor.col.min(size.cols - 1),
+        );
     }
 
     pub fn cursor(&self) -> CursorPos {
@@ -196,6 +295,54 @@ impl Terminal {
         self.cursor_visible
     }
 
+    pub fn bracketed_paste_enabled(&self) -> bool {
+        self.bracketed_paste_enabled
+    }
+
+    pub fn set_bracketed_paste_enabled(&mut self, enabled: bool) {
+        self.bracketed_paste_enabled = enabled;
+    }
+
+    pub fn focus_reporting_enabled(&self) -> bool {
+        self.focus_reporting_enabled
+    }
+
+    pub fn set_focus_reporting_enabled(&mut self, enabled: bool) {
+        self.focus_reporting_enabled = enabled;
+    }
+
+    pub fn mouse_reporting_enabled(&self) -> bool {
+        self.mouse_reporting_enabled
+    }
+
+    pub fn mouse_motion_reporting_enabled(&self) -> bool {
+        self.mouse_tracking_modes & (2 | 4) != 0
+    }
+
+    pub fn sgr_mouse_enabled(&self) -> bool {
+        self.sgr_mouse_enabled
+    }
+
+    pub fn set_mouse_mode(&mut self, mode: u16, enabled: bool) {
+        match mode {
+            1000 | 1002 | 1003 => {
+                let bit = match mode {
+                    1000 => 1,
+                    1002 => 2,
+                    _ => 4,
+                };
+                if enabled {
+                    self.mouse_tracking_modes |= bit;
+                } else {
+                    self.mouse_tracking_modes &= !bit;
+                }
+                self.mouse_reporting_enabled = self.mouse_tracking_modes != 0;
+            }
+            1006 => self.sgr_mouse_enabled = enabled,
+            _ => {}
+        }
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }
@@ -206,6 +353,30 @@ impl Terminal {
 
     pub fn grid_mut(&mut self) -> &mut Grid {
         &mut self.grid
+    }
+
+    pub fn scrollback(&self) -> &[Vec<Cell>] {
+        &self.scrollback
+    }
+
+    pub fn total_lines(&self) -> usize {
+        self.scrollback.len() + self.grid.size().rows as usize
+    }
+
+    pub fn line(&self, index: usize) -> Option<&[Cell]> {
+        if index < self.scrollback.len() {
+            return self.scrollback.get(index).map(Vec::as_slice);
+        }
+        let row = index.checked_sub(self.scrollback.len())?;
+        self.grid.row(u16::try_from(row).ok()?)
+    }
+
+    pub fn set_scrollback_limit(&mut self, limit: usize) {
+        self.scrollback_limit = limit;
+        let excess = self.scrollback.len().saturating_sub(limit);
+        if excess > 0 {
+            self.scrollback.drain(..excess);
+        }
     }
 
     /// Get current cell attributes
@@ -226,22 +397,95 @@ impl Terminal {
             '\x08' => {
                 // Backspace
                 if self.cursor.col > 0 {
-                    self.cursor.col -= 1;
+                    self.set_cursor(self.cursor.row, self.cursor.col - 1);
                 }
             }
             _ if !c.is_control() => {
-                self.grid.set(
-                    self.cursor.row,
-                    self.cursor.col,
-                    Cell::with_attrs(c, self.attrs),
-                );
-                self.cursor.col += 1;
+                if self.append_to_previous_grapheme(c) {
+                    return;
+                }
+                let text = c.to_string();
+                let width = unicode_width::UnicodeWidthStr::width(text.as_str())
+                    .max(1)
+                    .min(self.grid.size().cols as usize) as u8;
+                if self.cursor.col.saturating_add(width as u16) > self.grid.size().cols {
+                    self.newline();
+                }
+                let mut cell = Cell::with_attrs(c, self.attrs);
+                cell.text = text;
+                cell.width = width;
+                cell.hyperlink.clone_from(&self.current_hyperlink);
+                self.grid.set(self.cursor.row, self.cursor.col, cell);
+                for offset in 1..width as u16 {
+                    self.grid.set(
+                        self.cursor.row,
+                        self.cursor.col + offset,
+                        Cell {
+                            attrs: self.attrs,
+                            hyperlink: self.current_hyperlink.clone(),
+                            width: 0,
+                            ..Cell::default()
+                        },
+                    );
+                }
+                self.cursor.col += width as u16;
                 if self.cursor.col >= self.grid.size().cols {
                     self.newline();
                 }
             }
             _ => {}
         }
+    }
+
+    fn append_to_previous_grapheme(&mut self, next: char) -> bool {
+        if self.cursor.col == 0 {
+            return false;
+        }
+        let mut col = self.cursor.col - 1;
+        while col > 0
+            && self
+                .grid
+                .get(self.cursor.row, col)
+                .is_some_and(|cell| cell.width == 0)
+        {
+            col -= 1;
+        }
+        let Some(mut cell) = self.grid.get(self.cursor.row, col).cloned() else {
+            return false;
+        };
+        if cell.text.is_empty() {
+            return false;
+        }
+        let old_width = cell.width;
+        cell.text.push(next);
+        if unicode_segmentation::UnicodeSegmentation::graphemes(cell.text.as_str(), true).count()
+            != 1
+        {
+            return false;
+        }
+        let new_width = unicode_width::UnicodeWidthStr::width(cell.text.as_str()).max(1) as u8;
+        cell.width = new_width;
+        self.grid.set(self.cursor.row, col, cell.clone());
+        if new_width > old_width && col + 1 < self.grid.size().cols {
+            self.grid.set(
+                self.cursor.row,
+                col + 1,
+                Cell {
+                    attrs: cell.attrs,
+                    hyperlink: cell.hyperlink,
+                    width: 0,
+                    ..Cell::default()
+                },
+            );
+            self.cursor.col = self.cursor.col.saturating_add(1).min(self.grid.size().cols);
+            if self.cursor.col >= self.grid.size().cols {
+                self.newline();
+            }
+        } else if new_width < old_width {
+            self.grid.set(self.cursor.row, col + 1, Cell::default());
+            self.cursor.col = self.cursor.col.saturating_sub(1);
+        }
+        true
     }
 
     fn newline(&mut self) {
@@ -289,7 +533,16 @@ impl Terminal {
     /// Set cursor position (0-indexed)
     pub fn set_cursor(&mut self, row: u16, col: u16) {
         self.cursor.row = row.min(self.grid.size().rows.saturating_sub(1));
-        self.cursor.col = col.min(self.grid.size().cols.saturating_sub(1));
+        let mut col = col.min(self.grid.size().cols.saturating_sub(1));
+        if col > 0
+            && self
+                .grid
+                .get(self.cursor.row, col)
+                .is_some_and(|cell| cell.width == 0)
+        {
+            col -= 1;
+        }
+        self.cursor.col = col;
     }
 
     /// Set cursor visibility
@@ -304,7 +557,15 @@ impl Terminal {
 
     /// Set terminal title
     pub fn set_title(&mut self, title: impl Into<String>) {
-        self.title = title.into();
+        let title = title.into();
+        let mut safe_title = String::with_capacity(title.len().min(256));
+        for character in title.chars().filter(|character| !character.is_control()) {
+            if safe_title.len() + character.len_utf8() > 256 {
+                break;
+            }
+            safe_title.push(character);
+        }
+        self.title = safe_title;
     }
 
     /// Clear the screen
@@ -318,8 +579,59 @@ impl Terminal {
         self.attrs = attrs;
     }
 
+    pub fn set_hyperlink(&mut self, target: Option<String>) {
+        self.current_hyperlink = target.and_then(|target| {
+            if target.len() > 2048 || target.chars().any(char::is_control) {
+                return None;
+            }
+            Some(target)
+        });
+    }
+
     /// Reset cell attributes to default
     pub fn reset_attrs(&mut self) {
         self.attrs = CellAttrs::default();
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::{Terminal, TerminalSize};
+
+    #[test]
+    fn terminal_title_removes_control_characters() {
+        let mut terminal = Terminal::new(TerminalSize::default());
+        terminal.set_title("work\u{1b}[31m\u{7} pane\n");
+
+        assert_eq!(terminal.title(), "work[31m pane");
+    }
+
+    #[test]
+    fn terminal_title_is_limited_to_256_utf8_bytes() {
+        let mut terminal = Terminal::new(TerminalSize::default());
+        terminal.set_title("界".repeat(100));
+
+        assert_eq!(terminal.title().len(), 255);
+        assert!(terminal.title().chars().all(|character| character == '界'));
+    }
+
+    #[test]
+    fn resize_preserves_rows_when_column_count_changes() {
+        let mut terminal = Terminal::new(TerminalSize { cols: 4, rows: 2 });
+        for character in "abcdEFG".chars() {
+            terminal.write_char(character);
+        }
+
+        terminal.resize(TerminalSize { cols: 6, rows: 2 });
+
+        assert_eq!(terminal.grid().get(0, 0).unwrap().char, 'a');
+        assert_eq!(terminal.grid().get(1, 0).unwrap().char, 'E');
+    }
+
+    #[test]
+    fn zero_dimensions_are_normalized_to_one_cell() {
+        let terminal = Terminal::new(TerminalSize { cols: 0, rows: 0 });
+
+        assert_eq!(terminal.size(), TerminalSize { cols: 1, rows: 1 });
     }
 }

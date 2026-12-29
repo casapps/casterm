@@ -13,11 +13,11 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::app::keybindings::{KeymapResolver, Resolved};
-use crate::app::pane_runtime::{spawn_pane_runtime, PaneRuntime, PtyMsg};
+use crate::app::pane_runtime::{PaneRuntime, PtyMsg, spawn_pane_runtime};
 use crate::app::terminal::TerminalSize;
 use crate::config::{Config, FileBrowserPosition, ThemePalette};
 use crate::support::error::{CastermError, Result};
-use crate::ui::render_model::{cursor_style, encode_key, resolve_grid, Rgb};
+use crate::ui::render_model::{Rgb, cursor_style, encode_key, resolve_grid};
 
 use super::input::{to_key_code, to_key_modifiers};
 use super::renderer::{EditorPanelView, FileBrowserPanelView, ImagePanelView, Renderer, Selection};
@@ -94,9 +94,16 @@ impl WindowState {
             for col in col_start..=col_end {
                 let ch = grid
                     .get(row, col)
-                    .map(|c| if c.char == '\0' { ' ' } else { c.char })
-                    .unwrap_or(' ');
-                line.push(ch);
+                    .filter(|cell| cell.width != 0)
+                    .map(|cell| {
+                        if cell.text.is_empty() {
+                            " ".to_string()
+                        } else {
+                            cell.text.clone()
+                        }
+                    })
+                    .unwrap_or_default();
+                line.push_str(&ch);
             }
             lines.push(line.trim_end().to_string());
         }
@@ -596,13 +603,13 @@ impl ApplicationHandler for GuiApp {
                 state.modifiers = mods.state();
             }
             WindowEvent::KeyboardInput { event: key, .. } => {
-                if key.state == ElementState::Pressed {
-                    if let Some(code) = to_key_code(&key.logical_key) {
-                        match state.dispatch_key(code) {
-                            Ok(true) => event_loop.exit(),
-                            Ok(false) => {}
-                            Err(e) => self.fail(event_loop, e),
-                        }
+                if key.state == ElementState::Pressed
+                    && let Some(code) = to_key_code(&key.logical_key)
+                {
+                    match state.dispatch_key(code) {
+                        Ok(true) => event_loop.exit(),
+                        Ok(false) => {}
+                        Err(e) => self.fail(event_loop, e),
                     }
                 }
             }
@@ -628,14 +635,14 @@ impl ApplicationHandler for GuiApp {
                 }
                 ElementState::Released => {
                     state.mouse_down_cell = None;
-                    if let Some(sel) = state.selection {
-                        if sel.start != sel.end {
-                            let text = state.selection_text(sel);
-                            if !text.is_empty() {
-                                if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                                    let _ = clipboard.set_text(text);
-                                }
-                            }
+                    if let Some(sel) = state.selection
+                        && sel.start != sel.end
+                    {
+                        let text = state.selection_text(sel);
+                        if !text.is_empty()
+                            && let Ok(mut clipboard) = arboard::Clipboard::new()
+                        {
+                            let _ = clipboard.set_text(text);
                         }
                     }
                 }

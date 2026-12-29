@@ -206,7 +206,7 @@ impl ThemeCatalog {
         };
 
         let effective_mode = match mode {
-            ThemeMode::Auto => detect_terminal_background().unwrap_or_else(detect_system_theme),
+            ThemeMode::Auto => detect_terminal_background().unwrap_or(ThemeMode::Dark),
             m => m,
         };
 
@@ -309,20 +309,124 @@ impl ThemePalette {
     }
 }
 
-/// Detect system theme preference
-pub fn detect_system_theme() -> ThemeMode {
-    match dark_light::detect() {
-        Ok(dark_light::Mode::Dark) => ThemeMode::Dark,
-        Ok(dark_light::Mode::Light) => ThemeMode::Light,
-        Ok(dark_light::Mode::Unspecified) => ThemeMode::Dark,
-        Err(_) => ThemeMode::Dark,
+/// Detect system theme preference from the platform's native settings.
+pub async fn detect_system_theme() -> ThemeMode {
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        use zbus::Proxy;
+
+        let Ok(connection) = zbus::Connection::session().await else {
+            return ThemeMode::Dark;
+        };
+        let Ok(proxy) = Proxy::new(
+            &connection,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+        )
+        .await
+        else {
+            return ThemeMode::Dark;
+        };
+        return proxy
+            .call::<_, _, zbus::OwnedVariant>(
+                "Read",
+                &("org.freedesktop.appearance", "color-scheme"),
+            )
+            .await
+            .ok()
+            .and_then(|value| u32::try_from(value).ok())
+            .map(theme_from_portal_scheme)
+            .unwrap_or(ThemeMode::Dark);
     }
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
+        };
+
+        let mut value = 1u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                windows_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+                    .as_ptr(),
+                windows_wide("AppsUseLightTheme").as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut value as *mut u32).cast(),
+                std::ptr::null_mut(),
+            )
+        };
+        return if status == 0 && value != 0 {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .map(|value| {
+                if value.trim().eq_ignore_ascii_case("dark") {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                }
+            })
+            .unwrap_or(ThemeMode::Light);
+    }
+
+    #[allow(unreachable_code)]
+    ThemeMode::Dark
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+fn theme_from_portal_scheme(value: u32) -> ThemeMode {
+    match value {
+        1 => ThemeMode::Dark,
+        2 => ThemeMode::Light,
+        _ => ThemeMode::Dark,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Detect terminal background when running nested
 pub fn detect_terminal_background() -> Option<ThemeMode> {
+    let terminal_background = std::env::var("TERMINAL_BACKGROUND").ok();
+    let colorfgbg = std::env::var("COLORFGBG").ok();
+    detect_terminal_background_from_env(terminal_background.as_deref(), colorfgbg.as_deref())
+}
+
+fn detect_terminal_background_from_env(
+    terminal_background: Option<&str>,
+    colorfgbg: Option<&str>,
+) -> Option<ThemeMode> {
     // Check TERMINAL_BACKGROUND override
-    if let Ok(val) = std::env::var("TERMINAL_BACKGROUND") {
+    if let Some(val) = terminal_background {
         match val.to_lowercase().as_str() {
             "dark" => return Some(ThemeMode::Dark),
             "light" => return Some(ThemeMode::Light),
@@ -331,15 +435,14 @@ pub fn detect_terminal_background() -> Option<ThemeMode> {
     }
 
     // Check COLORFGBG (format: "fg;bg" where bg < 7 = dark, > 8 = light)
-    if let Ok(val) = std::env::var("COLORFGBG") {
-        if let Some((_, bg)) = val.split_once(';') {
-            if let Ok(bg_num) = bg.parse::<u8>() {
-                if bg_num < 7 {
-                    return Some(ThemeMode::Dark);
-                } else if bg_num > 8 {
-                    return Some(ThemeMode::Light);
-                }
-            }
+    if let Some(val) = colorfgbg
+        && let Some((_, bg)) = val.split_once(';')
+        && let Ok(bg_num) = bg.parse::<u8>()
+    {
+        if bg_num < 7 {
+            return Some(ThemeMode::Dark);
+        } else if bg_num > 8 {
+            return Some(ThemeMode::Light);
         }
     }
 
@@ -380,25 +483,20 @@ mod tests {
         );
     }
 
-    /// Both `TERMINAL_BACKGROUND`-override and `COLORFGBG`-fallback paths,
-    /// in one test (rather than split across parallel `#[test]` fns) since
-    /// both mutate the same process-global env vars and would otherwise
-    /// race against each other under cargo's default parallel test runner.
     #[test]
     fn detect_terminal_background_checks_override_then_colorfgbg() {
-        std::env::remove_var("TERMINAL_BACKGROUND");
-        std::env::remove_var("COLORFGBG");
-        assert_eq!(detect_terminal_background(), None);
+        assert_eq!(detect_terminal_background_from_env(None, None), None);
 
         // TERMINAL_BACKGROUND takes priority over COLORFGBG when both are set.
-        std::env::set_var("TERMINAL_BACKGROUND", "light");
-        std::env::set_var("COLORFGBG", "15;0");
-        assert_eq!(detect_terminal_background(), Some(ThemeMode::Light));
+        assert_eq!(
+            detect_terminal_background_from_env(Some("light"), Some("15;0")),
+            Some(ThemeMode::Light)
+        );
 
         // Falls back to COLORFGBG when TERMINAL_BACKGROUND is unset.
-        std::env::remove_var("TERMINAL_BACKGROUND");
-        assert_eq!(detect_terminal_background(), Some(ThemeMode::Dark));
-
-        std::env::remove_var("COLORFGBG");
+        assert_eq!(
+            detect_terminal_background_from_env(None, Some("15;0")),
+            Some(ThemeMode::Dark)
+        );
     }
 }

@@ -3,7 +3,7 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
-use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
+use portable_pty::{CommandBuilder, PtyPair, PtySize, native_pty_system};
 
 use crate::support::error::{CastermError, Result};
 
@@ -155,5 +155,50 @@ impl Drop for Pty {
     fn drop(&mut self) {
         let _ = self.kill();
         let _ = self.wait();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn pty_spawns_with_environment_and_directory_and_can_resize() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = PtyConfig {
+            shell: PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "printf '%s\\n' \"$CASTERM_PTY_TEST\"; pwd".into(),
+            ],
+            env: vec![("CASTERM_PTY_TEST".into(), "pty-ready".into())],
+            cwd: Some(directory.path().to_path_buf()),
+            rows: 24,
+            cols: 80,
+        };
+        let mut pty = Pty::spawn(config).unwrap();
+        pty.resize(40, 120).unwrap();
+        let status = pty.wait().unwrap();
+        assert!(status.success());
+        let mut output = [0; 512];
+        let count = pty.take_reader().unwrap().read(&mut output).unwrap();
+        let output = String::from_utf8_lossy(&output[..count]);
+        assert!(output.contains("pty-ready"));
+        assert!(output.contains(&directory.path().display().to_string()));
+        assert!(pty.take_reader().is_none());
+    }
+
+    #[test]
+    fn pty_spawn_reports_an_unavailable_executable() {
+        let config = PtyConfig {
+            shell: PathBuf::from("/does/not/exist/casterm-shell"),
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: None,
+            rows: 24,
+            cols: 80,
+        };
+        assert!(Pty::spawn(config).is_err());
     }
 }

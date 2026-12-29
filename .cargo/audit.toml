@@ -1,0 +1,17 @@
+[advisories]
+# RUSTSEC-2026-0374: no fix; Askama derive requires basic-toml. Review by 2027-06-27.
+# RUSTSEC-2026-0543: no fix; russh-util requires chrono for SSH. Review by 2027-06-27.
+# RUSTSEC-2024-0436: no fix; thirtyfour's pinned E2E stack requires paste. Review by 2027-06-27.
+# RUSTSEC-2026-0441: no fix; portable-pty reaches pin-utils through nix. Review by 2027-06-27.
+# RUSTSEC-2017-0008: no fix; portable-pty depends on serial. Review by 2027-06-27.
+# RUSTSEC-2026-0192: no fix; GUI fontdue requires ttf-parser. Review by 2027-06-27.
+# RUSTSEC-2024-0449: no fix; serde_yaml requires unsafe-libyaml. Review by 2027-06-27.
+ignore = [
+  "RUSTSEC-2026-0374",
+  "RUSTSEC-2026-0543",
+  "RUSTSEC-2024-0436",
+  "RUSTSEC-2026-0441",
+  "RUSTSEC-2017-0008",
+  "RUSTSEC-2026-0192",
+  "RUSTSEC-2024-0449",
+]

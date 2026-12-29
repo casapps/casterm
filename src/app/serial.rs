@@ -227,14 +227,65 @@ pub fn validate(config: &SerialConfig) -> Result<()> {
     Ok(())
 }
 
-/// List available serial ports on the current system via the `serialport`
-/// crate, which already handles per-platform enumeration correctly (USB
-/// CDC-ACM, PCI, Bluetooth-serial, and platform-native device naming)
-/// instead of hand-rolled `/dev/ttyUSB*`-style directory probing.
+/// List available serial ports using the platform serial-port provider.
 pub fn list_ports() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        return list_macos_ports(std::path::Path::new("/dev"));
+    }
+
+    #[cfg(not(target_os = "macos"))]
     serialport::available_ports()
         .map(|ports| ports.into_iter().map(|p| p.port_name).collect())
         .unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn list_macos_ports(device_directory: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(device_directory) else {
+        return Vec::new();
+    };
+
+    let mut ports = entries
+        .filter_map(std::result::Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            (name.starts_with("cu.") || name.starts_with("tty."))
+                .then(|| entry.path().to_string_lossy().into_owned())
+        })
+        .collect::<Vec<_>>();
+    ports.sort();
+    ports
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::list_macos_ports;
+
+    #[test]
+    fn macos_port_listing_includes_serial_devices_in_stable_order() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["tty.usbserial-A", "cu.usbserial-A", "disk0"] {
+            std::fs::write(directory.path().join(name), []).unwrap();
+        }
+
+        assert_eq!(
+            list_macos_ports(directory.path()),
+            [
+                directory
+                    .path()
+                    .join("cu.usbserial-A")
+                    .display()
+                    .to_string(),
+                directory
+                    .path()
+                    .join("tty.usbserial-A")
+                    .display()
+                    .to_string(),
+            ]
+        );
+    }
 }
 
 /// Get the platform default serial device path

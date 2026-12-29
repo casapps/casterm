@@ -1,6 +1,21 @@
 [advisories]
 version = 2
-ignore = []
+ignore = [
+  # No fix; required by Askama derive for template configuration. Review by 2027-06-27.
+  "RUSTSEC-2026-0374",
+  # No fix; russh-util requires chrono for the SSH transport. Review by 2027-06-27.
+  "RUSTSEC-2026-0543",
+  # No fix; pinned thirtyfour E2E tooling pulls this proc macro. Review by 2027-06-27.
+  "RUSTSEC-2024-0436",
+  # No fix; portable-pty pulls this through nix. Review by 2027-06-27.
+  "RUSTSEC-2026-0441",
+  # No fix; portable-pty uses this serial support crate. Review by 2027-06-27.
+  "RUSTSEC-2017-0008",
+  # No fix; the optional GUI font parser depends on this crate. Review by 2027-06-27.
+  "RUSTSEC-2026-0192",
+  # No fix; serde_yaml requires this parser for YAML configuration. Review by 2027-06-27.
+  "RUSTSEC-2024-0449",
+]
 unmaintained = "none"
 unsound = "none"
 
@@ -29,6 +44,9 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.8
+exceptions = [
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

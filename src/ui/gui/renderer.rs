@@ -15,10 +15,11 @@ use winit::window::Window;
 
 use crate::app::editor::EditorState;
 use crate::app::file_browser::FileBrowserState;
-use crate::app::image_state::{fit_to_window, ImageState};
+use crate::app::image_state::{ImageState, fit_to_window};
 use crate::app::terminal::CursorStyle;
 use crate::support::error::{CastermError, Result};
 use crate::ui::render_model::{ResolvedCell, Rgb};
+use unicode_width::UnicodeWidthChar;
 
 const ATLAS_SIZE: u32 = 2048;
 
@@ -669,17 +670,24 @@ impl Renderer {
                     let Some(cell) = cells.get(idx) else {
                         continue;
                     };
+                    if cell.width == 0 {
+                        continue;
+                    }
                     let x0 = term_x_offset + col as f32 * self.cell_w;
                     let y0 = row as f32 * self.cell_h;
+                    let cell_span = self.cell_w * cell.width.max(1) as f32;
 
-                    let selected = selection.is_some_and(|s| in_selection(s, row, col));
+                    let selected = selection.is_some_and(|s| {
+                        (col..col.saturating_add(cell.width.max(1) as u16))
+                            .any(|selected_col| in_selection(s, row, selected_col))
+                    });
                     let cell_bg = if selected { selection_bg } else { cell.bg };
                     if cell.is_cursor && !selected {
                         let (qy0, qh, qx0, qw) = match cursor_style {
-                            CursorStyle::Block => (y0, self.cell_h, x0, self.cell_w),
+                            CursorStyle::Block => (y0, self.cell_h, x0, cell_span),
                             CursorStyle::Underline => {
                                 let h = self.cell_h * 0.15;
-                                (y0 + self.cell_h - h, h, x0, self.cell_w)
+                                (y0 + self.cell_h - h, h, x0, cell_span)
                             }
                             CursorStyle::Bar => {
                                 let w = self.cell_w * 0.12;
@@ -702,7 +710,7 @@ impl Renderer {
                             &mut vertices,
                             x0,
                             y0,
-                            self.cell_w,
+                            cell_span,
                             self.cell_h,
                             [0.0, 0.0],
                             [0.0, 0.0],
@@ -711,26 +719,46 @@ impl Renderer {
                         );
                     }
 
-                    if cell.hidden || cell.ch == ' ' {
+                    if cell.hidden || cell.text == " " {
                         continue;
                     }
-                    let Some(glyph) = self.atlas.glyph(cell.ch, &self.queue) else {
-                        continue;
-                    };
-                    let gx = x0 + glyph.left.max(0.0);
-                    let gy = y0 + (self.ascent - glyph.height - glyph.top);
                     let fg = if selected { selection_fg } else { cell.fg };
-                    push_quad(
-                        &mut vertices,
-                        gx,
-                        gy,
-                        glyph.width,
-                        glyph.height,
-                        glyph.uv_min,
-                        glyph.uv_max,
-                        rgb_to_f32(fg, 1.0),
-                        1.0,
-                    );
+                    let mut glyph_offset = 0.0;
+                    for ch in cell.text.chars() {
+                        let Some(glyph) = self.atlas.glyph(ch, &self.queue) else {
+                            glyph_offset +=
+                                self.cell_w * UnicodeWidthChar::width(ch).unwrap_or(0) as f32;
+                            continue;
+                        };
+                        let gx = x0 + glyph_offset + glyph.left.max(0.0);
+                        let gy = y0 + (self.ascent - glyph.height - glyph.top);
+                        push_quad(
+                            &mut vertices,
+                            gx,
+                            gy,
+                            glyph.width,
+                            glyph.height,
+                            glyph.uv_min,
+                            glyph.uv_max,
+                            rgb_to_f32(fg, 1.0),
+                            1.0,
+                        );
+                        glyph_offset +=
+                            self.cell_w * UnicodeWidthChar::width(ch).unwrap_or(0) as f32;
+                    }
+                    if cell.underline {
+                        push_quad(
+                            &mut vertices,
+                            x0,
+                            y0 + self.cell_h - 1.0,
+                            cell_span,
+                            1.0,
+                            [0.0, 0.0],
+                            [0.0, 0.0],
+                            rgb_to_f32(fg, 1.0),
+                            0.0,
+                        );
+                    }
                 }
             }
 

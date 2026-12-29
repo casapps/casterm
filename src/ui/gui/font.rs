@@ -67,20 +67,24 @@ pub fn find_monospace_font_path() -> Option<PathBuf> {
         .iter()
         .map(|n| n.to_ascii_lowercase().replace([' ', '-', '_'], ""))
         .collect();
-    for dir in FONT_SEARCH_DIRS {
+    find_font_in_dirs(
+        &FONT_SEARCH_DIRS
+            .iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>(),
+        &preferred_names,
+    )
+}
+
+fn find_font_in_dirs(dirs: &[PathBuf], preferred_names: &[String]) -> Option<PathBuf> {
+    for dir in dirs {
         for entry in WalkDir::new(dir)
             .max_depth(6)
             .into_iter()
             .filter_map(|e| e.ok())
         {
             let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-                continue;
-            };
-            if !matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc") {
+            if !is_font_file(path) {
                 continue;
             }
             let Some(stem) = path.file_stem().and_then(|n| n.to_str()) else {
@@ -97,20 +101,14 @@ pub fn find_monospace_font_path() -> Option<PathBuf> {
     }
 
     let mut any_font: Option<PathBuf> = None;
-    for dir in FONT_SEARCH_DIRS {
+    for dir in dirs {
         for entry in WalkDir::new(dir)
             .max_depth(6)
             .into_iter()
             .filter_map(|e| e.ok())
         {
             let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-                continue;
-            };
-            if !matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc") {
+            if !is_font_file(path) {
                 continue;
             }
             let is_mono = path
@@ -130,9 +128,71 @@ pub fn find_monospace_font_path() -> Option<PathBuf> {
     any_font
 }
 
+fn is_font_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc"))
+}
+
+fn load_font_from_path(path: &Path) -> Option<fontdue::Font> {
+    let bytes = std::fs::read(path).ok()?;
+    fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
+}
+
 /// Load a `fontdue::Font` from `find_monospace_font_path()`'s result.
 pub fn load_font() -> Option<fontdue::Font> {
     let path = find_monospace_font_path()?;
-    let bytes = std::fs::read(path).ok()?;
-    fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
+    load_font_from_path(&path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_font_in_dirs, is_font_file, load_font_from_path};
+    use std::path::PathBuf;
+
+    fn font_file(root: &std::path::Path, name: &str) -> PathBuf {
+        let path = root.join(name);
+        std::fs::write(&path, b"font fixture").unwrap();
+        path
+    }
+
+    #[test]
+    fn font_search_prefers_named_monospace_then_mono_then_any_font() {
+        let root = tempfile::tempdir().unwrap();
+        let preferred = font_file(root.path(), "JetBrainsMono-Regular.OTF");
+        let dirs = vec![root.path().to_path_buf()];
+        let names = vec!["jetbrainsmono".to_string()];
+
+        assert_eq!(find_font_in_dirs(&dirs, &names), Some(preferred));
+        let fallback_root = tempfile::tempdir().unwrap();
+        font_file(fallback_root.path(), "Sans-Regular.ttf");
+        font_file(fallback_root.path(), "MonoFallback.ttf");
+        let fallback_dirs = vec![fallback_root.path().to_path_buf()];
+        assert!(find_font_in_dirs(&fallback_dirs, &[]).is_some_and(|path| {
+            path.file_name()
+                .is_some_and(|name| name == "MonoFallback.ttf")
+        }));
+    }
+
+    #[test]
+    fn font_search_uses_generic_font_as_last_resort_and_skips_other_files() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("readme.txt"), b"not a font").unwrap();
+        let generic = font_file(root.path(), "Sans-Regular.ttf");
+        let dirs = vec![root.path().to_path_buf()];
+
+        assert_eq!(find_font_in_dirs(&dirs, &[]), Some(generic));
+        assert!(!is_font_file(&root.path().join("readme.txt")));
+        assert!(find_font_in_dirs(&[], &[]).is_none());
+    }
+
+    #[test]
+    fn loading_missing_and_invalid_font_data_returns_none() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(load_font_from_path(&root.path().join("missing.ttf")).is_none());
+        let invalid = font_file(root.path(), "invalid.ttf");
+        assert!(load_font_from_path(&invalid).is_none());
+    }
 }

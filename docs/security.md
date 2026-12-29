@@ -20,8 +20,9 @@ unavailable credentials receive a generic unauthorized response. First-run
 creation of the private `user.token` file and the user rotation flows remain
 unfinished.
 
-The public health routes are `/server/healthz`, `/healthz`,
-`/api/v1/server/healthz`, and `/api/healthz`. Browser paths negotiate HTML by
+The public health routes are `/server/healthz`, `/api/v1/server/healthz`, and
+`/api/healthz`. `/healthz` is an optional browser alias and is mounted only
+when `healthz.root.enabled` is true. Browser paths negotiate HTML by
 default, JSON for an exact `application/json` media range with positive
 quality, or plain text for an exact `text/plain` range with positive quality;
 API paths return JSON. Health output includes build and

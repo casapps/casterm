@@ -1,0 +1,197 @@
+name: Beta Release
+
+on:
+  push:
+    # A beta is published by pushing a -beta tag, YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta (created by the maintainer); there is no beta branch
+    tags:
+      - '*-beta'
+  workflow_dispatch:
+
+concurrency:
+  group: beta-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: ${{ github.event.repository.name }}
+  INTERNAL_NAME: ${{ github.event.repository.name }}
+
+jobs:
+  version:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: v
+        run: |
+          VERSION="$(date -u +%Y%m%d%H%M%S)-beta"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [version]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/rust:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: linux
+            arch: amd64
+          - target: aarch64-unknown-linux-musl
+            os: linux
+            arch: arm64
+          - target: x86_64-apple-darwin
+            os: darwin
+            arch: amd64
+          - target: aarch64-apple-darwin
+            os: darwin
+            arch: arm64
+          - target: x86_64-pc-windows-gnu
+            os: windows
+            arch: amd64
+            ext: .exe
+          - target: aarch64-pc-windows-gnullvm
+            os: windows
+            arch: arm64
+            ext: .exe
+          - target: x86_64-unknown-freebsd
+            os: freebsd
+            arch: amd64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for -ldflags and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Build server
+        env:
+          VERSION: ${{ env.VERSION }}
+          COMMIT_ID: ${{ env.COMMIT_ID }}
+          BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
+          OFFICIAL_SITE: ${{ env.OFFICIAL_SITE }}
+        run: |
+          cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
+            ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if [ "${{ matrix.os }}" != "freebsd" ]; then
+            gui_target="${{ matrix.target }}"
+            case "$gui_target" in
+              x86_64-unknown-linux-musl) gui_target=x86_64-unknown-linux-gnu ;;
+              aarch64-unknown-linux-musl) gui_target=aarch64-unknown-linux-gnu ;;
+            esac
+            if [ "$gui_target" = "x86_64-pc-windows-gnu" ]; then
+              cargo --config .cargo/release-paths.toml build --release --features gui --target "$gui_target"
+            else
+              cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target "$gui_target"
+            fi
+            cp "target/$gui_target/release/${{ env.PROJECT_NAME }}${{ matrix.ext }}" \
+              "${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+          fi
+
+
+      - name: Upload server artifact
+        # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          # release-job artifacts may use up to 30; build-job CI artifacts use 7
+          retention-days: 7
+      - name: Upload separate GUI artifact
+        if: matrix.os != 'freebsd'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          retention-days: 7
+
+
+
+  release:
+    needs: [build, version]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        # v8.0.1
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='target' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      - name: Generate SBOM
+        run: |
+          docker run --rm --name "${{ env.PROJECT_NAME }}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+            -v "$PWD":/app -w /app \
+            casjaysdev/rust:latest \
+            sh -c 'cargo cyclonedx --format json --override-filename bom'
+          cp bom.cdx.json "binaries/${{ env.PROJECT_NAME }}-bom.json"
+
+      # FILES is pre-captured so sha256.txt and sha512.txt cover the identical
+      # asset set (including version.txt) and never hash each other
+      - name: Generate checksums
+        run: |
+          cd binaries
+          FILES="$(ls)"
+          sha256sum $FILES > sha256.txt
+          sha512sum $FILES > sha512.txt
+
+      - name: Generate release notes
+        run: |
+          # the change set since the previous tag of the same kind, plus a breaking-changes section (BREAKING CHANGE in a commit message)
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '*-beta' "${{ needs.version.outputs.tag }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ needs.version.outputs.tag }}"
+          {
+            echo "## Changes"
+            git log --no-merges --format='- %s (%h)' "$RANGE"
+            BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+            echo; echo "## Breaking changes"; echo "${BREAKING:-None.}"
+          } > release-notes.md
+
+      - name: Create Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ env.VERSION }}
+          files: binaries/*
+          body_path: release-notes.md
+          prerelease: true

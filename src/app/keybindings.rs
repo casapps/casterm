@@ -213,6 +213,12 @@ fn default_bindings(
     let mut bindings: Vec<(String, &'static str)> = vec![
         ("C-Space n".to_string(), "next-window"),
         ("C-Space p".to_string(), "prev-window"),
+        ("C-Space c".to_string(), "new-window"),
+        ("C-Space &".to_string(), "close-window"),
+        ("C-Space +".to_string(), "expand-pane"),
+        ("C-Space -".to_string(), "shrink-pane"),
+        ("C-Space }".to_string(), "swap-pane-next"),
+        ("C-Space z".to_string(), "zoom-pane"),
         ("C-Space d".to_string(), "detach"),
         ("C-Space q".to_string(), "quit"),
         ("C-Space C-Space".to_string(), "send-literal-prefix"),
@@ -260,7 +266,7 @@ mod tests {
         let (m, c) = ctrl_space();
         resolver.resolve(m, c);
         assert_eq!(
-            resolver.resolve(KeyModifiers::NONE, KeyCode::Char('z')),
+            resolver.resolve(KeyModifiers::NONE, KeyCode::Char('a')),
             Resolved::NoMatch
         );
         // Sequence must have reset, not stayed pending forever.
@@ -286,9 +292,10 @@ mod tests {
             },
             "C-t",
         );
-        assert!(vi
-            .bindings
-            .contains_key(&KeyChord::parse_sequence("C-Space [").expect("valid sequence")));
+        assert!(
+            vi.bindings
+                .contains_key(&KeyChord::parse_sequence("C-Space [").expect("valid sequence"))
+        );
 
         let emacs = KeymapResolver::new(
             &KeyBindingsConfig {
@@ -297,9 +304,11 @@ mod tests {
             },
             "C-t",
         );
-        assert!(emacs
-            .bindings
-            .contains_key(&KeyChord::parse_sequence("C-Space Escape").expect("valid sequence")));
+        assert!(
+            emacs
+                .bindings
+                .contains_key(&KeyChord::parse_sequence("C-Space Escape").expect("valid sequence"))
+        );
     }
 
     #[test]

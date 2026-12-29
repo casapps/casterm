@@ -1,0 +1,10 @@
+{
+  "name": "CASTERM",
+  "short_name": "CASTERM",
+  "description": "CASTERM terminal application",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#171923",
+  "theme_color": "#171923",
+  "icons": []
+}

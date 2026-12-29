@@ -1,0 +1,802 @@
+# GitLab CI/CD Pipeline for $CI_PROJECT_NAME
+# Equivalent to GitHub Actions: release.yml, beta.yml, devel.yml, docker.yml and the jobs of ci.yml (lint, coverage, secret-scan, workflow-policy, vuln-scan, image-scan)
+
+variables:
+  PROJECT_NAME: "$CI_PROJECT_NAME"
+  INTERNAL_NAME: "$CI_PROJECT_NAME"
+  PROJECT_ORG: "$CI_PROJECT_NAMESPACE"
+  # Rust CI defaults to casjaysdev/rust:latest — a docker/Dockerfile.build only for a genuine custom need, and then FROM casjaysdev/rust:latest.
+  BUILD_IMAGE: "casjaysdev/rust:latest"
+
+stages:
+  - lint
+  - security
+  - build
+  - test
+  - release
+  - docker
+
+# =============================================================================
+# BUILD TEMPLATES
+# =============================================================================
+
+.rust-build-template: &rust-build
+  image: $BUILD_IMAGE
+  before_script:
+    # NOTE: all tooling (git, bash, cargo-audit, cargo-cyclonedx, cargo-zigbuild, etc.) is pre-installed
+    # in casjaysdev/rust:latest — never `apk add` or `cargo install` inside a CI job.
+    - RUST_VERSION="$(rustc --version | awk '{print $2}')"; case "$RUST_VERSION" in 1.101.*) ;; *) echo "Expected Rust 1.101, found $RUST_VERSION"; exit 1 ;; esac
+    - grep -Fxq 'edition = "2024"' Cargo.toml
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
+    # Never guess or assume - must be explicitly defined by user
+    - |
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      export OFFICIAL_SITE="$SITE"
+
+# =============================================================================
+# CI JOBS (the jobs of ci.yml: lint and the security jobs)
+# =============================================================================
+# lint skips the weekly schedule; the security jobs run on every pipeline, the weekly schedule included
+
+lint:
+  <<: *rust-build
+  stage: lint
+  script:
+    - cargo fmt --check
+    - cargo clippy --workspace --all-targets --all-features -- -D warnings
+    - if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+secret-scan:
+  stage: security
+  image:
+    name: trufflesecurity/trufflehog:latest@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf
+    entrypoint: [""]
+  variables:
+    # The whole history must be available to the scan
+    GIT_DEPTH: "0"
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ] && [ -n "$CI_MERGE_REQUEST_DIFF_BASE_SHA" ]; then
+        trufflehog git file://. --since-commit "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail
+      elif [ "$CI_PIPELINE_SOURCE" = "schedule" ] || [ -z "$CI_COMMIT_BEFORE_SHA" ] || [ "$CI_COMMIT_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+        trufflehog git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail
+      else
+        trufflehog git file://. --since-commit "$CI_COMMIT_BEFORE_SHA" --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail
+      fi
+
+workflow-policy:
+  stage: security
+  image: $BUILD_IMAGE
+  script:
+    - |
+      bad=$(grep -RnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)|uses:[[:space:]]*[.]/' || true)
+      if [ -n "$bad" ]; then echo "unpinned actions found:"; echo "$bad"; exit 1; fi
+      files=$(ls .gitlab-ci.yml .gitlab/*.yml 2>/dev/null || true)
+      bad=$(awk '
+        function ind(s) { match(s, /^ */); return RLENGTH }
+        function chk(r) {
+          gsub("[^-A-Za-z0-9._/:@$]", "", r)
+          if (r != "" && r != "$BUILD_IMAGE" && r != "casjaysdev/go:latest" && r !~ /@sha256:[0-9a-f]+$/) print FILENAME ":" FNR ": " r
+        }
+        { sub(/[[:space:]]+#.*$/, "") }
+        /^[[:space:]]*$/ { next }
+        blk && (ind($0) < bi || (ind($0) == bi && $0 !~ /^[[:space:]]*- /)) { blk = 0 }
+        /^[[:space:]]*(image|services):[[:space:]]*$/ { blk = 1; bi = ind($0); next }
+        /^[[:space:]]*image:[[:space:]]*[^[:space:]]/ { r = $0; sub(/^[[:space:]]*image:[[:space:]]*/, "", r); chk(r); next }
+        blk && /^[[:space:]]*(- )?(name|image):[[:space:]]*[^[:space:]]/ { r = $0; sub(/^[[:space:]]*(- )?(name|image):[[:space:]]*/, "", r); chk(r); next }
+        blk && /^[[:space:]]*- [^[:space:]]+[[:space:]]*$/ { r = $0; sub(/^[[:space:]]*- /, "", r); chk(r) }
+      ' $files)
+      if [ -n "$bad" ]; then echo "unpinned images found:"; echo "$bad"; exit 1; fi
+
+vuln-scan:
+  stage: security
+  image: $BUILD_IMAGE
+  script:
+    - cargo audit
+  rules:
+    - exists:
+        - Cargo.lock
+
+image-build:
+  stage: security
+  image: docker:latest@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  services:
+    - docker:dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  script:
+    - docker build -t local/scan-target:ci -f docker/Dockerfile --build-arg PROJECT_ORG="$PROJECT_ORG" --build-arg PROJECT_NAME="$PROJECT_NAME" --build-arg VERSION=ci --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" --build-arg BUILD_EPOCH="$(date -u +%s)" .
+    - bash tests/image_check.sh local/scan-target:ci
+    - mkdir -p binaries
+    - docker save local/scan-target:ci -o binaries/image.tar
+  artifacts:
+    paths:
+      - binaries/image.tar
+    expire_in: 1 hour
+  rules:
+    - exists:
+        - docker/Dockerfile
+
+image-scan:
+  stage: security
+  image:
+    name: aquasec/trivy:latest@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    entrypoint: [""]
+  needs: [image-build]
+  script:
+    - trivy image --exit-code 1 --severity CRITICAL,HIGH --input binaries/image.tar
+  rules:
+    - exists:
+        - docker/Dockerfile
+
+# =============================================================================
+# BUILD GATE (eligible code-changing main pushes and pull requests: explicit cargo build, nothing published)
+# =============================================================================
+
+build:check:
+  <<: *rust-build
+  stage: build
+  script:
+    - cargo check --locked --workspace --all-targets --all-features
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# =============================================================================
+# RELEASE BUILDS (stable tag push: MAJOR.MINOR.PATCH with an optional leading v or V)
+# =============================================================================
+
+build:linux-amd64:
+  <<: *rust-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl
+    - cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target x86_64-unknown-linux-gnu
+    - cp target/x86_64-unknown-linux-gnu/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-linux-amd64
+    # VERSION is exported via dotenv so the stable `release` job consumes the
+    # exact same value instead of recomputing ${CI_COMMIT_TAG#[vV]} itself - this
+    # job is already tag-rules-scoped, so no extra guard is needed
+    - echo "RELEASE_VERSION=${VERSION}" > release.env
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-linux-amd64*
+      - binaries/${PROJECT_NAME}-gui-linux-amd64*
+    reports:
+      dotenv: release.env
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+build:linux-arm64:
+  <<: *rust-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl
+    - cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-unknown-linux-gnu
+    - cp target/aarch64-unknown-linux-gnu/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-linux-arm64
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-linux-arm64*
+      - binaries/${PROJECT_NAME}-gui-linux-arm64*
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+build:darwin-amd64:
+  <<: *rust-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin
+    - cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target x86_64-apple-darwin
+    - cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-darwin-amd64
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-darwin-amd64*
+      - binaries/${PROJECT_NAME}-gui-darwin-amd64*
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+build:darwin-arm64:
+  <<: *rust-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin
+    - cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-apple-darwin
+    - cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-darwin-arm64
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-darwin-arm64*
+      - binaries/${PROJECT_NAME}-gui-darwin-arm64*
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+build:windows-amd64:
+  <<: *rust-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu
+    - cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-amd64.exe
+    - cargo --config .cargo/release-paths.toml build --release --features gui --target x86_64-pc-windows-gnu
+    - cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-gui-windows-amd64.exe
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-windows-amd64*.exe
+      - binaries/${PROJECT_NAME}-gui-windows-amd64*.exe
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+build:windows-arm64:
+  <<: *rust-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm
+    - cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-pc-windows-gnullvm
+    - cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-gui-windows-arm64.exe
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-windows-arm64*.exe
+      - binaries/${PROJECT_NAME}-gui-windows-arm64*.exe
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+build:freebsd-amd64:
+  <<: *rust-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd
+    - cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-freebsd-amd64*
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+# =============================================================================
+# TEST
+# =============================================================================
+
+test:
+  <<: *rust-build
+  stage: test
+  script:
+    # Explicit commands — CI never uses Makefile targets
+    - cargo test --workspace --all-features --release
+    - cargo doc --workspace --no-deps
+    - cargo clippy --workspace --all-targets --all-features -- -D warnings
+    - cargo audit
+    - cargo test --workspace --all-features --release
+    - mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+    - export COVDIR="$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")"
+    - cargo tarpaulin --workspace --all-features --out Xml --output-dir "$COVDIR"
+    - |
+      PCT=$(python3 -c "import xml.etree.ElementTree as ET; print(int(float(ET.parse('$COVDIR/cobertura.xml').getroot().attrib.get('line-rate', 0)) * 100))")
+      if [ "$PCT" -lt 60 ]; then echo "coverage ${PCT}% is below the 60% threshold"; exit 1; fi
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
+
+# =============================================================================
+# RELEASE (GitLab Release)
+# =============================================================================
+
+release:
+  stage: release
+  # BUILD_IMAGE (not release-cli) so tar/cargo-cyclonedx are available; the
+  # `release:` keyword still works - GitLab's docker/kubernetes executor injects
+  # release-cli via the runner helper image regardless of the job's own image
+  image: $BUILD_IMAGE
+  needs:
+    - job: build:linux-amd64
+      artifacts: true
+    - build:linux-arm64
+    - build:darwin-amd64
+    - build:darwin-arm64
+    - build:windows-amd64
+    - build:windows-arm64
+    - build:freebsd-amd64
+    - test
+  script:
+    - mkdir -p binaries
+    - echo "Creating release ${CI_COMMIT_TAG} (${RELEASE_VERSION})"
+    - echo "${RELEASE_VERSION}" > binaries/version.txt
+    - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='target' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
+    - cargo cyclonedx --format json --override-filename bom
+    - cp bom.cdx.json ${PROJECT_NAME}-bom.json
+    # Consolidated sha256.txt/sha512.txt over every release asset (version.txt +
+    # binaries) - the job runs in the full repo checkout, not an isolated directory,
+    # so the file list is explicitly scoped rather than a bare `ls`; pre-capturing it
+    # once (GitLab concatenates script items into one shell, so the var carries)
+    # ensures both checksum files cover the identical asset set and never hash
+    # each other or themselves
+    - cd binaries
+    - FILES="version.txt ${PROJECT_NAME}-*"
+    - sha256sum $FILES > sha256.txt
+    - sha512sum $FILES > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+  # $RELEASE_VERSION is available here because it arrived via upstream dotenv
+  # through `needs:` - a same-job dotenv export is NOT visible in this
+  # declarative `release:` block, only a needs-inherited one is
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Release $CI_COMMIT_TAG"
+    description: "Release created by GitLab CI"
+    assets:
+      links:
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha256.txt?job=release"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha512.txt?job=release"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release"
+        - name: "${PROJECT_NAME}-bom.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-bom.json?job=release"
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:linux-amd64"
+        - name: "${PROJECT_NAME}-gui-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-linux-amd64?job=build:linux-amd64"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:linux-arm64"
+        - name: "${PROJECT_NAME}-gui-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-linux-arm64?job=build:linux-arm64"
+        - name: "${PROJECT_NAME}-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-amd64?job=build:darwin-amd64"
+        - name: "${PROJECT_NAME}-gui-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-darwin-amd64?job=build:darwin-amd64"
+        - name: "${PROJECT_NAME}-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-arm64?job=build:darwin-arm64"
+        - name: "${PROJECT_NAME}-gui-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-darwin-arm64?job=build:darwin-arm64"
+        - name: "${PROJECT_NAME}-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-amd64.exe?job=build:windows-amd64"
+        - name: "${PROJECT_NAME}-gui-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-windows-amd64.exe?job=build:windows-amd64"
+        - name: "${PROJECT_NAME}-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-arm64.exe?job=build:windows-arm64"
+        - name: "${PROJECT_NAME}-gui-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-windows-arm64.exe?job=build:windows-arm64"
+        - name: "${PROJECT_NAME}-freebsd-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-freebsd-amd64?job=build:freebsd-amd64"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+# =============================================================================
+# BETA BUILDS (push of a -beta tag: YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta)
+# =============================================================================
+
+build:beta:
+  <<: *rust-build
+  stage: build
+  before_script:
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+  script:
+    - mkdir -p binaries
+    # Build all 7 platforms via cargo zigbuild
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target x86_64-unknown-linux-gnu && cp target/x86_64-unknown-linux-gnu/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-linux-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-unknown-linux-gnu && cp target/aarch64-unknown-linux-gnu/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-linux-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-darwin-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-darwin-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-amd64.exe
+    - cargo --config .cargo/release-paths.toml build --release --features gui --target x86_64-pc-windows-gnu && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-gui-windows-amd64.exe
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-gui-windows-arm64.exe
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
+    # Build CLI if exists
+    # VERSION is exported via dotenv so release:beta consumes the exact same
+    # timestamp instead of recomputing it and risking drift
+    - echo "RELEASE_VERSION=${VERSION}" > release.env
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*
+    reports:
+      dotenv: release.env
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+
+release:beta:
+  stage: release
+  # BUILD_IMAGE (not release-cli) so tar/cargo-cyclonedx are available; the
+  # `release:` keyword still works - GitLab's docker/kubernetes executor injects
+  # release-cli via the runner helper image regardless of the job's own image
+  image: $BUILD_IMAGE
+  needs:
+    - job: build:beta
+      artifacts: true
+    - test
+  script:
+    - mkdir -p binaries
+    - echo "Creating beta release ${RELEASE_VERSION}"
+    - echo "${RELEASE_VERSION}" > binaries/version.txt
+    - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='target' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
+    - cargo cyclonedx --format json --override-filename bom
+    - cp bom.cdx.json ${PROJECT_NAME}-bom.json
+    # FILES pre-captured so sha256.txt/sha512.txt cover the identical asset set
+    # (version.txt + binaries + source archive + SBOM) and never hash each other
+    - cd binaries
+    - FILES="version.txt ${PROJECT_NAME}-*"
+    - sha256sum $FILES > sha256.txt
+    - sha512sum $FILES > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+    expire_in: 1 week
+  release:
+    tag_name: $RELEASE_VERSION
+    name: "Beta Release $RELEASE_VERSION"
+    description: "Beta build created by GitLab CI"
+    assets:
+      links:
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha256.txt?job=release:beta"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha512.txt?job=release:beta"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:beta"
+        - name: "${PROJECT_NAME}-bom.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-bom.json?job=release:beta"
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:beta"
+        - name: "${PROJECT_NAME}-gui-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-linux-amd64?job=build:beta"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:beta"
+        - name: "${PROJECT_NAME}-gui-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-linux-arm64?job=build:beta"
+        - name: "${PROJECT_NAME}-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-amd64?job=build:beta"
+        - name: "${PROJECT_NAME}-gui-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-darwin-amd64?job=build:beta"
+        - name: "${PROJECT_NAME}-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-arm64?job=build:beta"
+        - name: "${PROJECT_NAME}-gui-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-darwin-arm64?job=build:beta"
+        - name: "${PROJECT_NAME}-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-amd64.exe?job=build:beta"
+        - name: "${PROJECT_NAME}-gui-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-windows-amd64.exe?job=build:beta"
+        - name: "${PROJECT_NAME}-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-arm64.exe?job=build:beta"
+        - name: "${PROJECT_NAME}-gui-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-gui-windows-arm64.exe?job=build:beta"
+        - name: "${PROJECT_NAME}-freebsd-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-freebsd-amd64?job=build:beta"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+
+# =============================================================================
+# DEVEL BUILDS (daily schedule + eligible code-changing main push) - All 7 platforms
+# =============================================================================
+
+build:devel:
+  <<: *rust-build
+  stage: build
+  before_script:
+    # Devel builds are identified by the commit they're built from - not a
+    # release.txt version, not a timestamp
+    - export VERSION="${CI_COMMIT_SHA:0:7}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - echo "RELEASE_VERSION=${COMMIT_ID}" > release.env
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+  script:
+    - mkdir -p binaries
+    # Build all 7 platforms via cargo zigbuild
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target x86_64-unknown-linux-gnu && cp target/x86_64-unknown-linux-gnu/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-linux-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-unknown-linux-gnu && cp target/aarch64-unknown-linux-gnu/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-linux-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-darwin-amd64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-gui-darwin-arm64
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-amd64.exe
+    - cargo --config .cargo/release-paths.toml build --release --features gui --target x86_64-pc-windows-gnu && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-gui-windows-amd64.exe
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
+    - cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-gui-windows-arm64.exe
+    - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
+    # Build CLI if exists
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*
+    reports:
+      dotenv: release.env
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+      allow_failure: true
+
+release:devel:
+  stage: release
+  # BUILD_IMAGE (not release-cli) so tar/cargo-cyclonedx are available; the
+  # `release:` keyword still works - GitLab's docker/kubernetes executor injects
+  # release-cli via the runner helper image regardless of the job's own image
+  image: $BUILD_IMAGE
+  needs:
+    - job: build:devel
+      artifacts: true
+    - test
+  before_script:
+    # Delete the prior rolling `devel` release + tag via the GitLab Releases API
+    # before publishing a new one - devel is a rolling release, not versioned
+    - curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/devel" || true
+    - curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/repository/tags/devel" || true
+  script:
+    - mkdir -p binaries
+    # Devel builds are identified by the commit they're built from - not a
+    # release.txt version, not a timestamp
+    - echo "${CI_COMMIT_SHA:0:7}" > binaries/version.txt
+    - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='target' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf binaries/${PROJECT_NAME}-${CI_COMMIT_SHA:0:7}-source.tar.gz .
+    - cargo cyclonedx --format json --override-filename bom
+    - cp bom.cdx.json ${PROJECT_NAME}-bom.json
+    # FILES pre-captured so sha256.txt/sha512.txt cover the identical asset set
+    # (version.txt + binaries + source archive + SBOM) and never hash each other
+    - cd binaries
+    - FILES="version.txt ${PROJECT_NAME}-*"
+    - sha256sum $FILES > sha256.txt
+    - sha512sum $FILES > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+    expire_in: 1 day
+  release:
+    tag_name: "devel"
+    name: "Devel Build ${RELEASE_VERSION}"
+    description: "Devel build: ${RELEASE_VERSION}"
+    assets:
+      links:
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/sha256.txt?job=release:devel"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/sha512.txt?job=release:devel"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:devel"
+        - name: "${PROJECT_NAME}-bom.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-bom.json?job=release:devel"
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-gui-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-gui-linux-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-gui-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-gui-linux-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-darwin-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-gui-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-gui-darwin-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-darwin-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-gui-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-gui-darwin-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-windows-amd64.exe?job=build:devel"
+        - name: "${PROJECT_NAME}-gui-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-gui-windows-amd64.exe?job=build:devel"
+        - name: "${PROJECT_NAME}-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-windows-arm64.exe?job=build:devel"
+        - name: "${PROJECT_NAME}-gui-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-gui-windows-arm64.exe?job=build:devel"
+        - name: "${PROJECT_NAME}-freebsd-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/devel/raw/binaries/${PROJECT_NAME}-freebsd-amd64?job=build:devel"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+      allow_failure: true
+
+# =============================================================================
+# DOCKER BUILDS
+# =============================================================================
+
+docker:build:
+  stage: docker
+  image: docker:latest@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  services:
+    - docker:dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_BUILDKIT: "1"
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+  script:
+    - |
+      # Determine version and tags based on trigger
+      if [ "${CI_COMMIT_TAG%-beta}" != "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        TAGS="-t $CI_REGISTRY_IMAGE:beta -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      elif [ -n "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        YYMM=$(date +%y%m)
+        TAGS="-t $CI_REGISTRY_IMAGE:$VERSION -t $CI_REGISTRY_IMAGE:latest -t $CI_REGISTRY_IMAGE:$YYMM -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      else
+        VERSION="${CI_COMMIT_SHA:0:7}"
+        TAGS="-t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      fi
+      BUILD_EPOCH="$(date -u +%s)"
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      OFFICIAL_SITE="$SITE"
+      BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    - |
+      # Build multi-arch with OCI labels and manifest annotations
+      docker buildx build \
+        -f docker/Dockerfile \
+        --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="${VERSION}" \
+        --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
+        --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+        --build-arg PROJECT_ORG="${CI_PROJECT_NAMESPACE}" \
+        --build-arg PROJECT_NAME="${CI_PROJECT_NAME}" \
+        --build-arg BUILD_DATE="${BUILD_DATE}" \
+        --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+        --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.title=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
+        --label "org.opencontainers.image.licenses=GPL-3.0-or-later" \
+        --label "org.opencontainers.image.version=${VERSION}" \
+        --label "org.opencontainers.image.created=${BUILD_DATE}" \
+        --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --label "maintainer=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.schema-version=${VERSION}" \
+        --label "org.opencontainers.image.vcs-type=Git" \
+        --label "com.github.containers.toolbox=false" \
+        --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
+        --annotation "manifest:org.opencontainers.image.licenses=GPL-3.0-or-later" \
+        --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+        --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --annotation "manifest:maintainer=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+        --annotation "manifest:com.github.containers.toolbox=false" \
+        $TAGS \
+        --push \
+        .
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        printf '%s' "$DOCKER_TOKEN" | docker login "${DOCKER_REGISTRY:-docker.io}" -u "$DOCKER_USERNAME" --password-stdin
+        DEST="$(printf '%s' "${DOCKER_REGISTRY:-docker.io}/${DOCKER_ORG:-$DOCKER_USERNAME}/$CI_PROJECT_NAME" | tr '[:upper:]' '[:lower:]')"
+        for ref in $TAGS; do [ "$ref" = -t ] || docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"; done
+      fi
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+
+# =============================================================================
+# DOCKER DEVEL BUILD (dedicated job — main eligible code-changing eligible code-changing push + daily schedule, never folded
+# into docker:build; builds docker/Dockerfile.dev, static :devel tag)
+# =============================================================================
+
+docker:build:devel:
+  stage: docker
+  image: docker:latest@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  services:
+    - docker:dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_BUILDKIT: "1"
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+  script:
+    - |
+      BUILD_EPOCH="$(date -u +%s)"
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      OFFICIAL_SITE="$SITE"
+      BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+      docker buildx build \
+        -f docker/Dockerfile.dev \
+        --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="${CI_COMMIT_SHA:0:7}" \
+        --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
+        --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+        --build-arg PROJECT_ORG="${CI_PROJECT_NAMESPACE}" \
+        --build-arg PROJECT_NAME="${CI_PROJECT_NAME}" \
+        --build-arg BUILD_DATE="${BUILD_DATE}" \
+        --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+        --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.title=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
+        --label "org.opencontainers.image.licenses=GPL-3.0-or-later" \
+        --label "org.opencontainers.image.created=${BUILD_DATE}" \
+        --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --label "maintainer=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.schema-version=${VERSION}" \
+        --label "org.opencontainers.image.vcs-type=Git" \
+        --label "com.github.containers.toolbox=false" \
+        --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
+        --annotation "manifest:org.opencontainers.image.licenses=GPL-3.0-or-later" \
+        --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+        --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --annotation "manifest:maintainer=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+        --annotation "manifest:com.github.containers.toolbox=false" \
+        -t $CI_REGISTRY_IMAGE:devel \
+        --push \
+        .
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        printf '%s' "$DOCKER_TOKEN" | docker login "${DOCKER_REGISTRY:-docker.io}" -u "$DOCKER_USERNAME" --password-stdin
+        DEST="$(printf '%s' "${DOCKER_REGISTRY:-docker.io}/${DOCKER_ORG:-$DOCKER_USERNAME}/$CI_PROJECT_NAME" | tr '[:upper:]' '[:lower:]')"
+        for ref in $CI_REGISTRY_IMAGE:devel; do [ "$ref" = -t ] || docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"; done
+      fi
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET != "image"
+      when: never
+    - if: $CI_COMMIT_BRANCH == "main"

@@ -28,18 +28,13 @@ pub enum SessionState {
     Dead,
 }
 
-/// A terminal session.
-///
-/// Phase 2 scoped the multiplexer to a single window per session (MVP); this
-/// owns that `Window` directly rather than the earlier dangling
-/// `Vec<WindowId>` design, which had no registry anywhere mapping a
-/// `WindowId` back to a live `Window`. Real multi-window sessions are a
-/// follow-up once the multiplexer grows window collections.
+/// A named session containing an ordered set of windows.
 pub struct Session {
     id: SessionId,
     name: String,
     state: SessionState,
-    window: super::multiplexer::Window,
+    windows: Vec<super::multiplexer::Window>,
+    active_window: usize,
 }
 
 impl Session {
@@ -50,7 +45,28 @@ impl Session {
             id: SessionId::new(),
             name: name.into(),
             state: SessionState::Active,
-            window,
+            windows: vec![window],
+            active_window: 0,
+        }
+    }
+
+    /// Create a session with restored windows and an active-window index.
+    pub fn with_windows(
+        name: impl Into<String>,
+        windows: Vec<super::multiplexer::Window>,
+        active_window: usize,
+    ) -> Self {
+        let windows = if windows.is_empty() {
+            vec![super::multiplexer::Window::new("main")]
+        } else {
+            windows
+        };
+        Self {
+            id: SessionId::new(),
+            name: name.into(),
+            state: SessionState::Active,
+            active_window: active_window.min(windows.len() - 1),
+            windows,
         }
     }
 
@@ -71,11 +87,61 @@ impl Session {
     }
 
     pub fn window(&self) -> &super::multiplexer::Window {
-        &self.window
+        &self.windows[self.active_window]
     }
 
     pub fn window_mut(&mut self) -> &mut super::multiplexer::Window {
-        &mut self.window
+        &mut self.windows[self.active_window]
+    }
+
+    pub fn windows(&self) -> &[super::multiplexer::Window] {
+        &self.windows
+    }
+
+    pub fn windows_mut(&mut self) -> &mut [super::multiplexer::Window] {
+        &mut self.windows
+    }
+
+    pub fn active_window_index(&self) -> usize {
+        self.active_window
+    }
+
+    pub fn window_count(&self) -> usize {
+        self.windows.len()
+    }
+
+    pub fn add_window(&mut self, window: super::multiplexer::Window) {
+        self.windows.push(window);
+        self.active_window = self.windows.len() - 1;
+    }
+
+    pub fn select_window(&mut self, index: usize) -> bool {
+        if index >= self.windows.len() {
+            return false;
+        }
+        self.active_window = index;
+        true
+    }
+
+    pub fn next_window(&mut self, direction: isize) {
+        if self.windows.len() < 2 {
+            return;
+        }
+        let count = self.windows.len() as isize;
+        self.active_window = (self.active_window as isize + direction).rem_euclid(count) as usize;
+    }
+
+    pub fn remove_window(&mut self, index: usize) -> Option<super::multiplexer::Window> {
+        if self.windows.len() < 2 || index >= self.windows.len() {
+            return None;
+        }
+        let removed = self.windows.remove(index);
+        if index < self.active_window {
+            self.active_window -= 1;
+        } else if self.active_window >= self.windows.len() {
+            self.active_window = self.windows.len() - 1;
+        }
+        Some(removed)
     }
 }
 
@@ -139,5 +205,24 @@ impl SessionManager {
 impl Default for SessionManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Session;
+    use crate::app::multiplexer::Window;
+
+    #[test]
+    fn session_switches_and_removes_windows_without_losing_active_selection() {
+        let first = Window::new("first");
+        let second = Window::new("second");
+        let mut session = Session::with_windows("work", vec![first, second], 1);
+
+        assert_eq!(session.window().name(), "second");
+        session.next_window(1);
+        assert_eq!(session.window().name(), "first");
+        assert_eq!(session.remove_window(0).unwrap().name(), "first");
+        assert_eq!(session.window().name(), "second");
     }
 }

@@ -23,11 +23,11 @@ fn test_help_flag() {
         .stdout(predicate::str::contains("terminal"));
 }
 
-/// Test that --ui cli mode works
+/// Test that a command request uses CLI mode.
 #[test]
 fn test_cli_mode() {
     let mut cmd = Command::cargo_bin("casterm").unwrap();
-    cmd.args(["--ui", "cli"]);
+    cmd.args(["--command", "echo CASTERM"]);
     cmd.assert()
         .success()
         .stdout(predicate::str::contains("CASTERM"));

@@ -1,10 +1,30 @@
-# CASTERM Default Configuration
+# CASTERM embedded default configuration
+
+output:
+  format: table
+  color: auto
+  pager: auto
+  quiet: false
+  verbose: false
+
+tui:
+  enabled: true
+  mouse: true
+  unicode: true
+  theme: dark
+
+display:
+  mode: auto
+
+debug: false
+
+defaults:
+  lang: auto
 
 shell:
-  program: ""
+  path: null
   args: []
-  env: {}
-  login_shell: true
+  login: true
 
 theme:
   mode: dark
@@ -12,47 +32,74 @@ theme:
   file: ""
 
 font:
-  family: []
+  family: SauceCodePro Nerd Font
   size: 14.0
   line_height: 1.2
+  ligatures: true
 
 cursor:
-  style: block
+  shape: ibeam
   blink: true
-  blink_interval_ms: 500
+  blink_interval: 530
+  color: "#008080"
 
 behavior:
   scrollback_lines: 10000
-  copy_on_select: true
-  close_on_exit: true
-  confirm_close: true
-  focus_follows_mouse: false
+  audible_bell: false
+  visual_bell: true
+  confirm_paste: true
+  close_on_exit: on_clean_exit
+  url_detection: true
 
 multiplexer:
-  prefix_key: "Ctrl+Space"
+  prefix_key: Ctrl+Space
   mouse: true
-  history_limit: 2000
+  default_layout: even
+  auto_rename: true
+  restore_sessions: always
 
 status_bar:
   enabled: true
   position: bottom
   left:
-    - "{session}"
-    - "{window}"
+    - mode
+    - session
+    - window
+  center:
+    - pane_title
   right:
-    - "{pane}"
-    - "{time}"
+    - git_branch
+    - hostname
+    - time
 
-key_bindings: {}
+keybindings:
+  copy_mode_style: vi
+  bindings: []
 
 connections:
-  ssh: []
-  serial: []
+  default_ssh_port: 22
+  ssh_keepalive: 60
+  auto_reconnect: true
 
-logging:
-  level: info
+file_browser:
+  enabled: true
+  width: 30
+  position: left
+  show_hidden: false
+  keybinding: C-t
+
+log:
+  level: warn
   file: ""
+  rotate: weekly,50MB
+  keep: none
+  compress: false
+  session_logging: false
+  log_filename_pattern: "%Y%m%d-%H%M%S-{session}.log"
+  log_timestamps: true
+  log_strip_ansi: true
 
 updates:
-  check_on_start: true
+  channel: stable
+  check_on_startup: true
   auto_update: false

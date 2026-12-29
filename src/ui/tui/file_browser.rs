@@ -112,3 +112,84 @@ impl<'a> Widget for FileBrowserPanel<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn renders_selected_directory_and_expanded_children() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("child.txt"), "child").unwrap();
+        fs::write(root.path().join("root.txt"), "root").unwrap();
+        let mut state = FileBrowserState::new(root.path().to_path_buf(), false);
+        let theme = ThemePalette::default();
+        let area = Rect::new(0, 0, 18, 4);
+        let mut buffer = Buffer::empty(area);
+
+        FileBrowserPanel {
+            state: &state,
+            theme: &theme,
+        }
+        .render(area, &mut buffer);
+
+        assert_eq!(buffer.cell((0, 0)).unwrap().symbol(), "▶");
+        assert_eq!(buffer.cell((2, 0)).unwrap().symbol(), "f");
+        assert!(
+            buffer
+                .cell((0, 0))
+                .unwrap()
+                .style()
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+
+        state.toggle_selected();
+        let mut expanded = Buffer::empty(area);
+        FileBrowserPanel {
+            state: &state,
+            theme: &theme,
+        }
+        .render(area, &mut expanded);
+        assert_eq!(expanded.cell((0, 0)).unwrap().symbol(), "▼");
+        assert_eq!(expanded.cell((4, 1)).unwrap().symbol(), "c");
+
+        state.set_scroll_offset(1);
+        let mut scrolled = Buffer::empty(Rect::new(0, 0, 18, 1));
+        FileBrowserPanel {
+            state: &state,
+            theme: &theme,
+        }
+        .render(Rect::new(0, 0, 18, 1), &mut scrolled);
+        assert_eq!(scrolled.cell((4, 0)).unwrap().symbol(), "c");
+    }
+
+    #[test]
+    fn clips_long_labels_and_handles_empty_regions() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a-very-long-name.txt"), "text").unwrap();
+        let state = FileBrowserState::new(root.path().to_path_buf(), false);
+        let theme = ThemePalette::default();
+        let area = Rect::new(0, 0, 5, 1);
+        let mut buffer = Buffer::empty(area);
+
+        FileBrowserPanel {
+            state: &state,
+            theme: &theme,
+        }
+        .render(area, &mut buffer);
+
+        assert_eq!(buffer.cell((4, 0)).unwrap().symbol(), "v");
+        let empty = Rect::new(0, 0, 0, 0);
+        let mut empty_buffer = Buffer::empty(empty);
+        FileBrowserPanel {
+            state: &state,
+            theme: &theme,
+        }
+        .render(empty, &mut empty_buffer);
+        assert!(empty_buffer.content.is_empty());
+    }
+}
