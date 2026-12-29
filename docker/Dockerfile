@@ -1,12 +1,12 @@
 ARG PROJECT_ORG
 ARG PROJECT_NAME
-ARG RUST_TARGET=x86_64-unknown-linux-musl
 
-FROM casjaysdev/rust:latest AS builder
+FROM --platform=$BUILDPLATFORM casjaysdev/rust:latest AS builder
 
 ARG PROJECT_ORG
 ARG PROJECT_NAME
 ARG RUST_TARGET
+ARG TARGETARCH
 ARG VERSION=devel
 ARG COMMIT_ID
 ARG BUILD_EPOCH
@@ -24,8 +24,20 @@ COPY xtask ./xtask
 COPY build.rs ./
 COPY assets ./assets
 
-RUN cargo --config .cargo/release-paths.toml build --release --target "${RUST_TARGET}" --bin "${PROJECT_NAME}" \
-    && install -m 0755 "target/${RUST_TARGET}/release/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}"
+RUN set -eu; \
+    target="${RUST_TARGET:-}"; \
+    if [ -z "$target" ]; then \
+        case "$TARGETARCH" in \
+            amd64) target=x86_64-unknown-linux-musl ;; \
+            arm64) target=aarch64-unknown-linux-musl ;; \
+            *) echo "unsupported Docker target architecture: $TARGETARCH" >&2; exit 64 ;; \
+        esac; \
+    fi; \
+    if [ "$target" = aarch64-unknown-linux-musl ]; then \
+        cargo --config .cargo/release-paths.toml zigbuild --release --target "$target" --bin "${PROJECT_NAME}"; \
+    else \
+        cargo --config .cargo/release-paths.toml build --release --target "$target" --bin "${PROJECT_NAME}"; \
+    fi && install -m 0755 "target/$target/release/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}"
 
 FROM alpine:latest
 
@@ -39,7 +51,8 @@ ENV PROJECT_NAME=${PROJECT_NAME} \
     CACHE_DIR=/data/${PROJECT_NAME}/cache \
     LOG_DIR=/data/log/${PROJECT_NAME}
 
-RUN apk add --no-cache git curl bash tini tzdata ca-certificates
+RUN apk upgrade --no-cache && \
+    apk add --no-cache git curl bash tini tzdata ca-certificates
 
 COPY --from=builder "/usr/local/bin/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}"
 COPY docker/rootfs/ /

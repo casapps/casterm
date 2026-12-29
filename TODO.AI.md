@@ -82,11 +82,14 @@
   `app::run` has a listener-ready, request, cancellation, and clean-return test.
   `ServerConfig` still wraps CLI state instead of aggregating the merged file
   configuration. Linux system startup now creates the service group and user,
-  prepares the data directory, and repairs ownership of the config and data
-  trees before starting the web child; Docker images set system config, data,
-  database, cache, and log paths. Complete the ordered startup pipeline,
-  cross-platform identity setup, remaining path and mode repair, logging, PID
-  handling, and step 13 file-backed config loading. SIGTERM, SIGINT, and SIGQUIT
+  prepares the account home, and repairs ownership of the config and home trees
+  before starting the web child. Docker images set CONFIG_DIR, DATA_DIR,
+  DATABASE_DIR, CACHE_DIR, and LOG_DIR; only CONFIG_DIR and DATABASE_DIR are
+  fully used by their owning loaders, while registry files still use platform
+  paths and cache/log path handling remains incomplete. Complete the ordered
+  startup pipeline, cross-platform identity setup, remaining path and mode
+  repair, logging, PID handling, and step 13 file-backed config loading. SIGTERM,
+  SIGINT, and SIGQUIT
   now enter graceful
   cancellation; SIGHUP handling, log reopen, status dump, and the complete
   startup signal table remain. Move the startup responsibilities into the
