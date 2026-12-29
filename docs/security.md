@@ -13,15 +13,18 @@ session cookie or bearer token; HTML form mutations require a session cookie
 and CSRF token. WebSocket requests also require a same-origin `Origin` header.
 Credentials must not be placed in URLs.
 
-The normal server startup currently uses an unavailable system-user provider,
-so login cannot establish a valid session and protected instance operations
-are unavailable. The login form returns a generic unauthorized error for
-invalid or unavailable credentials.
+User-scope server startup validates enrolled `sys_` tokens against the SQLite
+system-user table. System-scope startup resolves token hashes through the
+privileged broker before the web child authorizes a user. Invalid or
+unavailable credentials receive a generic unauthorized response. First-run
+creation of the private `user.token` file and the user rotation flows remain
+unfinished.
 
 The public health routes are `/server/healthz`, `/healthz`,
 `/api/v1/server/healthz`, and `/api/healthz`. Browser paths negotiate HTML by
-default, JSON when `Accept` contains `application/json`, or plain text when it
-contains `text/plain`; API paths return JSON. Health output includes build and
+default, JSON for an exact `application/json` media range with positive
+quality, or plain text for an exact `text/plain` range with positive quality;
+API paths return JSON. Health output includes build and
 uptime metadata plus application, database, cache, disk, and maintenance
 status. Maintenance state currently exists only in process memory; durable
 recovery is unfinished and tracked in `TODO.AI.md`.

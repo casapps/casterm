@@ -68,7 +68,12 @@ under the project-scoped temporary root before building; output never belongs
 in the checkout:
 
 ```sh
-python3 -m mkdocs build --site-dir "$SITE_DIR"
+docker run --rm \
+  -v "$PWD":/app \
+  -v "$SITE_DIR":/site \
+  -w /app \
+  python:3.14-slim \
+  sh -c 'python -m pip install --disable-pip-version-check -r docs/requirements.txt && python -m mkdocs build --site-dir /site'
 ```
 
 Review the changed files against the current `AI.md` sections before

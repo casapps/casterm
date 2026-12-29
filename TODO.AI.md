@@ -71,26 +71,30 @@
   crawl, 500 error-page assertions, viewport overflow/navigation assertions,
   positive CSRF rejection coverage, and deterministic scenario fixtures/reset
   once their routes and supported service behavior exist.
-- Raise `cargo llvm-cov --workspace --all-features` line coverage from the
-  latest full-gate measurement of 55.32% to the AI.md minimum of 60%. The
-  all-target report includes untested `src/main.rs` orchestration, `xtask`,
-  server database/identity/registry/socket paths, app instance/PTY/broker
-  paths, and GUI/TUI event handling. AI.md also requires `src/main.rs` to be a
-  thin binary entrypoint and the startup/shutdown runtime to live in a tested
-  library `app::run`; the current binary still owns the orchestration and
-  `src/lib.rs` is absent. Add behavior-focused tests and complete that
-  architecture; do not weaken the threshold or omit project code from the
-  report.
+- Complete the AI.md thin-entrypoint architecture: `src/main.rs` must contain
+  only `main()`, configuration parsing/building belongs in `src/config.rs`,
+  and startup, cancellation, and graceful shutdown belong in a testable
+  library `app::run`. The thin entrypoint and library module now exist, and
+  `app::run` has a listener-ready, request, cancellation, and clean-return test.
+  `ServerConfig` still wraps CLI state instead of aggregating the merged file
+  configuration; path setup, privilege transition, logging, PID handling,
+  startup ordering, and step 13 file-backed config loading remain outside the
+  required application runtime. SIGTERM, SIGINT, and SIGQUIT now enter graceful
+  cancellation; SIGHUP handling, log reopen, status dump, and the complete
+  startup signal table remain. Move the startup responsibilities into the
+  library runtime and test empty-install and prior-release startup shapes.
 - Verify all 89 bundled theme records, including exact source revision,
   retrieval date, license terms, and modifications; restore provenance for
   themes marked with no source in `docs/theme-attributions.md`.
-- Review the currently reported unmaintained-crate advisories and duplicate
-  `winreg` versions; resolve or document each accepted finding in the project
-  dependency policy.
 - Regenerate and verify the third-party `LICENSE.md` section from the current
   Cargo.lock and complete bundled-asset attribution. Verify the project
   attribution and license drift gates against the generated output.
-- Run the project-defined Docker test and quality gates and each applicable
-  provider workflow after the current source and governance changes are
-  integrated. No validation was run in the documentation/governance work
-  session.
+- Run and resolve each applicable provider workflow after the current source
+  and governance changes are integrated.
+- Complete the FreeBSD build path. The Rust image compiles the Rust target
+  but cannot compile the vendored AWS-LC C backend or link FreeBSD base
+  libraries; the available Incus host has `/dev/kvm` but no QEMU executable,
+  so the required FreeBSD guest build and runtime check could not start.
+  Provide the supported target sysroot/cross compiler or QEMU/KVM guest runner,
+  then build and inspect the artifact against AI.md's FreeBSD dependency
+  allowlist.

@@ -5,9 +5,10 @@ protected browser route shells, and static assets. Public information endpoints
 do not require authentication. Instance API routes require a per-system-user
 `sys_` token in `Authorization: Bearer`. Protected browser `GET` routes accept
 either a valid session cookie or bearer token; browser form mutations require
-a session cookie and CSRF token. Do not put credentials in URLs. The normal
-server startup currently uses an unavailable system-user provider, so
-protected flows cannot complete.
+a session cookie and CSRF token. Do not put credentials in URLs. User-scope
+server startup authenticates enrolled tokens against its SQLite database;
+system-scope startup resolves tokens through the privileged broker. First-run
+`user.token` creation and the token-rotation commands remain unfinished.
 
 ## Public endpoints
 
@@ -90,7 +91,7 @@ missing browser credentials redirects page `GET` requests to login; protected
 mutations fail with `401`. Invalid CSRF is `403`. The WebSocket checks `Origin`
 and requires `?instance={name}`. Its
 text control messages and terminal byte stream are defined in the
-[web client contract](../SPEC.md#web-client-implementation).
+[web client contract](https://github.com/casapps/casterm/blob/main/SPEC.md#web-client-implementation).
 
 ## Static assets
 
@@ -98,11 +99,10 @@ The server serves `/static/css/common.css`, `/static/css/components.css`,
 `/static/css/public.css`, `/static/js/app.js`, `/manifest.webmanifest`, and
 `/service-worker.js`. There is no Swagger or GraphQL documentation endpoint.
 
-## Current authentication limitation
+## Token lifecycle status
 
-The normal `--server` startup currently wires an unavailable system-user
-provider. Login therefore rejects credentials, and protected instance/API
-operations cannot reach a working per-user instance service. The browser forms
-and route handlers are mounted, but they do not provide a working authenticated
-terminal session yet. Public pages and public API representations remain
-available. See [TODO.AI.md](../TODO.AI.md).
+Login and protected instance routes work when a valid `sys_` token has been
+enrolled through the current user's registry. The client does not yet create
+the private `user.token` file on first run or provide the required rotation
+flows. Those unfinished lifecycle paths are tracked in the repository's
+[implementation backlog](https://github.com/casapps/casterm/blob/main/TODO.AI.md).
