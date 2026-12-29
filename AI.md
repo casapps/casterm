@@ -372,13 +372,12 @@ Project root is `{project_dir}`: the Git top-level from `git rev-parse --show-to
 
 ### CRITICAL: One Coherent Product
 
-This specification defines **one Rust product** with shared core business logic and distinct executables:
+This specification defines **one Rust application** with a single set of shared core business logic and multiple presentation/operation layers:
 
-- The required `{project_name}` server serves the full web frontend and JSON API.
-- The required `{project_name}-cli` client provides the declared CLI/TUI surfaces. When IDEA.md declares GUI, the separate `{project_name}-gui-{os}-{arch}` client artifact provides the GUI surface.
-- The optional `{project_name}-agent` is a separate user-scope process when IDEA.md declares an agent.
+- Native **CLI/TUI** surfaces in the default static binary and a separate optional **GUI** artifact when IDEA.md declares GUI (per PART 2's Application Model and PART 4's Runtime Mode Selection), and
+- A **full server** — frontend (web UI) and backend (JSON API) together, never referred to as an "API server" or "API-only service" — that both artifacts can run.
 
-The client and server are separate processes built from the same source tree and use the same domain rules. The server binary is never the client binary. A GUI build is a client artifact and does not embed or start the server process. The GUI build contains the declared GUI/TUI/CLI surfaces and follows the platform runtime-library rules below.
+One product uses one shared core and runs as one process; the only second program is the optional agent, `{project_name}-agent`, built when IDEA.md declares `Component: agent` (PART 4 → "Agent"). The default static binary contains the CLI/TUI surfaces declared in IDEA.md and the full server. When IDEA.md declares a GUI, the optional GUI artifact is a separate build of the same product and also contains the full server; it is not a split client/server product. Both artifacts use the same CI pipeline.
 
 ### CRITICAL: No Host Toolchain or Binary Execution
 
@@ -403,12 +402,12 @@ This project's source code is **exclusively Rust** — application, library, ser
 - Build-time and application task logic in `build.rs` and optional `xtask/` is written in Rust. Makefile and script targets may orchestrate Docker and invoke Rust tools, but MUST NOT contain application or build-task logic.
 - Small `docker/rootfs/usr/local/bin/entrypoint.sh` and `docker/` shell helpers are tolerated because they orchestrate the container, not the application; they MUST NOT contain application or server logic
 - Third-party crates that internally vendor C code (e.g., compression, crypto, SQLite, GUI) are allowed only when (a) no pure-Rust equivalent is viable, (b) the C code is statically linked into the final binary, (c) it does NOT require a system C lib at runtime (no `*-sys`-style dynamic linkage to system-installed `.so`/`.dylib`/`.dll`), and (d) the dependency is documented in `IDEA.md` and `LICENSE.md`. `aws-lc-rs` (the `rustls` crypto provider) and SQLx bundled SQLite (the required local SQLite driver in PART 6 → "SQLite Driver") are pre-granted exceptions; both still require LICENSE.md attribution and neither needs a per-project IDEA.md exception. `ring` is deprecated by `rustls`, has no ML-KEM and is not used (`cargo tree -i ring` prints nothing) — still requires LICENSE.md attribution but no per-project IDEA.md write-up. Other vendored-C dependencies remain per-project IDEA.md exceptions
-- **Prefer pure-Rust crates whenever a viable one exists** — this is what makes the self-contained static-binary artifact rule and cross-platform GUI/server (Windows / macOS / Linux / BSD) achievable in practice; every `*-sys` crate dragged in becomes a portability and build-system tax. See PART 6 → "Pure-Rust Library Stack" for the recommended crate-by-capability list
+- **Prefer pure-Rust crates whenever a viable one exists** — this is what makes the single-static-binary rule and cross-platform GUI/server (Windows / macOS / Linux / BSD) achievable in practice; every `*-sys` crate dragged in becomes a portability and build-system tax. See PART 6 → "Pure-Rust Library Stack" for the recommended crate-by-capability list
 - Never introduce a build that requires a system C/C++ toolchain on the user's machine — the project Docker image is the only required build environment
 
-### CRITICAL: Static Binary Artifacts
+### CRITICAL: Single Static Binary
 
-The required deliverables for each supported target are a statically linked `{project_name}` server binary and a statically linked `{project_name}-cli` client binary. The server contains the full frontend and backend; the client contains the declared CLI/TUI application layers. When IDEA.md declares GUI, the separate GUI client artifact in "GUI Build Separation" is an additional build of the client, not of the server.
+The required deliverable for each supported target is **one statically linked default binary** that runs without external runtime dependencies beyond the kernel and contains the full server (frontend + backend) and the declared CLI/TUI application layers. When IDEA.md declares a GUI, the separate GUI artifact in "GUI Build Separation" is an additional build of the same product and also contains the full server.
 
 **Required build outputs per target:**
 
@@ -429,11 +428,11 @@ The required deliverables for each supported target are a statically linked `{pr
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies
 - The GUI is not part of these static artifacts: it is the separate `gui` artifact ("GUI Build Separation")
 - Plugin systems, `dlopen` of arbitrary user code, and runtime extension loading from disk are forbidden unless IDEA.md explicitly defines a hardened plugin contract
-- Server capability (database driver, web templating, HTTP stack) is compiled into the `{project_name}` server binary; the TUI/CLI client is the separate `{project_name}-cli` artifact
+- Server capability (database driver, web templating, HTTP stack) is compiled into the same binary as the TUI/CLI layers — there is no separate "server-only" build artifact
 
 ### CRITICAL: Self-Contained Assets (with a Scoped Runtime-Data Exception)
 
-Core application assets — UI templates, static web assets, fonts, icons, themes, JSON schemas, i18n locale files, default config — are embedded at build time via `include_bytes!`, `include_str!`, or `rust-embed`. A new install on an air-gapped machine MUST work end-to-end with the required server and `{project_name}-cli` client present, plus the separate GUI client artifact when IDEA.md declares GUI: no CDN or network fetch is required to render a page, start the server, or use the CLI/TUI/GUI. The `assets/` directory in the repo is a build-time source tree for embedding, not a runtime install target.
+Core application assets — UI templates, static web assets, fonts, icons, themes, JSON schemas, i18n locale files, default config — are embedded at build time via `include_bytes!`, `include_str!`, or `rust-embed`. A new install on an air-gapped machine MUST work end-to-end (native UI AND server mode) with the default static binary present, plus the separate GUI artifact when IDEA.md declares GUI: no CDN or network fetch is required to render a page, start the server, or use the CLI/TUI/GUI. The `assets/` directory in the repo is a build-time source tree for embedding, not a runtime install target.
 
 **Scoped exception — operational security/threat-intelligence data:** GeoIP databases, IP/domain blocklists, CVE feeds, and vulnerability-scanner databases (e.g., Trivy DB) are explicitly NOT embedded and NOT required for first-run functionality. They are externally sourced, frequently changing datasets downloaded on first run and kept current by the built-in scheduler (see PART 17 and PART 18). This is not a violation of the self-contained-assets rule: GeoIP remains always active, but country lookup is unavailable until its dataset is fetched; other threat-intelligence checks report unavailable or degraded until their data is available. The air-gapped guarantee applies to *core product function*, not to live threat intelligence. Document any such exception in `IDEA.md` under a "Runtime Data Sources" note.
 
@@ -447,7 +446,7 @@ Core application assets — UI templates, static web assets, fonts, icons, theme
 
 ## Full Web Application Architecture
 
-A HYBRID project's server persona is a FULL web application — frontend AND backend together, in the `{project_name}` server process, sharing server config, auth, and database. It is never "an API" in isolation. The `{project_name}-cli` client is a separate process.
+A HYBRID project's server persona is a FULL web application — frontend AND backend together, in the same binary, sharing the same process, config, and auth. It is never "an API" in isolation.
 
 | Client type | Access path |
 |---|---|
@@ -514,7 +513,7 @@ Every change is verified against ground truth before being reported as done — 
 | Library/business logic | Run the relevant unit tests in-container; add a test if none covers it |
 | Behavior-preserving refactor | Run full test suite before and after; outputs must match |
 | CLI/TUI/GUI binary | Run the binary in-container (Incus) exercising the affected surface; GUI changes are verified against both X11 and Wayland backends |
-| Static artifact requirement | Inspect every Linux musl release executable's ELF metadata; require no interpreter program header and no `DT_NEEDED` entries |
+| Single static binary requirement | Inspect Linux musl ELF metadata; require no interpreter program header and no `DT_NEEDED` entries |
 | Asset embedding | Confirm the binary runs with no external asset directory present |
 | Server routes (web + API) | Exercise both the web page and the JSON endpoint for the changed feature |
 | Performance change | Benchmark before/after in-container |
@@ -1400,14 +1399,14 @@ For linked or copied code dependencies, follow "Licensing Policy"; AGPL integrat
 
 # PART 2: APPLICATION & SERVER MODEL
 
-This is the most important reconciliation in the HYBRID specification: the product has a server process and a native client process backed by one shared core. The required `{project_name}` server and `{project_name}-cli` client are separate binaries; an optional agent and declared GUI client artifact are separate builds.
+This is the most important reconciliation in the HYBRID specification: the project is not "an app that happens to also serve HTTP," and it is not "a server that happens to also have a CLI." It is one Rust product with one set of shared core logic and two coexisting operational personas. The default static binary contains CLI/TUI plus the server; a declared GUI is a separate artifact of the same product.
 
 ## Product Model
 
-`{project_name}` ships a required server binary and a required `{project_name}-cli` client binary, built from one shared Rust source tree. The required client owns the declared CLI/TUI surfaces; the server owns the web frontend and API. When IDEA.md declares GUI, publish the separate `{project_name}-gui-{os}-{arch}` client artifact defined by "GUI Build Separation". When IDEA.md declares an agent, publish the separate optional `{project_name}-agent` artifact.
+`{project_name}` ships with a default statically linked Rust binary that contains the declared CLI/TUI surfaces and can run the full server. When IDEA.md declares a GUI, a separate GUI artifact built from the same code can run the same full server:
 
-1. **A native client** — the required `{project_name}-cli` binary runs the declared CLI/TUI surfaces. When IDEA.md declares GUI, the separate GUI client artifact provides the GUI surface. Both use the project's shared core logic and PART 4's Runtime Mode Selection rules; and
-2. **A full server** — the required `{project_name}` binary serves the frontend (web UI) and backend (JSON API under `/api/{api_version}/...`) together, sharing config, auth, database, and business logic with the native client. Never call this persona "an API server" or "an API" in isolation — it is "the server," and it always includes both the web frontend and the API backend (PART 0 § Full Web Application Architecture).
+1. **A native application** — the declared CLI/TUI presentation layers in the default static binary, plus the GUI in the separate optional GUI artifact when IDEA.md declares it; all use the project's shared core logic and PART 4's Runtime Mode Selection rules; and
+2. **A full server** — frontend (web UI) and backend (JSON API under `/api/{api_version}/...`) together, sharing the same config, auth, database, and business logic as the native application. Both artifacts can run this server. Never call this persona "an API server" or "an API" in isolation — it is "the server," and it always includes both the web frontend and the API backend (PART 0 § Full Web Application Architecture).
 
 Both personas may make outbound network calls to remote services they consume (as an application would); the server persona additionally *hosts* — it accepts inbound connections and serves both browsers and API clients.
 
@@ -1419,10 +1418,10 @@ Both personas may make outbound network calls to remote services they consume (a
 
 ## How the Two Personas Coexist
 
-The required `{project_name}` server and `{project_name}-cli` client are separate executables built from the same compiled `internal`/`src` package tree. The client is the native interactive program; the server is the headless web service. Runtime mode selection (fully specified in PART 4) chooses TUI/CLI inside the required client and GUI/TUI/CLI inside the additional GUI client artifact, while the server uses only server-persona settings:
+They use the same compiled `internal`/`src` package tree — not separate client and server products. The default static artifact contains CLI/TUI plus the full server; the optional GUI artifact contains the GUI plus that same server. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
-- **Interactive CLI/TUI start** invokes `{project_name}-cli`, which auto-detects TUI vs. CLI per PART 4's detection rules and connects to the local server through the declared IPC contract. When GUI is declared, the separate `{project_name}-gui-{os}-{arch}` client artifact auto-detects GUI/TUI/CLI and uses the same IPC contract.
-- **Headless start** invokes `{project_name}` through a service manager or with `--server {user|system}`. It holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of the server process. The server binary presents no GUI/TUI/CLI session.
+- **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `{internal_name}_server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
+- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system}` chooses the server (PART 4 → "`--server {user|system}`").
 
 PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect) and exact flag/subcommand names. The web UI is not a separate program or mode to start: it is part of whichever instance holds `{internal_name}_server.sock`, and every surface, the web UI included, reaches the other instances through the sockets.
 
@@ -1456,13 +1455,11 @@ Debug endpoints are ONLY available when the debug flag is set; otherwise they re
 
 ## Architectural Rule
 
-Use **one shared core layer** with thin adapters for each surface — the GUI/TUI/CLI client, the server's frontend/backend, and the optional agent all use the same domain logic:
+Use **one shared core layer** with thin adapters for each surface — the GUI/TUI/CLI presentation layers on one side, and the server's frontend/backend on the other, both sitting on the same domain logic:
 
 ```text
 src/
-├── main.rs                 # required {project_name} server entry point
-├── bin/cli.rs              # required {project_name}-cli client entry point
-├── bin/agent.rs            # optional {project_name}-agent entry point when IDEA.md declares an agent
+├── main.rs                 # entry point — resolves runtime mode (PART 4): GUI/TUI/CLI app, or server daemon
 ├── assets.rs                # compile-time asset embedding (rust-embed / include_bytes!) — UI assets AND web/PWA frontend assets
 ├── app/                     # shared domain/application logic (used by both the app surfaces and the server)
 ├── config/                  # configuration loading + defaults (server.yml — see PART 5)
@@ -1488,22 +1485,14 @@ src/
 
 ## Binary Model
 
-| Binary | Status | Purpose |
-|---|---|---|
-| `{project_name}` | REQUIRED | Headless server with web frontend and backend |
-| `{project_name}-cli` | REQUIRED | Native client for the declared CLI/TUI surfaces |
-| `{project_name}-agent` | OPTIONAL | Separate user-scope agent process, built only when IDEA.md declares the agent component |
-
-The server, client and optional agent use the same shared source tree and business logic, but ship as separate executables. CLI is the required client artifact; it is not a subcommand of the server binary. The in-tree output names are exactly `{project_name}`, `{project_name}-cli`, and, when declared, `{project_name}-agent`.
-
-Released binaries use `{project_name}[-cli|-agent]-{platform}-{arch}{.ext}` (for example `{project_name}-linux-amd64`, `{project_name}-cli-linux-amd64`, and `{project_name}-agent-linux-amd64`) across the targets supported by the relevant artifact. The in-tree/local server name is `{project_name}`. Install `{project_name}-cli` beside the server executable for interactive use; service units and containers run `{project_name}` only. Install the optional agent as its own executable only when IDEA.md declares it.
+Released binaries are named `{project_name}-{platform}-{arch}{.ext}` (e.g. `{project_name}-linux-amd64`, `{project_name}-windows-amd64.exe`, `{project_name}-darwin-arm64`) across all release targets in PART 0's target table. The in-tree/local build name is the bare `{project_name}`. When IDEA.md declares `Component: agent`, every build also produces the separate agent binary, `{project_name}-agent` (`{project_name}-agent-{platform}-{arch}{.ext}`).
 
 **Binary naming rules:**
 
-Distribution artifact names follow this schema:
+Distribution artifact names follow the schema:
 
 ```
-{project_name}[-cli|-agent]-{platform}-{arch}{.ext}
+{project_name}-{platform}-{arch}{.ext}
 ```
 
 | Token | Allowed values |
@@ -1519,8 +1508,6 @@ Distribution artifact names follow this schema:
 | Rust target triple | Artifact name |
 |--------------------|---------------|
 | `x86_64-unknown-linux-musl` | `{project_name}-linux-amd64` |
-| `x86_64-unknown-linux-musl` client | `{project_name}-cli-linux-amd64` |
-| `x86_64-unknown-linux-musl` agent | `{project_name}-agent-linux-amd64` |
 | `aarch64-unknown-linux-musl` | `{project_name}-linux-arm64` |
 | `armv7-unknown-linux-musleabihf` | `{project_name}-linux-armv7` |
 | `x86_64-pc-windows-gnu` | `{project_name}-windows-amd64.exe` |
@@ -1531,30 +1518,32 @@ Distribution artifact names follow this schema:
 
 **Other rules:** local (in-tree) primary binary name is `{project_name}` with no platform/arch suffix during development. Helper binaries use `{project_name}-{tool}` in-tree and `{project_name}-{tool}-{platform}-{arch}{.ext}` for distribution. Release checksums are published as combined `sha256.txt` / `sha512.txt` manifests covering every other published asset, not one file per artifact; neither manifest includes itself or the other manifest (see PART 24 → "Release Integrity").
 
-**Single-binary rule:** each required role has one self-sufficient executable: `{project_name}` for the server and `{project_name}-cli` for the native client. When IDEA.md declares GUI, its separate GUI client artifact is another self-contained build of the client. The optional agent is a separate role and artifact only when declared. Helper binaries are not a substitute for putting client features into `{project_name}-cli` or server features into `{project_name}`.
+**Single-binary rule:** the default user experience is "download one file, run it" — whether that run resolves to a CLI/TUI application or a running server (PART 4). The default static binary MUST be self-sufficient (PART 0 → "Self-Contained Assets"). When IDEA.md declares GUI, its separate GUI artifact is an additional self-contained build of the same product. Helper binaries are not a substitute for putting features into the default binary or declared GUI artifact; if a feature can live behind a CLI subcommand of the default binary or the dedicated client, it MUST.
 
 ## GUI/TUI/CLI Capability Rule
 
-The server persona (frontend + backend) is present whenever IDEA.md scopes the project as HYBRID. The required `{project_name}-cli` client provides CLI and any declared TUI surface. When GUI is declared, the separate GUI client artifact provides GUI and its declared CLI/TUI surfaces. A server binary is never substituted for the required client artifact.
+A HYBRID project's application persona may implement one, two, or all three of GUI/TUI/CLI — `IDEA.md` declares which surfaces are in scope. Regardless of which application surfaces exist, the server persona (frontend + backend) is present whenever `IDEA.md` scopes the project as a HYBRID project — that is what distinguishes a HYBRID project from a plain APPLICATION-only project.
 
 ## Binary Requirements Summary
 
 | Requirement | Rule |
 |---|---|
 | Linkage | Statically linked per PART 0's target table (musl on Linux), no runtime dependencies |
-| Client behavior | `{project_name}-cli` auto-detects TUI/CLI per PART 4; the additional GUI artifact auto-detects GUI/TUI/CLI; both connect through the local IPC contract |
-| Server behavior | `{project_name}` holds `{internal_name}_server.sock` and runs the web UI (`web.enabled`, on by default); auto-creates `server.yml` and required directories on first run; prints a startup banner; PID file on by default; handles standard signals for graceful shutdown |
-| Windows double-click | The client opens its declared native surface; the server binary opens a console showing server status |
+| Default behavior (no args, interactive session) | Runtime mode auto-detection selects GUI/TUI/CLI per PART 4 |
+| Default behavior (service or headless start) | Holds `{internal_name}_server.sock` and runs the web UI (`web.enabled`, on by default); auto-creates `server.yml` and required directories on first run; prints a startup banner; PID file on by default; handles standard signals for graceful shutdown |
+| Agent (only when declared) | `{project_name}-agent` is a second statically linked binary with its own entry point (`src/agent/`); it never serves the web UI and ships no GUI |
+| Windows double-click | Opens a console window showing server/app status as appropriate to the persona started |
 | Embedded assets | Templates, static web assets, fonts, icons, i18n locales, default config — embedded via `include_bytes!`/`include_str!`/`rust-embed` (PART 0) |
 | External runtime data | GeoIP/blocklist/CVE/Trivy databases — explicitly excluded from embedding, scheduler-downloaded on first run (PART 0, PART 17, PART 18) |
-| First run | The client discovers or starts the local user server through the declared IPC contract; the server creates its defaults. When the project implements server admin, the web server serves the one-time token-based web setup wizard (PART 28) |
+| First run | No surface asks for a server: the binary creates its defaults and works over the local sockets. When the project implements server admin, the web server serves the one-time token-based web setup wizard (PART 28) |
 
 ## Binary-Specific Behavior
 
 | Persona | Interactive UI? | Behavior |
 |---|---|---|
-| Server (`{project_name}`) | No | Foreground process with a status banner and structured logs; not interactive; the only way to configure it is `server.yml` and server flags/env (PART 5), never an in-process prompt |
-| CLI client (`{project_name}-cli`) | Yes | Full interactive client; an explicit command that requires unavailable interactivity returns a clear error (not a hang) |
+| Server (frontend + backend) | No | Foreground process with a status banner and structured logs; not interactive; the only way to configure it is `server.yml` and CLI flags/env (PART 5), never an in-process prompt |
+| Agent (`{project_name}-agent`, only when declared) | No | Separate user-scope program that dials out to a central server (PART 4 → "Agent") |
+| CLI | Yes | Full interactive application; an explicit CLI command that requires unavailable interactivity returns a clear error (not a hang). Automatic no-TTY/no-display/no-command startup selects the headless server persona |
 | TUI | Yes (when a suitable terminal is attached) | Full interactive application per PART 4's terminal-capability detection |
 | GUI | Yes (when a display is attached) | Full interactive application per PART 4's display detection |
 
@@ -1721,7 +1710,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 
 **The root project directory is**: `./` (relative paths shown below - can be located anywhere on your system)
 
-**The required static Rust artifacts are the `{project_name}` server and `{project_name}-cli` client, built from one shared source tree. When IDEA.md declares GUI, publish the additional `{project_name}-gui-{os}-{arch}` client artifact; when it declares an agent, publish the optional `{project_name}-agent` artifact. `src/` holds separate entry points over shared domain logic.**
+**The default static Rust build contains the declared CLI/TUI surfaces and the full server (frontend+backend). When IDEA.md declares GUI, a separate GUI artifact is built from the same source tree and contains the GUI and full server. `src/` holds native-app entry points and server modules side by side; this is one product with a shared core, never separate client and server products.**
 
 ```
 ./                          # Root project directory (git top-level)
@@ -1808,15 +1797,14 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 ├── .cargo/
 │   ├── config.toml         # static-linking rustflags per target
 │   └── release-paths.toml   # release-only source path remapping
-├── src/                     # Shared source tree for server, client and optional agent artifacts
-│   ├── main.rs               # {project_name} server entry point
-│   ├── bin/cli.rs            # {project_name}-cli client entry point
-│   ├── bin/agent.rs          # optional {project_name}-agent entry point when IDEA.md declares it
+├── src/                     # Shared source tree for default static and optional GUI artifacts
+│   ├── main.rs               # single entrypoint: dispatches to gui/tui/cli/server per PART 4 mode selection
 │   ├── app/                  # shared application/domain logic used by every mode
 │   ├── ui/                   # native-app front ends
 │   │   ├── gui/               # GUI entrypoint/widgets
 │   │   ├── tui/               # TUI entrypoint/screens
 │   │   └── cli/               # CLI entrypoint/subcommands
+│   ├── agent/                  # optional {project_name}-agent entry point, only when IDEA.md declares it
 │   ├── server/                # server bootstrap: listener, startup sequence, shutdown, service mode
 │   ├── routes/                 # HTTP route handlers (see PART 13)
 │   ├── db/                     # database layer: schema, migrations, queries (see PART 10)
@@ -2212,7 +2200,7 @@ cd /path/to/project && docker build -f docker/Dockerfile .
 | Rule | Description |
 |------|-------------|
 | **Always Latest Stable** | Use latest stable Rust version (NEVER hardcode specific versions) |
-| **Build Only** | Rust is only for building, not runtime (self-contained static executable artifacts) |
+| **Build Only** | Rust is only for building, not runtime (single static binary) |
 | **Cargo.toml** | Set to current latest stable edition |
 | **Docker** | Use `casjaysdev/rust:latest` for builds (always use this exact unpinned image) |
 | **CI/CD** | Build/test inside the `casjaysdev/rust:latest` job container (Jenkins alone runs it with `docker run` on its labeled agents; never `actions-rs/toolchain`, never pinned tags) |
@@ -2744,7 +2732,7 @@ volumes:
 
 **The server and the CLI (CLI, TUI, GUI and the signed-in web UI) never share a configuration file, data directory, cache or log.** Server means whatever serves `{internal_name}_server.sock` and the web UI, whichever process that is.
 
-In every path of this specification, `{config_dir}`, `{data_dir}`, `{cache_dir}` and `{log_dir}` are the directories of the side the text is about. For the server, `--server system` uses the privileged tables above (Docker: the Docker table), while `--server user` uses a `server/` folder inside the user's directories (the User tables above). The client and optional agent use their user's directories; CLI-side paths are written `{cli_config_dir}`, `{cli_data_dir}`, `{cli_log_dir}` and `{socket_dir}`. The client and agent always use the user's directories, root and Administrator included, and never write a system path.
+In every path of this specification, `{config_dir}`, `{data_dir}`, `{cache_dir}` and `{log_dir}` are the directories of the side the text is about. For the server, `--server system` uses the privileged tables above (Docker: the Docker table), and `--server user` and `{project_name}-agent` use a `server/` folder inside the user's directories (the User tables above). CLI-side paths are written `{cli_config_dir}`, `{cli_data_dir}`, `{cli_log_dir}` and `{socket_dir}`. The CLI side always uses the user's directories, root and Administrator included, and never writes a system path.
 
 | Name | Linux and BSD | macOS | Windows |
 |------|---------------|-------|---------|
@@ -2793,7 +2781,7 @@ Before proceeding, confirm you understand:
 **Override priority is:**
 A service manager always runs headless ("Headless"); nothing overrides that. Otherwise:
 
-1. An explicit `--server {user|system}` selects the server persona; the optional agent is a separate `{project_name}-agent` executable (PART 4 → "Agent")
+1. An explicit `--server {user|system}` selects the server persona; the agent is the separate `{project_name}-agent` program (PART 4 → "Agent")
 2. `display.mode` in `cli.yml` (`auto`, `gui` or `tui`; the global file, then the user's; "CLI Display Mode Hierarchy")
 3. automatic detection using the priority above
 
@@ -2863,7 +2851,7 @@ CLI is the **required** fallback and the default for non-interactive work.
 
 ## Reference Detection Logic
 
-Server-persona selection has two inputs: an explicit `--server {user|system}` flag on `{project_name}`, or launch by a detected service manager/headless startup. There is no server-persona environment variable or config key. The optional agent is a separate `{project_name}-agent` executable, not a server persona. The server's `--mode` / `MODE` or `server.mode` selects only `production`, `development` or `debug`.
+Server-persona selection has three inputs: an explicit `--server {user|system}` CLI flag; launch by a detected service manager; or headless detection (no TTY, no display and no command). There is no server-persona environment variable or config key. The separate application mode uses `--mode` / `MODE` or `server.mode` and only selects `production`, `development` or `debug`; it never selects the server persona.
 
 ```rust
 pub enum UiMode {
@@ -3215,7 +3203,7 @@ Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this command can retu
 ## Shell Help Output
 
 ```bash
-$ {project_name}-cli --shell --help
+$ {project_name} --shell --help
 Shell integration commands:
 
   completions [SHELL]   Print shell completion script
@@ -3228,17 +3216,17 @@ Shell integration commands:
 Usage:
   # Add to shell profile for persistent completions
   # bash
-  {project_name}-cli --shell init >> ~/.bashrc
+  {project_name} --shell init >> ~/.bashrc
   # zsh
-  {project_name}-cli --shell init >> ~/.zshrc
+  {project_name} --shell init >> ~/.zshrc
   # fish
-  {project_name}-cli --shell init >> ~/.config/fish/config.fish
+  {project_name} --shell init >> ~/.config/fish/config.fish
 
   # Or eval directly for current session
-  eval "$({project_name}-cli --shell init)"
+  eval "$({project_name} --shell init)"
 
   # Generate completion script only
-  {project_name}-cli --shell completions bash > /etc/bash_completion.d/{project_name}-cli
+  {project_name} --shell completions bash > /etc/bash_completion.d/{project_name}
 
 Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this command can return):
 74  I/O error (the output could not be written)
@@ -3819,7 +3807,7 @@ To reach that user's sockets the holder starts a **relay**: the same binary, run
 
 ## Agent (only when IDEA.md declares `Component: agent`)
 
-**The agent is a separate optional `{project_name}-agent` executable, not a server mode.** It runs on another machine as one user, does for that user's sockets what the server does locally (track, create, attach, close), and opens one outbound connection to a central web server, so that one web UI reaches every enrolled machine. It listens on nothing and serves no HTTP. A project that does not declare the component has no agent executable, command, route, page or token scope.
+**The agent is the server without the web UI and the API.** It runs on another machine as one user, does for that user's sockets what the server does locally (track, create, attach, close), and opens one outbound connection to a central web server, so that one web UI reaches every enrolled machine. It listens on nothing and serves no HTTP. It is a separate binary, `{project_name}-agent`, built from the same source tree and only when the component is declared; it has no `--server` value of its own. A project that does not declare the component builds no agent binary and has no agent command, route, page or token scope.
 
 | Rule | Detail |
 |---|---|
@@ -3837,16 +3825,16 @@ To reach that user's sockets the holder starts a **relay**: the same binary, run
 | Command (on the remote machine) | Does |
 |---|---|
 | `{project_name}-agent` | Runs the agent in the foreground |
-| `{project_name}-agent enroll URL --token-file -` | Writes `agent.yml` and `agent.token` (0600) in the agent user's config directory; the token comes on standard input, never as an argument |
+| `{project_name}-agent enroll URL --token-file -` | Writes `agent.yml` and `agent.token` (0600) in the agent user's `{config_dir}` (the `--server user` folder, PART 3); the token comes on standard input, never as an argument |
 | `{project_name}-agent status` | The central server and account, whether connected, and the local sockets |
 | `{project_name}-agent remove` | Deletes the enrollment and its token |
 | `{project_name}-agent --service --install` | Installs a USER service: systemd user unit, macOS LaunchAgent, Windows task at logon. Never a system service |
 
 | Command (on the central machine, as the user; also in the TUI and GUI) | Does |
 |---|---|
-| `{project_name}-cli agent add NAME` | Creates the machine's token and prints it once with the enroll command. Warns when `web.enabled` is falsy, because agents connect to the web server |
-| `{project_name}-cli agent list` | The user's machines: name, created, last connected |
-| `{project_name}-cli agent revoke NAME` | Revokes the machine |
+| `{project_name} agent add NAME` | Creates the machine's token and prints it once with the enroll command. Warns when `web.enabled` is falsy, because agents connect to the web server |
+| `{project_name} agent list` | The user's machines: name, created, last connected |
+| `{project_name} agent revoke NAME` | Revokes the machine |
 
 A user service runs only while its user has a session. `--service --install` and `enroll` say so: on Linux they check lingering and name `loginctl enable-linger` when it is off; on macOS and Windows the agent runs while the user is logged in, and no password is stored to get around that.
 
@@ -3892,7 +3880,7 @@ An agent's record (`name`, `created_at`, `last_seen_at`) lives with its token ha
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
-The server binary runs in one of two deployment modes, selected by `--server` ("`--server {user|system}`" below); there is no config key for it. The agent is a separate executable:
+The server persona runs in one of two deployment modes, selected by `--server` ("`--server {user|system}`" below); there is no config key for it:
 
 | Mode | Who starts it | Network binding | Serves |
 |---|---|---|---|
@@ -3906,7 +3894,6 @@ The server binary runs in one of two deployment modes, selected by `--server` ("
 | Value | Meaning |
 |---|---|
 | `user` (default) | The invoking user's own configuration, data and directories, root and Administrator included: they are that user |
-| `agent` | The invoking user's agent ("Agent"), only when IDEA.md declares `Component: agent` |
 | `system` | Requires root or Administrator (otherwise exit `77` with the reason on stderr). Uses the system `{config_dir}`, data and log directories of PART 3, holds the system `{internal_name}_server.sock`, and runs the broker and the web server |
 
 **The system scope covers the server only:** `{internal_name}_server.sock`, the socket registry, the token store, the one web server and their own configuration, TLS certificates, logs and state. It never makes users' sockets, instances, data or `cli.yml` system level, and CLI, TUI and GUI stay user level.
@@ -5685,7 +5672,7 @@ contact:
     email: admin@example.com
 ```
 
-**Personal instance, one server process:**
+**Personal instance, one binary, nothing else:**
 
 ```yaml
 server:
@@ -6717,7 +6704,7 @@ Before proceeding, confirm you understand:
 |------|-------------|
 | Rust edition | Use the current stable Rust edition declared in `Cargo.toml` |
 | Toolchain channel | Stable by default; toolchain version pinned in `rust-toolchain.toml` |
-| Targets | Static targets pre-installed in the Docker image: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, Windows GNU targets (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnullvm`) with `+crt-static` — the image ships no MSVC toolchain, so `*-pc-windows-msvc` is NOT buildable — Apple Silicon + x86_64 macOS. `x86_64-unknown-freebsd` is pre-installed. An additional BSD target is in scope only when the pinned toolchain publishes its `rust-std` component or the project defines and tests a `build-std` or native-guest build procedure. Verify support against the pinned toolchain's official manifest; `rustup target add` alone does not make an unpublished target buildable. Include each supported BSD target in the build and CI matrices (PART 0 → "Static Binary Artifacts") |
+| Targets | Static targets pre-installed in the Docker image: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, Windows GNU targets (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnullvm`) with `+crt-static` — the image ships no MSVC toolchain, so `*-pc-windows-msvc` is NOT buildable — Apple Silicon + x86_64 macOS. `x86_64-unknown-freebsd` is pre-installed; other BSD targets (`netbsd`, `openbsd`, aarch64 equivalents) are opt-in via `rustup target add` when IDEA.md declares them in scope (PART 0 → "Single Static Binary") |
 | Formatting | `rustfmt` is required; default `max_width = 100` — do not override without a `rustfmt.toml` |
 | Linting | `clippy` is required |
 | Testing | `cargo test` is required |
@@ -6726,7 +6713,7 @@ Before proceeding, confirm you understand:
 
 ## Pure-Rust Library Stack
 
-This is the recommended starting point for satisfying common application and server needs with crates that do **not** drag in `*-sys` C dependencies. Pure-Rust crates are what make self-contained static executable artifacts for Windows, macOS, Linux, and BSD achievable; every C-linked crate becomes a portability tax across that target matrix.
+This is the recommended starting point for satisfying common application and server needs with crates that do **not** drag in `*-sys` C dependencies. Pure-Rust crates are what make a single static binary that works on Windows, macOS, Linux, and BSD achievable; every C-linked crate becomes a portability tax across that target matrix.
 
 **Rule:** when a capability below is needed, prefer the pure-Rust option. Only deviate when (a) the pure-Rust option is not viable for the project's actual requirements, AND (b) the deviation is documented per the Rust-Only Application rule (PART 0 → "Rust-Only Application"). PART 0 pre-grants `aws-lc-rs` and the SQLx bundled SQLite driver required by "SQLite Driver"; both still require LICENSE.md attribution, but neither needs a per-project IDEA.md exception. Every other vendored-C deviation requires an IDEA.md exception and LICENSE.md attribution.
 
@@ -6840,19 +6827,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [target.aarch64-pc-windows-gnullvm]
 rustflags = ["-C", "target-feature=+crt-static"]
 ```
-- `Cargo.toml` declares server and client binary targets named exactly `{project_name}` and `{project_name}-cli`, with paths to their separate entry points. If IDEA.md declares an agent, declare `{project_name}-agent` as a separate target; otherwise omit that target. The GUI artifact is the `{project_name}-cli` target built with the `gui` feature.
-
-Build each role explicitly inside the toolchain container and copy its output to the normalized release name in the project-scoped output directory:
-
-```bash
-cargo --config .cargo/release-paths.toml build --release --target "$TARGET" --bin "{project_name}"
-cargo --config .cargo/release-paths.toml build --release --target "$TARGET" --bin "{project_name}-cli"
-cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target "$TARGET" --bin "{project_name}-cli" # only when GUI is declared
-cargo --config .cargo/release-paths.toml build --release --target "$TARGET" --bin "{project_name}-agent" # only when agent is declared
-```
-
-- Each server, client and declared agent artifact is one self-contained executable per target. The `{project_name}` server embeds its frontend assets, templates and static files; the `{project_name}-cli` client embeds its native UI assets. When IDEA.md declares GUI, the separate GUI client artifact embeds its required assets and follows "GUI Build Separation". Each artifact follows the static-link target rules unless its role has a documented platform-runtime exception.
-- Build the required `{project_name}-cli` client for every supported client target. It contains the declared CLI/TUI surfaces and uses the same release-only path-remapping config as the server. When IDEA.md declares GUI, also build the `{project_name}-gui-{os}-{arch}` artifact from the client target with the `gui` feature. When IDEA.md declares an agent, build `{project_name}-agent` for each supported agent target; do not build it as a server mode or as a client subcommand.
+- The default artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary") — this applies equally when it runs as a server: it embeds its own frontend assets, templates, and static files, and never ships a companion asset directory. When IDEA.md declares a GUI, the separate GUI artifact also embeds its required assets and follows "GUI Build Separation"
 - Keep the static-link rustflags in `.cargo/release-paths.toml`, which only release commands load, and name `--target` on every one of them; never put `+crt-static` in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`, because a command without `--target` (`cargo test`, `cargo clippy`, a coverage run) would apply it to proc-macros and build scripts on the musl image host, which cannot build them statically. Do not set `RUSTFLAGS` because it overrides configured rustflags. The image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
 - All runtime assets are embedded at compile time; the repo's `assets/` directory is build-time input only (PART 0 → "Self-Contained Assets")
 - A static-binary self-check runs as part of CI. On Linux musl, run `llvm23-readobj --program-headers --dynamic-table "$ARTIFACT"`; require successful inspection of an ELF file with a `ProgramHeaders` block, and fail if the output contains `Type: PT_INTERP` or `Tag: DT_NEEDED`. A failed command, non-ELF output, missing program-header output, or either forbidden entry fails the check. Do not use `ldd`: this image reports valid static ELF binaries as "not a valid dynamic program". On macOS, `llvm23-otool -L` must show only Apple-provided frameworks. On Windows GNU/static-CRT builds, `llvm23-objdump -p` must show only Windows OS system DLLs. On FreeBSD, `llvm23-objdump -p` may show only these base-system dependencies: `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`; any other `NEEDED` entry fails.
@@ -6872,7 +6847,6 @@ panic         = "unwind"
 ```
 
 - The static-link snippets are the `[target.{triple}]` tables of `.cargo/release-paths.toml` shown above (the Bootstrap Checklist enforces their presence).
-- The server and required client are separate Cargo binaries named `{project_name}` and `{project_name}-cli`. The optional agent is named `{project_name}-agent` only when declared in IDEA.md; preserve these output names for local, CI and release builds.
 
 Release commands use the same Cargo `--config` path-remapping argument shown in the Rust API and SERVER templates before every `build` or `zigbuild --release` invocation. Debug and test builds omit it.
 
@@ -6893,34 +6867,30 @@ See PART 3 for the full project layout (directory tree, module breakdown, and Do
 
 ## Binary Naming
 
-The project produces two required binaries and one optional binary, all built from the same workspace:
+The project produces the HYBRID binary and, only when IDEA.md declares `Component: agent`, the agent binary; both are single static Rust binaries built from the same workspace. The agent is a second `[[bin]]` in `Cargo.toml`, named `{project_name}-agent`, with path `src/agent/main.rs`:
 
 **Pattern: `{project_name}[-type]-{os}-{arch}[.exe]`**
 
 | Binary | Local Build | Distribution |
 |--------|------------|--------------|
-| **Server** | `{project_name}` | `{project_name}-{os}-{arch}` |
-| **Client** | `{project_name}-cli` | `{project_name}-cli-{os}-{arch}` |
+| **HYBRID (server+GUI/TUI/CLI)** | `{project_name}` | `{project_name}-{os}-{arch}` |
 | **Agent (optional)** | `{project_name}-agent` | `{project_name}-agent-{os}-{arch}` |
 
 ### Examples
 
 | Binary | Local | Linux AMD64 | Windows AMD64 |
 |--------|------|-------------|---------------|
-| Server | `jokes` | `jokes-linux-amd64` | `jokes-windows-amd64.exe` |
-| Client | `jokes-cli` | `jokes-cli-linux-amd64` | `jokes-cli-windows-amd64.exe` |
+| HYBRID | `jokes` | `jokes-linux-amd64` | `jokes-windows-amd64.exe` |
 | Agent (optional) | `jokes-agent` | `jokes-agent-linux-amd64` | `jokes-agent-windows-amd64.exe` |
 
 ### Binary Output Directory Structure
 
 ```
 $PROJECT_TMP_DIR/rust/bin/
-├── {project_name}                      # Local server binary
-├── {project_name}-cli                  # Local native client
-├── {project_name}-agent                # Optional agent binary, only when IDEA.md declares it
+├── {project_name}                      # Local HYBRID binary (GUI/TUI/CLI + server)
+├── {project_name}-agent                # Local agent binary, only when declared
+├── {project_name}-agent-linux-amd64    # Agent distributions, only when declared
 ├── {project_name}-linux-amd64          # HYBRID distributions
-├── {project_name}-cli-linux-amd64      # Client distribution
-├── {project_name}-agent-linux-amd64    # Agent distribution, only when declared
 ├── {project_name}-linux-arm64
 ├── {project_name}-darwin-amd64
 ├── {project_name}-darwin-arm64
@@ -7240,7 +7210,7 @@ help:
 1. **Runs `clean` first** (removes previous build artifacts)
 2. Creates cache directories if needed
 3. Fetches crates (cached)
-4. Builds the DEBUG binaries under `$PROJECT_TMP_DIR/rust/bin/`: the local platform (`{project_name}`, plus `-cli` and `-agent` when they exist) and every platform (`{project_name}-{os}-{arch}`, 7 platforms)
+4. Builds the DEBUG binaries under `$PROJECT_TMP_DIR/rust/bin/`: the local platform (`{project_name}`, plus `-agent` when it exists) and every platform (`{project_name}-{os}-{arch}`, 7 platforms)
 5. Debug build: the `dev` cargo profile (debug info, no optimization), so a debugger or a backtrace shows real source lines; version info is still embedded via `build.rs` and env vars
 6. All builds via Docker (`casjaysdev/rust:latest`), in ONE container for the whole target (dependencies, the local binary and every platform in a single `sh -c` run, never a container per platform)
 7. Debug binaries are for development, debugging and the binary checks of `make test`; they are never published
@@ -7248,7 +7218,7 @@ help:
 **`make release`**
 
 1. Empties `$PROJECT_TMP_DIR/rust/release/` first and does not run `clean`
-2. Builds the PRODUCTION binaries for every platform into `$PROJECT_TMP_DIR/rust/release/{project_name}-{os}-{arch}` (7 platforms; the CLI and agent binaries too when they exist)
+2. Builds the PRODUCTION binaries for every platform into `$PROJECT_TMP_DIR/rust/release/{project_name}-{os}-{arch}` (7 platforms; the agent binary too when it exists)
 3. Production build: the `release` cargo profile from `Cargo.toml` (optimized, stripped, LTO), release-only source path remapping, static musl binaries for Linux, version info embedded via `build.rs` and env vars
 4. Writes `$PROJECT_TMP_DIR/rust/release/version.txt` with the current version (unprefixed)
 5. Creates the source archive (excludes `.git`, `.github`, `.gitea`, `.forgejo`, `binaries/`, `releases/`, `target/`, `volumes/` and the personal and runtime AI files) and generates `sha256.txt` / `sha512.txt` for every other staged release asset; neither manifest includes itself or the other manifest
@@ -7374,17 +7344,15 @@ make release
 
 ## GUI Build Separation
 
-**A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build.** This is the one exception to the static-artifact linkage rule in PART 0 → "Static Binary Artifacts".
+**A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build.** This is the one exception to "Single Static Binary".
 
 | Artifact | Contents |
 |----------|----------|
-| `{project_name}-{os}-{arch}` | The required server, built without the `gui` cargo feature; it has no interactive UI |
-| `{project_name}-cli-{os}-{arch}` | The required native client, built without the `gui` cargo feature: CLI and TUI |
-| `{project_name}-gui-{os}-{arch}` | Additional GUI client artifact when IDEA.md declares GUI; built with `--features gui` and containing GUI/TUI/CLI, for Linux (`{arch}-unknown-linux-gnu` through `cargo zigbuild`, dynamically linked), macOS and Windows only, never BSD |
-| `{project_name}-agent-{os}-{arch}` | Separate agent process, only when IDEA.md declares an agent |
+| `{project_name}-{os}-{arch}` | Built without the `gui` cargo feature: static, CLI and TUI; a forced GUI mode reports `gui_unavailable` and never degrades |
+| `{project_name}-gui-{os}-{arch}` | The same program with the GUI, built with `--features gui` for Linux (`{arch}-unknown-linux-gnu` through `cargo zigbuild`, dynamically linked), macOS and Windows only, never BSD |
 
-- Every release job and every release target of the Makefile builds both required server and client artifacts; it also builds the GUI client artifact when GUI is declared and the agent artifact when the agent is declared, and uploads each with the same aggregate checksums
-- A project whose IDEA.md declares GUI ships the GUI client artifact in addition to the required CLI client
+- Every release job and every release target of the Makefile that builds the default artifact also builds the GUI artifact when GUI code exists, and uploads it beside the default one with the same checksums
+- A project whose IDEA.md declares the GUI as its only surface ships the GUI artifact as its deliverable
 - Linux: a crate that would link a system library at build time is used in its run-time loading mode (for Slint's `fontique`, the `fontconfig-dlopen` feature); nothing is linked at build time
 - Windows: `x86_64-pc-windows-gnu` GUI builds use `cargo build` (the MinGW linker has the DirectX libraries), `aarch64-pc-windows-gnullvm` uses `cargo zigbuild` (the toolchain image provides them)
 - GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps the GUI artifact
@@ -7393,7 +7361,7 @@ make release
 ## Release Artifacts
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined above — single statically linked file, `-musl`/vendor/ABI tokens stripped
-- Each release MUST publish server and client artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-cli-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-cli-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-cli-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-cli-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-cli-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-cli-windows-arm64.exe`, `{project_name}-freebsd-amd64`, `{project_name}-cli-freebsd-amd64` (the 7-platform matrix; freebsd/arm64 is excluded as a Rust Tier 3 target; a subset is acceptable only when IDEA.md narrows platform scope). If IDEA.md declares an agent, publish `{project_name}-agent-{platform}-{arch}{.ext}` for every supported agent target.
+- Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-freebsd-amd64` (the 7-platform matrix; freebsd/arm64 is excluded as a Rust Tier 3 target; a subset is acceptable only when IDEA.md narrows platform scope)
 - A static-linkage verification step is part of release: Linux musl uses `llvm23-readobj --program-headers --dynamic-table` and must have no `PT_INTERP` program header or `DT_NEEDED` entry; macOS `llvm23-otool -L` output is checked against Apple system frameworks; Windows GNU `llvm23-objdump -p` output is checked against Windows OS system DLLs; FreeBSD `llvm23-objdump -p` output is checked against exactly `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`. Any other dependency fails the release.
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include two aggregate checksum manifests covering every release asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets, never per-artifact sidecar files; computed LAST, after `version.txt`/source-archive/SBOM are added to the binaries directory, over the full and identical file list (`FILES="$(ls)"` captured once, reused for both manifests) so the two manifests always cover the same asset set and never hash each other
@@ -7412,22 +7380,6 @@ make release
 | `{project_name}-windows-amd64.exe` | Windows AMD64 binary |
 | `{project_name}-windows-arm64.exe` | Windows ARM64 binary |
 | `{project_name}-freebsd-amd64` | FreeBSD AMD64 binary |
-
-### Client Binaries (Always)
-
-| File | Description |
-|---|---|
-| `{project_name}-cli-linux-amd64` | Linux AMD64 native client |
-| `{project_name}-cli-linux-arm64` | Linux ARM64 native client |
-| `{project_name}-cli-darwin-amd64` | macOS AMD64 native client |
-| `{project_name}-cli-darwin-arm64` | macOS ARM64 native client |
-| `{project_name}-cli-windows-amd64.exe` | Windows AMD64 native client |
-| `{project_name}-cli-windows-arm64.exe` | Windows ARM64 native client |
-| `{project_name}-cli-freebsd-amd64` | FreeBSD AMD64 native client |
-
-### Agent Binaries (Only When IDEA.md Declares an Agent)
-
-Agent artifacts follow `{project_name}-agent-{platform}-{arch}{.ext}` and are built only for the targets the agent supports.
 
 ### Metadata Files (Always)
 
@@ -8768,19 +8720,15 @@ All Docker builds use persistent Rust crate caching to avoid re-downloading depe
 
 | Binary | Default Name | Purpose | Key Flags |
 |--------|--------------|---------|-----------|
-| **Server** | `{project_name}` | Runs the HTTP server and owns local maintenance/service operations | `--config`, `--data`, `--port`, `--mode`, `--server {user|system}`, `--service`, `--maintenance`, `--update` |
-| **Client** | `{project_name}-cli` | Required native client with CLI/TUI and optional GUI surfaces | `--server`, `--token`, `--format`, `--shell`, `--color`, `--lang`, client commands |
-| **Agent** | `{project_name}-agent` | Optional remote user-scope agent when IDEA.md declares it | `--server`, `--token-file`, `--org`, `--config` |
+| **Server** | `{project_name}` | Runs the HTTP server | `--config`, `--data`, `--port`, `--mode` |
 
-**Shared flags (ALL shipped binaries):** `--help`, `--version`, `--shell`, `--debug`, `--color`, `--lang`
+**Shared flags (ALL binaries):** `--help`, `--version`, `--shell`, `--debug`, `--color`, `--lang`
 
 **Binary naming rules:**
 
 | Binary | Default Name | User-Agent |
 |--------|--------------|------------|
 | Server | `{project_name}` | `{project_name}/{version}` |
-| Client | `{project_name}-cli` | `{project_name}-cli/{version}` |
-| Agent | `{project_name}-agent` | `{project_name}-agent/{version}` |
 
 Every outbound HTTP request a binary makes (remote URL fetches, webhooks, database and blocklist downloads, update checks, IP lookups, ACME) sends exactly that binary's User-Agent from this table, with `{version}` the running build's version: never a fixed version string, a bare project name or the visitor's User-Agent.
 
@@ -8789,14 +8737,6 @@ Every outbound HTTP request a binary makes (remote URL fetches, webhooks, databa
 - `--help` and `--version` output: the leading name (the `--version` first line, the `--help` header and usage lines) is the running executable's name, `{binary_name}`; the examples in this document that write `{project_name}` in those positions show the unrenamed binary
 - Error messages showing "run X --help"
 - Any user-facing documentation/instructions
-
-Each entrypoint defines its own fallback `DEFAULT_BINARY_NAME`; the actual executable name from `current_exe()` takes precedence after a user rename. Define the constant in the entrypoint so shared helpers receive the correct fallback for the running role:
-
-| Entry point | Definition |
-|---|---|
-| `src/main.rs` | `const DEFAULT_BINARY_NAME: &str = "{project_name}";` |
-| `src/bin/cli.rs` | `const DEFAULT_BINARY_NAME: &str = "{project_name}-cli";` |
-| `src/bin/agent.rs` (only when IDEA.md declares an agent) | `const DEFAULT_BINARY_NAME: &str = "{project_name}-agent";` |
 
 **Hardcode `{project_name}` for internal identifiers (never changes):**
 - User-Agent header (identifies binary type to server)
@@ -8808,7 +8748,7 @@ Each entrypoint defines its own fallback `DEFAULT_BINARY_NAME`; the actual execu
 let binary_name = std::env::current_exe()
     .ok()
     .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-    .unwrap_or_else(|| DEFAULT_BINARY_NAME.to_string());
+    .unwrap_or_else(|| "{project_name}".to_string());
 // User-Agent uses hardcoded project name, not binary_name
 ```
 
@@ -8825,7 +8765,7 @@ User-Agent: jokes/1.0.0             # Hardcoded project name
 Default config: /etc/apimgr/jokes/  # Hardcoded project name
 ```
 
-**The flags of the CLI, TUI and GUI surfaces belong to `{project_name}-cli`. Server flags belong to `{project_name}`; agent flags belong to `{project_name}-agent`.**
+**The flags of the CLI, TUI and GUI surfaces are the binary's own flags.**
 
 ## Flag Parsing (Server Binary)
 
@@ -8867,8 +8807,8 @@ fn main() -> anyhow::Result<()> {
 
 | Form | Example |
 |------|---------|
-| `<flag> --help` or `<flag> -h` | `{project_name}-cli --shell --help` |
-| `<flag> help` | `{project_name}-cli --shell help` |
+| `<flag> --help` or `<flag> -h` | `{project_name} --shell --help` |
+| `<flag> help` | `{project_name} --shell help` |
 
 ```rust
 // command_help returns the command flag whose help was requested, matching both "--shell --help" and "--shell help"; it runs before clap parses
@@ -9028,21 +8968,21 @@ output:
 **Testing:**
 ```bash
 # Colors and emojis enabled (default)
-{project_name}-cli --status
+{project_name} --status
 
 # NO_COLOR: no color and no emojis, and nothing overrides it
-NO_COLOR=1 {project_name}-cli --status
-NO_COLOR=1 {project_name}-cli --status --color=on
+NO_COLOR=1 {project_name} --status
+NO_COLOR=1 {project_name} --status --color=on
 
 # Colors forced off (explicit; any falsey value, either syntax)
-{project_name}-cli --status --color=off
-{project_name}-cli --status --color 0
+{project_name} --status --color=off
+{project_name} --status --color 0
 
 # Verify no escape codes or emojis in output
 # No ^[ sequences
-NO_COLOR=1 {project_name}-cli --status --color=on | cat -v
+NO_COLOR=1 {project_name} --status --color=on | cat -v
 # Should find nothing
-NO_COLOR=1 {project_name}-cli --status | grep -E '✅|❌|⚠️|🚀'
+NO_COLOR=1 {project_name} --status | grep -E '✅|❌|⚠️|🚀'
 ```
 
 **THESE TOP-LEVEL SERVER COMMANDS CANNOT BE CHANGED. This is the complete top-level set:** a project never adds, renames or removes a top-level flag, and an unlisted flag (for example `--header`) is not allowed. **Modifiers** belong to the command they modify and do not extend the top-level set: `--include-ssl` and `--include-data` modify `--maintenance backup` (PART 22), and `--maintenance`, `--service` and `--update` take the subcommands and options shown in their own `--help`.
@@ -9116,7 +9056,7 @@ Shell Integration:
 --shell --help                         - Show shell help
 
 Server Configuration:
---server {user|system}                 - Server process scope; valid only for the `{project_name}` server binary (default: user)
+--server {user|system}                 - Server to run or act on; server flags and commands go here (default: user)
 --mode {production|development|debug}  - Application mode (default: production)
 --config DIR                           - Config directory
 --data DIR                             - Data directory
@@ -9577,7 +9517,7 @@ fn is_container() -> bool {
     match parent_name.as_deref() {
         Some("tini") | Some("dumb-init") | Some("s6-svscan") |
         Some("runsv") | Some("runsvdir") | Some("catatonit") => return true,
-        Some(n) if n == own_exe_name(DEFAULT_BINARY_NAME) => return true,
+        Some(n) if n == own_exe_name() => return true,
         _ => {}
     }
 
@@ -10339,7 +10279,7 @@ See **PART 10: DATABASE** for full database configuration.
 
 **Year 2038 regression coverage.** Numeric Unix-seconds values use signed 64-bit representations; SQL date/time columns use the driver-specific type in the schema mapping. A schema may explicitly declare an RFC 3339 UTC text timestamp, written with a `Z` suffix and parsed by the shared timestamp parser; no timestamp column, variable, API value or wire field narrows epoch seconds to 32 bits. The ordinary unit-test suite checks conversion, parsing and serialization at Unix seconds `2147483647` (`2038-01-19T03:14:07Z`), `2147483648` (one second later), `2208988800` (`2040-01-01T00:00:00Z`) and `253402300799` (`9999-12-31T23:59:59Z`), including round-trips through every schema-declared text timestamp. These cases run with the normal unit-test gate and need no database.
 
-The standalone `./tests/database_compatibility.sh` script runs directly from a quarterly scheduled CI job where supported and after a database driver, schema, or date/time mapping changes. It is never part of `make test` or exposed as a Makefile target; the fixed Makefile target set stays unchanged. It uses only disposable local database instances in an isolated test environment, never production or managed services, and never requires, creates, stores, logs, or commits user, project, production, or managed-service credentials. It exercises every SQL driver supported by this template: bind and read back the signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, and round-trip the matching UTC date/time values `2038-01-19T03:14:07Z`, `2038-01-19T03:14:08Z`, `2040-01-01T00:00:00Z`, and `9999-12-31T23:59:59Z` using each driver's mapped types. For each schema-declared text timestamp, assert the column remains textual and round-trip the same RFC 3339 UTC values through the application parser. It asserts that schema types match the mapping table and fails on truncation, overflow, mapping mismatch, or changed values. MySQL and MariaDB must use `DATETIME`, never `TIMESTAMP`, so range behavior does not depend on server version or platform. The test binds values directly and does not depend on database-side Unix-time conversion functions. See [MySQL date and time types](https://dev.mysql.com/doc/refman/8.4/en/datetime.html) and [MariaDB `TIMESTAMP`](https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp).
+The standalone `./tests/database_compatibility.sh` script runs directly from a quarterly scheduled CI job where supported and after a database driver, schema, or date/time mapping changes. It is never part of `make test` or exposed as a Makefile target; the fixed Makefile target set stays unchanged. The script starts each server engine itself as a disposable container named for the run and removes it on exit: PostgreSQL with trust authentication, MySQL and MariaDB with an empty root password, a libSQL server without authentication, and MSSQL with a password generated for that run, passed only to that container and never printed. Its CI job therefore runs on the host runner, like `image-scan`, with no secrets configured. It uses only disposable local database instances in an isolated test environment, never production or managed services, and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential (an engine that insists on a password gets a throwaway one generated for the run). It exercises every SQL driver supported by this template: bind and read back the signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, and round-trip the matching UTC date/time values `2038-01-19T03:14:07Z`, `2038-01-19T03:14:08Z`, `2040-01-01T00:00:00Z`, and `9999-12-31T23:59:59Z` using each driver's mapped types. For each schema-declared text timestamp, assert the column remains textual and round-trip the same RFC 3339 UTC values through the application parser. It asserts that schema types match the mapping table and fails on truncation, overflow, mapping mismatch, or changed values. MySQL and MariaDB must use `DATETIME`, never `TIMESTAMP`, so range behavior does not depend on server version or platform. The test binds values directly and does not depend on database-side Unix-time conversion functions. See [MySQL date and time types](https://dev.mysql.com/doc/refman/8.4/en/datetime.html) and [MariaDB `TIMESTAMP`](https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp).
 
 **Automatic Detection:**
 
@@ -10769,7 +10709,7 @@ When a config change requires a process restart, the server logs a warning to `s
 ```
 WARN  config_change requires_restart=true settings="ssl.cert,ssl.key" action="restart required"
 ```
-Operators check pending-restart state via CLI: `{project_name}-cli status`
+Operators check pending-restart state via CLI: `{project_name} status`
 
 **Health Check Endpoint (`/server/healthz`):**
 
@@ -11995,7 +11935,7 @@ pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
 
 ## CLI, TUI and GUI
 
-**The required `{project_name}-cli` client owns the CLI/TUI surfaces; the declared GUI client artifact owns GUI.** Both are separate processes from `{project_name}` server and connect to local instances through the socket contract; remote-server options use the client config and flags described below.
+**CLI/TUI run in the default static `{project_name}` binary; GUI runs in the separate optional GUI artifact when IDEA.md declares it.** There is no separate client/server product, no `src/client/`, and no connection to a server URL. They always run as the invoking user and reach other instances only over the local sockets (PART 4 → "Instance Registry & Sockets"): no HTTP, no token, no web API. The web UI is their extension in a browser.
 
 | Surface | Starts when |
 |---|---|
@@ -12037,7 +11977,7 @@ display:
 | Config Value | Behavior |
 |--------------|----------|
 | `auto` (default) | Detect in priority order: GUI if a display is available (and GUI support is built in), else TUI if an interactive terminal, else error |
-| `gui` | Force GUI mode (reports `gui_unavailable` and exits if no display is available or this GUI client artifact was not built — never degrades to TUI) |
+| `gui` | Force GUI mode (reports `gui_unavailable` and exits if no display is available or the GUI is not built into the binary — never degrades to TUI) |
 | `tui` | Force TUI mode (reports `tui_unavailable` and exits when there is no interactive terminal or `TERM=dumb`: a dumb terminal cannot draw the TUI and no configuration overrides that, PART 7 "TERM=dumb Handling"; never degrades to CLI output) |
 
 **Why config override exists:**
@@ -12063,31 +12003,31 @@ display:
 **Exit-immediately flags (NEVER launch TUI):**
 ```bash
 # Print help, exit
-{project_name}-cli -h
+{project_name} -h
 # Print help, exit
-{project_name}-cli --help
+{project_name} --help
 # Print version, exit
-{project_name}-cli -v
+{project_name} -v
 # Print version, exit
-{project_name}-cli --version
+{project_name} --version
 ```
 
 **Config flags (still launch TUI):**
 ```bash
 # TUI mode
-{project_name}-cli
+{project_name}
 # TUI mode (with dev.yml)
-{project_name}-cli --config dev
+{project_name} --config dev
 ```
 
 **Command/args (CLI mode):**
 ```bash
 # CLI mode
-{project_name}-cli list
+{project_name} list
 # CLI mode (search)
-{project_name}-cli rust tutorials
+{project_name} rust tutorials
 # CLI mode (paste file)
-{project_name}-cli notes.txt
+{project_name} notes.txt
 ```
 
 ```rust
@@ -12135,7 +12075,7 @@ fn detect_mode(args: &[String]) -> &'static str {
 
 | Mode | When Used | Requirements |
 |------|-----------|--------------|
-| **GUI** | Native display available, GUI client artifact only | X11, Wayland, Windows, macOS |
+| **GUI** | Native display available, CLI binary only | X11, Wayland, Windows, macOS |
 | **TUI** | Terminal available, interactive | TTY, SSH, mosh, screen, tmux |
 | **CLI** | Command provided or piped output | Any environment; ANSI and emojis require stdout TTY |
 | **Headless** | No display, no TTY | Daemon, service, cron |
@@ -12432,7 +12372,7 @@ if env.is_auto_detect_display_mode_gui() {
 }
 ```
 
-**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. The required `{project_name}-cli` client built without GUI support (the default: no `gui` cargo feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, to `DisplayMode::Cli` when an interactive terminal exists and `TERM=dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a build with the `gui` feature opens a window. The server and the agent have no GUI mode and never map.
+**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. A client built without GUI support (the default: no `gui` cargo feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, to `DisplayMode::Cli` when an interactive terminal exists and `TERM=dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a build with the `gui` feature opens a window. The server and the agent have no GUI mode and never map.
 
 #### CLI Display Mode Hierarchy
 
@@ -12974,10 +12914,10 @@ When command arguments are provided:
 
 ```bash
 # Standard CLI output (your project)
-{project_name}-cli create --file notes.txt --expire 24h
-{project_name}-cli get abc123 --format json
-{project_name}-cli list --limit 10
-{project_name}-cli search --query "keyword"
+{project_name} create --file notes.txt --expire 24h
+{project_name} get abc123 --format json
+{project_name} list --limit 10
+{project_name} search --query "keyword"
 ```
 
 #### TUI Mode (Automatic)
@@ -12987,7 +12927,7 @@ When launched with no arguments in an interactive terminal:
 ```bash
 # Launch TUI (no arguments needed)
 # Opens TUI automatically
-{project_name}-cli
+{project_name}
 
 # TUI provides:
 # - Interactive menus
@@ -13168,15 +13108,15 @@ A project default has no environment variable unless the project adds an exact r
 **`--shell init` is just a convenience wrapper:**
 ```bash
 # These are equivalent:
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 # if $SHELL=/bin/bash
-eval "$({project_name}-cli --shell init bash)"
+eval "$({project_name} --shell init bash)"
 
 # init outputs the eval command, completions outputs the script:
-# → source <({project_name}-cli --shell completions bash)
-{project_name}-cli --shell init
+# → source <({project_name} --shell completions bash)
+{project_name} --shell init
 # → (actual completion script)
-{project_name}-cli --shell completions
+{project_name} --shell completions
 ```
 
 **Supported shells:**
@@ -13198,7 +13138,7 @@ eval "$({project_name}-cli --shell init bash)"
 - Auto-detect extracts shell name from `$SHELL` path (e.g., `/bin/bash` → `bash`)
 
 **Completion behavior (every generated script MUST):**
-- **Any position, any order.** Completion works at any cursor position and for command and flags in any order: `{project_name}-cli {command} {flag} <tab>` and `{project_name}-cli {flag} <tab> {command}` complete alike. The script reads the whole line typed so far, never only the previous word.
+- **Any position, any order.** Completion works at any cursor position and for command and flags in any order: `{project_name} {command} {flag} <tab>` and `{project_name} {flag} <tab> {command}` complete alike. The script reads the whole line typed so far, never only the previous word.
 - **Flag values.** After a flag that takes a value, `<tab>` offers that flag's values: `--shell` offers `completions` and `init`, `--format` offers `table`, `json` and `plain`, `--color` offers `auto` and the on/off forms, `--service` offers its actions, `--maintenance` offers its sub-commands. A flag whose value is a path offers files or directories (the server's `--config`, `--data`, `--log`, `--cache`, `--backup` and `--pid`).
 - **Scoped to the command.** Once a command is on the line, `<tab>` offers that command's own flags and values; the global flags stay available at every position.
 - **No repeats.** A flag already on the line is not offered again, unless the flag is repeatable.
@@ -13209,29 +13149,29 @@ eval "$({project_name}-cli --shell init bash)"
 **Usage examples:**
 ```bash
 # Explicit shell specification
-{project_name}-cli --shell completions bash > ~/.local/share/bash-completion/completions/{project_name}-cli
-{project_name}-cli --shell completions zsh > ~/.zsh/completions/_{project_name}-cli
-{project_name}-cli --shell completions powershell > ~/Documents/PowerShell/completions/{project_name}-cli.ps1
+{project_name} --shell completions bash > ~/.local/share/bash-completion/completions/{project_name}
+{project_name} --shell completions zsh > ~/.zsh/completions/_{project_name}
+{project_name} --shell completions powershell > ~/Documents/PowerShell/completions/{project_name}.ps1
 
 # Auto-detect shell (omit SHELL argument)
-{project_name}-cli --shell completions > ~/completions/{project_name}-cli
+{project_name} --shell completions > ~/completions/{project_name}
 # auto-detect, print init
-{project_name}-cli --shell init
+{project_name} --shell init
 # auto-detect in eval
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 
 # Specific shell init
-eval "$({project_name}-cli --shell init bash)"
-{project_name}-cli --shell init fish | source
+eval "$({project_name} --shell init bash)"
+{project_name} --shell init fish | source
 ```
 
 **Add to shell rc file:**
 ```bash
 # ~/.bashrc, ~/.zshrc, ~/.config/fish/config.fish, etc.
 # server (auto-detect)
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 # client (auto-detect)
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 ```
 
 **Why built-in (not separate files):**
@@ -13336,7 +13276,7 @@ Example commands (project-dependent):
 #### JSON
 
 ```bash
-$ {project_name}-cli get abc123 --format json
+$ {project_name} get abc123 --format json
 {
   "id": "abc123",
   "content": "Hello world example code snippet",
@@ -13348,7 +13288,7 @@ $ {project_name}-cli get abc123 --format json
 #### Table
 
 ```bash
-$ {project_name}-cli list --format table
+$ {project_name} list --format table
 ┌──────────┬─────────────────────────────────────────────┬──────────┬─────────────┐
 │ ID       │ Content                                     │ Language │ Expires     │
 ├──────────┼─────────────────────────────────────────────┼──────────┼─────────────┤
@@ -13361,7 +13301,7 @@ $ {project_name}-cli list --format table
 #### Plain
 
 ```bash
-$ {project_name}-cli get abc123 --format plain
+$ {project_name} get abc123 --format plain
 Hello world example code snippet
 ```
 
@@ -13377,24 +13317,24 @@ Each project defines its own commands based on its API.
 ```bash
 # Bare args = search term (no --query flag needed)
 # Search for "rust tutorials"
-{project_name}-cli rust tutorials
+{project_name} rust tutorials
 # Quoted = exact match
-{project_name}-cli "exact phrase"
+{project_name} "exact phrase"
 # Flags before search term OK
-{project_name}-cli --limit 5 rust
+{project_name} --limit 5 rust
 ```
 
 **Content/Paste Services:**
 ```bash
 # Detection order: stdin → file → directory → text
 # stdin detected → paste stdin
-echo "hello" | {project_name}-cli
+echo "hello" | {project_name}
 # File exists → paste file content
-{project_name}-cli notes.txt
+{project_name} notes.txt
 # Directory → error or list
-{project_name}-cli /path/to/dir
+{project_name} /path/to/dir
 # Not file → paste as text
-{project_name}-cli "some text here"
+{project_name} "some text here"
 ```
 
 **Detection Logic:**
@@ -13439,9 +13379,9 @@ fn detect_input(args: &[String]) -> (String, String) {
 **Explicit flags still work (override detection):**
 ```bash
 # Force file mode
-{project_name}-cli --file notes.txt
+{project_name} --file notes.txt
 # Force text mode (not file)
-{project_name}-cli --text "notes.txt"
+{project_name} --text "notes.txt"
 ```
 
 ### TUI Requirements
@@ -13969,8 +13909,10 @@ fn is_process_running(pid: u32) -> bool {
     matches!(kill(Pid::from_raw(pid as i32), None), Ok(()) | Err(Errno::EPERM))
 }
 
-// Each entrypoint sets DEFAULT_BINARY_NAME to its own shipped name; the executable path wins after a user rename.
-pub fn own_exe_name(default_name: &str) -> String {
+// own_exe_name is the file name of the running executable as installed. Users may rename any binary, so every identity check
+// compares against this value and never against the literal {project_name}; the -cli binary still differs because it is a
+// different file with its own name.
+pub fn own_exe_name() -> String {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -13986,7 +13928,7 @@ fn is_our_process(pid: u32) -> bool {
             .file_name()
             .and_then(|n| n.to_str())
             // Exact match against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
-            .map(|n| n == own_exe_name(DEFAULT_BINARY_NAME))
+            .map(|n| n == own_exe_name())
             .unwrap_or(false),
         Err(_) => is_our_process_darwin(pid)
     }
@@ -14001,7 +13943,7 @@ fn is_our_process_darwin(pid: u32) -> bool {
         // Exact match against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
         Ok(out) => std::path::Path::new(String::from_utf8_lossy(&out.stdout).trim())
             .file_name()
-            .map(|n| n.to_string_lossy() == own_exe_name(DEFAULT_BINARY_NAME))
+            .map(|n| n.to_string_lossy() == own_exe_name())
             .unwrap_or(false),
         Err(_) => false
     }
@@ -14054,7 +13996,7 @@ fn is_our_process(pid: u32) -> bool {
         std::path::Path::new(&name)
             .file_name()
             .and_then(|n| n.to_str())
-            .map(|n| n.to_lowercase() == own_exe_name(DEFAULT_BINARY_NAME).to_lowercase())
+            .map(|n| n.to_lowercase() == own_exe_name().to_lowercase())
             .unwrap_or(false)
     }
 }
@@ -14824,11 +14766,11 @@ match sqlx::query("ALTER TABLE pastes ADD COLUMN slug TEXT DEFAULT ''")
 |--------|----------|
 | Instances | One server process per deployment |
 | Database | Local SQLite by default; remote libsql/Turso optional |
-| Scheduled work | Cron jobs, GeoIP/blocklist updates, and cleanup run in-process in the `{project_name}` server |
+| Scheduled work | Cron jobs, GeoIP/blocklist updates, and cleanup run in-process in the one binary |
 | State | Sessions, config, and locks live in the one database — no cross-instance sync |
 | Upgrades | Stop the binary, replace it, start it; schema updates apply idempotently on startup |
 
-The server deployment is one server process. A workstation's GUI/TUI/CLI client may connect to that server but is a separate process and artifact.
+A native GUI/TUI/CLI session on a workstation (PART 2, PART 4) and the server deployment follow the same model — one instance of the ONE binary.
 
 ---
 
@@ -15548,7 +15490,7 @@ If the application downloads updates or remote content:
 - never run downloaded code implicitly
 - document trust assumptions in IDEA.md
 
-Plugin downloads are an additional case and apply only when IDEA.md defines a hardened plugin contract per PART 0 → "Static Binary Artifacts"; the four rules above apply to them as well.
+Plugin downloads are an additional case and apply only when IDEA.md defines a hardened plugin contract per PART 0 → "Single Static Binary"; the four rules above apply to them as well.
 
 See PART 21 → UPDATE COMMAND for the update mechanism itself.
 
@@ -16733,7 +16675,7 @@ Successful health-check requests are excluded from EVERY request log output (`ac
 - `GET /server/healthz` (the frontend route; this is the one Docker and compose healthchecks usually call)
 - `GET /api/{api_version}/server/healthz` and its alias `GET /api/healthz`
 - `GET /healthz` (root alias, when enabled)
-- The internal health request made by `{project_name}-cli --status`
+- The internal health request made by `{project_name} --status`
 
 **Never suppressed:**
 - Any non-2xx health-check response: failures always log to `access.log` and `error.log` (and the console as an error)
@@ -20042,7 +19984,7 @@ Rust: {rust_version}
 OS/Arch: {target}
 ```
 
-Plain text, no color. The first line is always `{binary_name} {project_version} ({short_commit})` (`{binary_name}` is the default name of the running role — `{project_name}`, `{project_name}-cli`, or `{project_name}-agent` — unless the user renamed that executable) so scripts can parse it; the build metadata lines follow it.
+Plain text, no color. The first line is always `{binary_name} {project_version} ({short_commit})` (`{binary_name}` is `{project_name}` unless the user renamed the binary) so scripts can parse it; the build metadata lines follow it.
 
 ---
 
@@ -23012,13 +22954,13 @@ started on {startup_datetime}
 **--color flag (ANSI color only; the layout never changes):**
 ```bash
 # Force colors on (TTY only; also under TERM=dumb; never under a non-empty NO_COLOR)
-{project_name}-cli --color=on
+{project_name} --color=on
 
 # Force colors off
-{project_name}-cli --color=off
+{project_name} --color=off
 
 # Auto-detect (default) - respects NO_COLOR, TERM, TTY
-{project_name}-cli --color=auto
+{project_name} --color=auto
 ```
 
 ### Console vs Logs
@@ -23173,9 +23115,9 @@ Startup (for configured FQDN)
 
 **Ask only product questions** (what a feature does, which data it shows, who may use it). Never ask about spacing, placement, wording style or which component to use: decide, and turn a new pattern that will repeat into a reusable component.
 
-## Server-Binary Embedding
+## Single-Binary Embedding
 
-**This is not an optional add-on frontend bolted onto an API — the frontend below is embedded into the `{project_name}` server binary.** There is no separate frontend deployment or web server: every template, stylesheet, script, image, font, and manifest file described in this PART is embedded into the server executable (via `rust-embed`, see "Embedding Templates" below) and served by the same process that answers `/api/*`. The client and server are separate artifacts; the web frontend and API remain inseparable within the server.
+**This is not an optional add-on frontend bolted onto an API — the frontend below is embedded into the default static server binary and the separate GUI artifact when IDEA.md declares GUI.** There is no separate frontend deployment or web server: every template, stylesheet, script, image, font, and manifest file described in this PART is embedded into the same binary as the server (via `rust-embed`, see "Embedding Templates" below) and served by the same process that answers `/api/*`. One binary, one process, one deployment — frontend and server are inseparable at build and runtime.
 
 ## Optional-Feature Gating
 
@@ -29212,7 +29154,7 @@ pub struct StaticAssets;
 - SSL certificates only generated/managed when running on ports `80,443`
 
 **Benefits:**
-- Self-contained static server and client executable deployment
+- Single static binary deployment
 - No external file dependencies at runtime
 - Consistent layout across all pages
 - Reusable components (DRY principle)
@@ -29487,7 +29429,7 @@ widgets with the hex values from `dark_palette()`/`light_palette()`.
 | **Windows** | Registry `AppsUseLightTheme` | 0 = dark, 1 = light |
 | **Terminal** | Parse the final semicolon-delimited decimal `COLORFGBG` field as the background index: `0`–`6` means dark, `7`–`15` means light; missing, malformed, or out-of-range values fall back to dark | Terminal-specific |
 
-**See PART 2 for the native GUI/TUI/CLI surfaces of this same product:** CLI/TUI in `{project_name}-cli` and GUI in the separate client artifact when IDEA.md declares it.
+**See PART 2 for the native GUI/TUI/CLI surfaces of this same product:** CLI/TUI in the default static binary and GUI in the separate artifact when IDEA.md declares it.
 
 For terminal theme selection, an explicit `tui.theme: dark` or `light` wins. `tui.theme: system` uses the `COLORFGBG` rule above; invalid or missing values use dark. The CLI accepts `dark`, `light`, or `system` for `tui.theme`; there is no separate `theme.mode` key.
 
@@ -38394,11 +38336,11 @@ See PART 23 → "Shell Completions (Built-in)" for full implementation details.
 
 ```bash
 # Generate and install completions (prints to stdout, user redirects)
-{project_name}-cli --shell completions bash > /etc/bash_completion.d/{project_name}-cli
+{project_name} --shell completions bash > /etc/bash_completion.d/{project_name}
 
 # Or use eval in shell rc file
-eval "$({project_name}-cli --shell init)"
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
+eval "$({project_name} --shell init)"
 ```
 
 | Advantage | Description |
@@ -38937,23 +38879,22 @@ Before running any `rm -rf`:
 
 ## Single Pipeline, Dual Artifact Class
 
-This product has required server and client binaries, plus a separate GUI client artifact when IDEA.md declares GUI and an optional agent when IDEA.md declares an agent. All use the same core and CI pipeline. The server-mode Docker image is built from the `{project_name}` server artifact only. Every stable, beta and devel binary workflow tests the complete language suite before building every required and declared artifact; the release job depends on those successful artifact builds. Docker image workflows run the full suite before the server image build. Concretely:
+This product has a default static application/server binary and, when IDEA.md declares a GUI, a separate GUI artifact; both use the same core and the same server persona (PART 2 → "Application & Server Model"). The server-mode Docker image is built from the default static artifact. All artifacts are produced, tested, and released from the **same** CI pipeline — there is no separate "server CI" and "app CI". Every stable, beta and devel binary workflow has a test job that runs the complete language test suite; its artifact-build job depends on that test job, and the release job depends on the successful artifact build. Docker image workflows also run the full test suite before either image build. Concretely:
 
 | Artifact class | Produced by | Where |
 |---|---|---|
-| Required server and client binaries (7-target matrix: linux/darwin/windows × amd64/arm64 + freebsd/amd64 — `aarch64-unknown-freebsd` is Rust Tier 3 with no prebuilt std, so there is no FreeBSD ARM64 leg; the build image ships no Apple SDK but stubs `CoreFoundation`, `Foundation`, `IOKit`, `OpenDirectory`, `Security`, `SystemConfiguration` and `libobjc` under its `SDKROOT`, so darwin links the crates this document names; another framework or symbol fails at the link step and is added to the image's stubs or the crate is not used) | `cargo --config .cargo/release-paths.toml zigbuild --release --target $TARGET` for `{project_name}` and `{project_name}-cli` | `release.yml` / `beta.yml` / `devel.yml` build job |
-| Optional GUI client binaries (when IDEA.md declares GUI; Linux, macOS and Windows) | `cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target $TARGET` | The same release build job |
-| Optional agent binaries (only when IDEA.md declares an agent) | `cargo --config .cargo/release-paths.toml zigbuild --release --target $TARGET` for `{project_name}-agent` | The same release build job |
+| Default static binaries (7-target matrix: linux/darwin/windows × amd64/arm64 + freebsd/amd64 — `aarch64-unknown-freebsd` is Rust Tier 3 with no prebuilt std, so there is no FreeBSD ARM64 leg; the build image ships no Apple SDK but stubs `CoreFoundation`, `Foundation`, `IOKit`, `OpenDirectory`, `Security`, `SystemConfiguration` and `libobjc` under its `SDKROOT`, so darwin links the crates this document names; another framework or symbol fails at the link step and is added to the image's stubs or the crate is not used) | `cargo --config .cargo/release-paths.toml zigbuild --release --target $TARGET` | `release.yml` / `beta.yml` / `devel.yml` build job |
+| Optional GUI binaries (when IDEA.md declares GUI; Linux, macOS and Windows) | `cargo --config .cargo/release-paths.toml zigbuild --release --features gui --target $TARGET` | The same release build job |
 | Server-mode Docker image | `docker buildx build` against `docker/Dockerfile` | `docker.yml` |
 | Database migration check | Run migrations against a throwaway DB container before the image is tagged/pushed; fail the job on migration error (PART 10 → "Database") | `docker.yml` or a dedicated `migrate-check` job gating `build-standard` |
 
-The release job MUST NOT publish the Docker image (server-mode artifact) unless the `{project_name}` server binary from the same commit/tag has passed `test` and `build`. The required `{project_name}-cli` client and every declared GUI/agent artifact must pass those same gates before release. A commit that breaks server startup or migrations is as release-blocking as one that breaks the client or declared GUI/agent build.
+The release job MUST NOT publish the Docker image (server-mode artifact) unless the default static binaries from the same commit/tag have passed `test` and `build`; when IDEA.md declares GUI, the GUI binaries must pass those same gates. A commit that breaks server-mode startup or migrations is exactly as release-blocking as one that breaks the CLI/TUI or declared GUI build.
 
 ## CI/CD Rules
 
 | Rule | Description |
 |------|-------------|
-| Run history cleanup | After a successful run, the AI has standing permission to delete every older completed failed run and its logs for the same workflow and ref, without asking. If no successful run exists for that workflow/ref, retain failures for diagnosis. Preserve running and successful runs, tags, releases and published artifacts. Use existing authenticated provider access only; never add credentials, secrets or permissions. Artifact retention remains separate. |
+| Run history cleanup | After a successful run, the AI has standing permission to delete every older completed failed run and its logs for the same workflow and ref, without asking. If no successful run exists for that workflow/ref, retain failures for diagnosis. Preserve running and successful runs, tags, releases and published artifacts. The provider is the one `git remote get-url origin` names (GitHub, Gitea, Forgejo, GitLab and so on); use existing authenticated access to it only; never add credentials, secrets or permissions. Artifact retention remains separate. |
 | **Shell context values** | In GitHub Actions, Gitea Actions and Forgejo Actions, pass every `github.*` value used by a `run:` script through that step's `env:` map and use the shell variable. Never interpolate a context expression directly into shell text. This rule covers `run:` scripts; provider expressions in YAML fields such as `if:`, `with:` and `env:` remain valid. |
 | Explicit commands | CI must run explicit Cargo commands, not hide core release logic behind undocumented wrappers |
 | Least privilege | CI tokens/permissions default to read-only |
@@ -39792,7 +39733,20 @@ jobs:
           cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if [ -d src/agent ]; then
+            cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-agent
+            cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-agent${{ matrix.ext }} \
+              ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          fi
 
+
+      - name: Upload agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          retention-days: 7
 
       - name: Upload server artifact
         # v7.0.1
@@ -40023,7 +39977,20 @@ jobs:
           cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if [ -d src/agent ]; then
+            cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-agent
+            cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-agent${{ matrix.ext }} \
+              ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          fi
 
+
+      - name: Upload agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          retention-days: 7
 
       - name: Upload server artifact
         # v7.0.1
@@ -40229,7 +40196,20 @@ jobs:
           cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if [ -d src/agent ]; then
+            cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-agent
+            cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-agent${{ matrix.ext }} \
+              ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          fi
 
+
+      - name: Upload agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          retention-days: 7
 
       - name: Upload server artifact
         # v7.0.1
@@ -40988,7 +40968,20 @@ jobs:
           cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if [ -d src/agent ]; then
+            cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-agent
+            cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-agent${{ matrix.ext }} \
+              ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          fi
 
+
+      - name: Upload agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          retention-days: 7
 
       - name: Upload server artifact
         # v7.0.1
@@ -41214,7 +41207,20 @@ jobs:
           cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if [ -d src/agent ]; then
+            cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-agent
+            cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-agent${{ matrix.ext }} \
+              ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          fi
 
+
+      - name: Upload agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          retention-days: 7
 
       - name: Upload server artifact
         # v7.0.1
@@ -41416,7 +41422,20 @@ jobs:
           cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}${{ matrix.ext }} \
             ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if [ -d src/agent ]; then
+            cargo --config .cargo/release-paths.toml zigbuild --release --target ${{ matrix.target }} --bin ${{ env.PROJECT_NAME }}-agent
+            cp target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}-agent${{ matrix.ext }} \
+              ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          fi
 
+
+      - name: Upload agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          retention-days: 7
 
       - name: Upload server artifact
         # v7.0.1
@@ -42052,6 +42071,7 @@ build:linux-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl
     - cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-agent && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-linux-amd64; fi
     # VERSION is exported via dotenv so the stable `release` job consumes the
     # exact same value instead of recomputing ${CI_COMMIT_TAG#[vV]} itself - this
     # job is already tag-rules-scoped, so no extra guard is needed
@@ -42072,6 +42092,7 @@ build:linux-arm64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl
     - cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-arm64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-agent && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-linux-arm64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-linux-arm64*
@@ -42086,6 +42107,7 @@ build:darwin-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin
     - cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-agent && cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-darwin-amd64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-darwin-amd64*
@@ -42100,6 +42122,7 @@ build:darwin-arm64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin
     - cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-arm64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-agent && cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-darwin-arm64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-darwin-arm64*
@@ -42114,6 +42137,7 @@ build:windows-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu
     - cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-amd64.exe
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-agent && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-agent.exe binaries/${PROJECT_NAME}-agent-windows-amd64.exe; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-windows-amd64*.exe
@@ -42128,6 +42152,7 @@ build:windows-arm64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm
     - cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-agent && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-agent.exe binaries/${PROJECT_NAME}-agent-windows-arm64.exe; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-windows-arm64*.exe
@@ -42142,6 +42167,7 @@ build:freebsd-amd64:
     - mkdir -p binaries
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd
     - cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-agent && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-freebsd-amd64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-freebsd-amd64*
@@ -42280,12 +42306,19 @@ build:beta:
     - mkdir -p binaries
     # Build all 7 platforms via cargo zigbuild
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-agent && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-linux-amd64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-arm64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-agent && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-linux-arm64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-agent && cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-darwin-amd64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-arm64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-agent && cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-darwin-arm64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-amd64.exe
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-agent && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-agent.exe binaries/${PROJECT_NAME}-agent-windows-amd64.exe; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-agent && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-agent.exe binaries/${PROJECT_NAME}-agent-windows-arm64.exe; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-agent && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-freebsd-amd64; fi
     # Build CLI if exists
     # VERSION is exported via dotenv so release:beta consumes the exact same
     # timestamp instead of recomputing it and risking drift
@@ -42379,12 +42412,19 @@ build:devel:
     - mkdir -p binaries
     # Build all 7 platforms via cargo zigbuild
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-agent && cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-linux-amd64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-linux-arm64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-agent && cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-linux-arm64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-agent && cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-darwin-amd64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-darwin-arm64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-agent && cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-darwin-arm64; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-amd64.exe
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-agent && cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-agent.exe binaries/${PROJECT_NAME}-agent-windows-amd64.exe; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe binaries/${PROJECT_NAME}-windows-arm64.exe
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-agent && cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-agent.exe binaries/${PROJECT_NAME}-agent-windows-arm64.exe; fi
     - cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} binaries/${PROJECT_NAME}-freebsd-amd64
+    - if [ -d src/agent ]; then cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-agent && cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-agent binaries/${PROJECT_NAME}-agent-freebsd-amd64; fi
     # Build CLI if exists
   artifacts:
     paths:
@@ -42850,6 +42890,19 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl
                             cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME} ${BINDIR}/${PROJECT_NAME}-linux-amd64
+                            if [ -d src/agent ]; then
+                                docker run --rm \
+                                    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                    -v ${WORKSPACE}:/app \
+                                    -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
+                                    -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
+                                    -v ${SCCACHE_CACHE}:/root/.cache/sccache \
+                                    -v ${CARGO_TARGET}:/app/target \
+                                    -w /app \
+                                    casjaysdev/rust:latest \
+                                    cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-linux-musl --bin ${PROJECT_NAME}-agent
+                                cp target/x86_64-unknown-linux-musl/release/${PROJECT_NAME}-agent ${BINDIR}/${PROJECT_NAME}-agent-linux-amd64
+                            fi
                         '''
                     }
                 }
@@ -42868,6 +42921,19 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl
                             cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME} ${BINDIR}/${PROJECT_NAME}-linux-arm64
+                            if [ -d src/agent ]; then
+                                docker run --rm \
+                                    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                    -v ${WORKSPACE}:/app \
+                                    -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
+                                    -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
+                                    -v ${SCCACHE_CACHE}:/root/.cache/sccache \
+                                    -v ${CARGO_TARGET}:/app/target \
+                                    -w /app \
+                                    casjaysdev/rust:latest \
+                                    cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-unknown-linux-musl --bin ${PROJECT_NAME}-agent
+                                cp target/aarch64-unknown-linux-musl/release/${PROJECT_NAME}-agent ${BINDIR}/${PROJECT_NAME}-agent-linux-arm64
+                            fi
                         '''
                     }
                 }
@@ -42887,6 +42953,19 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin
                             cp target/x86_64-apple-darwin/release/${PROJECT_NAME} ${BINDIR}/${PROJECT_NAME}-darwin-amd64
+                            if [ -d src/agent ]; then
+                                docker run --rm \
+                                    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                    -v ${WORKSPACE}:/app \
+                                    -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
+                                    -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
+                                    -v ${SCCACHE_CACHE}:/root/.cache/sccache \
+                                    -v ${CARGO_TARGET}:/app/target \
+                                    -w /app \
+                                    casjaysdev/rust:latest \
+                                    cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-apple-darwin --bin ${PROJECT_NAME}-agent
+                                cp target/x86_64-apple-darwin/release/${PROJECT_NAME}-agent ${BINDIR}/${PROJECT_NAME}-agent-darwin-amd64
+                            fi
                         '''
                     }
                 }
@@ -42905,6 +42984,19 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin
                             cp target/aarch64-apple-darwin/release/${PROJECT_NAME} ${BINDIR}/${PROJECT_NAME}-darwin-arm64
+                            if [ -d src/agent ]; then
+                                docker run --rm \
+                                    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                    -v ${WORKSPACE}:/app \
+                                    -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
+                                    -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
+                                    -v ${SCCACHE_CACHE}:/root/.cache/sccache \
+                                    -v ${CARGO_TARGET}:/app/target \
+                                    -w /app \
+                                    casjaysdev/rust:latest \
+                                    cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-apple-darwin --bin ${PROJECT_NAME}-agent
+                                cp target/aarch64-apple-darwin/release/${PROJECT_NAME}-agent ${BINDIR}/${PROJECT_NAME}-agent-darwin-arm64
+                            fi
                         '''
                     }
                 }
@@ -42924,6 +43016,19 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu
                             cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}.exe ${BINDIR}/${PROJECT_NAME}-windows-amd64.exe
+                            if [ -d src/agent ]; then
+                                docker run --rm \
+                                    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                    -v ${WORKSPACE}:/app \
+                                    -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
+                                    -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
+                                    -v ${SCCACHE_CACHE}:/root/.cache/sccache \
+                                    -v ${CARGO_TARGET}:/app/target \
+                                    -w /app \
+                                    casjaysdev/rust:latest \
+                                    cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-pc-windows-gnu --bin ${PROJECT_NAME}-agent
+                                cp target/x86_64-pc-windows-gnu/release/${PROJECT_NAME}-agent.exe ${BINDIR}/${PROJECT_NAME}-agent-windows-amd64.exe
+                            fi
                         '''
                     }
                 }
@@ -42942,6 +43047,19 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm
                             cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}.exe ${BINDIR}/${PROJECT_NAME}-windows-arm64.exe
+                            if [ -d src/agent ]; then
+                                docker run --rm \
+                                    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                    -v ${WORKSPACE}:/app \
+                                    -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
+                                    -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
+                                    -v ${SCCACHE_CACHE}:/root/.cache/sccache \
+                                    -v ${CARGO_TARGET}:/app/target \
+                                    -w /app \
+                                    casjaysdev/rust:latest \
+                                    cargo --config .cargo/release-paths.toml zigbuild --release --target aarch64-pc-windows-gnullvm --bin ${PROJECT_NAME}-agent
+                                cp target/aarch64-pc-windows-gnullvm/release/${PROJECT_NAME}-agent.exe ${BINDIR}/${PROJECT_NAME}-agent-windows-arm64.exe
+                            fi
                         '''
                     }
                 }
@@ -42961,6 +43079,19 @@ pipeline {
                                 casjaysdev/rust:latest \
                                 cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd
                             cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME} ${BINDIR}/${PROJECT_NAME}-freebsd-amd64
+                            if [ -d src/agent ]; then
+                                docker run --rm \
+                                    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                    -v ${WORKSPACE}:/app \
+                                    -v ${CARGO_CACHE}/registry:/usr/local/share/cargo/registry \
+                                    -v ${CARGO_CACHE}/git:/usr/local/share/cargo/git \
+                                    -v ${SCCACHE_CACHE}:/root/.cache/sccache \
+                                    -v ${CARGO_TARGET}:/app/target \
+                                    -w /app \
+                                    casjaysdev/rust:latest \
+                                    cargo --config .cargo/release-paths.toml zigbuild --release --target x86_64-unknown-freebsd --bin ${PROJECT_NAME}-agent
+                                cp target/x86_64-unknown-freebsd/release/${PROJECT_NAME}-agent ${BINDIR}/${PROJECT_NAME}-agent-freebsd-amd64
+                            fi
                         '''
                     }
                 }
@@ -45527,7 +45658,7 @@ impl Client {
 # Server banner in Spanish
 LANG=es_ES.UTF-8 {project_name}
 # or
-{project_name}-cli --lang es
+{project_name} --lang es
 
 # CLI output via LANG env (default)
 LANG=es_ES.UTF-8 {project_name} --help
@@ -45978,7 +46109,7 @@ mod tests {
 
 # PART 28: ADMIN PANEL (OPTIONAL; NON-NEGOTIABLE WHEN IMPLEMENTED)
 
-**This PART is OPTIONAL: the project implements it completely or it is ABSENT.** It applies ONLY when IDEA.md `## Business logic` declares the server admin feature. When the project does not implement it, this entire PART is absent: the admin routes (`/server/{admin_path}/**` and `/api/{api_version}/server/{admin_path}/**`) MUST NOT exist, and no server admin account is created. When the project implements it, everything in this PART is NON-NEGOTIABLE and MUST be implemented in full; there is no `admin.*` or other setting that switches the whole panel on or off. The admin panel is a server-persona surface of the `{project_name}` server binary (PART 2); the native client surfaces are unaffected.
+**This PART is OPTIONAL: the project implements it completely or it is ABSENT.** It applies ONLY when IDEA.md `## Business logic` declares the server admin feature. When the project does not implement it, this entire PART is absent: the admin routes (`/server/{admin_path}/**` and `/api/{api_version}/server/{admin_path}/**`) MUST NOT exist, and no server admin account is created. When the project implements it, everything in this PART is NON-NEGOTIABLE and MUST be implemented in full; there is no `admin.*` or other setting that switches the whole panel on or off. The admin panel is a server-persona surface of the single binary (PART 2) — it exists only when the binary runs as a server; the native GUI/TUI/CLI personas are unaffected.
 
 **The server admin user and the server admin routes are ONE feature.** The project implements both or neither: there is no configuration in which the admin routes exist without the server admin account, or the server admin account exists without the admin routes.
 
@@ -47834,7 +47965,7 @@ Response `data` (inside the standard `{"ok": true, "data": ...}` envelope) for `
 │ Logs                                                                     │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                                                                         │
-│  [Access ▼]  [Last 100 ▼]  [Search...        ]  [Refresh]              │
+│  [Access ▼]  [Last 100 ▼]  [Search...        ]  [Auto-refresh: ON]     │
 │                                                                         │
 │  ┌─────────────────────────────────────────────────────────────────┐    │
 │  │ 2025-01-15 10:30:45  GET  /api/{api_version}/server/healthz 200  12ms  192.168.1.1│    │
@@ -47848,8 +47979,6 @@ Response `data` (inside the standard `{"ok": true, "data": ...}` envelope) for `
 │                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
-
-The `Refresh` control is user-activated and preserves the current filters; it never refreshes on a timer.
 
 ### Log Types
 
@@ -48164,7 +48293,7 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 
 # PART 29: LOCAL ACCESS (companion to PART 8)
 
-**The required `{project_name}-cli` is a local client, not a separate remote protocol.** Its CLI/TUI surfaces and the additional GUI client's GUI surface use the local sockets in PART 4 → "Instance Registry & Sockets" for local instances. Remote access is supported through the web server: browsers and API consumers use the per-system-user web tokens in PART 8 → "Per-System-User Tokens".
+**There is no separate remote CLI/client binary.** The CLI, TUI and GUI described in PART 8 → "CLI, TUI and GUI" are local interfaces, and the sockets in PART 4 → "Instance Registry & Sockets" are local IPC. Remote access is supported through the web server: browsers and API consumers use the per-system-user web tokens in PART 8 → "Per-System-User Tokens".
 
 ---
 
@@ -48226,7 +48355,7 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 - [ ] Per-system-user tokens: generated on first run, stored hash-only in `system_users`, rotation works via both web settings and `{project_name} token rotate`, and every socket operation is kernel peer-credential verified (PARTs 4, 8)
 - [ ] System service mode: the root-started service is the only TCP listener (single/dual port per PART 14); per-user instances bind no TCP ports in this mode and are reached only through per-user relays (PART 4 → "System Service Mode")
 - [ ] System service mode: a request with user A's `sys_` token can never reach user B's instances — verified with two system users and forged/blank tokens (expect 401/403, never cross-user routing)
-- [ ] Web frontend and REST/GraphQL API are served from the same `{project_name}` server binary and port — no separate frontend deployment
+- [ ] Web frontend and REST/GraphQL API are served from the same binary and the same port — no separate frontend deployment
 - [ ] If a GUI surface is in scope, both X11 and Wayland backends are supported and runtime-selected — neither X11-only nor Wayland-only is acceptable (PART 0 → "X11 AND Wayland Are Both Required")
 
 ## Settled Rules Checklist
@@ -48256,7 +48385,7 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Health/status endpoint returns correct component states with the database, scheduler, and (if enabled) SSL components stopped or degraded, not just in the fully-healthy case
 - [ ] The WebUI is another client surface of the same product; project-defined web/API routes expose only IDEA.md features through the matching API and page/action inventories, while template examples add no product routes. Tests cover inventory parity, browser HTML/JSON, text-browser no-JS HTML, HTTP-tool text, CLI JSON, and explicit Accept/.txt negotiation.
 - [ ] The ordinary unit-test suite covers signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, including schema-declared text timestamp round-trips; these checks need no database and run with the normal test gate
-- [ ] `./tests/database_compatibility.sh` uses only disposable local databases and never requires, creates, stores, logs, or commits user, project, production, or managed-service credentials; it verifies each supported SQL driver against the schema mapping table (MySQL/MariaDB use `DATETIME`, never `TIMESTAMP`), runs directly from quarterly scheduled CI where supported and after driver/schema/date-time mapping changes, and is excluded from `make test` and from the fixed Makefile target set
+- [ ] `./tests/database_compatibility.sh` uses only disposable local databases and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential (an engine that insists on a password gets a throwaway one generated for the run); it verifies each supported SQL driver against the schema mapping table (MySQL/MariaDB use `DATETIME`, never `TIMESTAMP`), runs directly from quarterly scheduled CI where supported and after driver/schema/date-time mapping changes, and is excluded from `make test` and from the fixed Makefile target set
 - [ ] Declared protocol services use conventional filenames and applicable RFC/ecosystem record formats (for example, HTTP access/error, DNS query/error/transfer, and mail service logs), with configurable format selection where multiple formats exist; routine protocol outcomes and failures are logged and follow their response/retry contract without per-request webhooks or operator alerts
 - [ ] Keep project work inside `{project_dir}`; paths outside it are not governed by this template, and must not be inspected or changed as a workaround
 - [ ] Research uncertain or changing facts using current authoritative documentation, standards/RFCs, release notes, security advisories/CVEs, or other relevant sources before deciding
@@ -48289,8 +48418,6 @@ All gates run inside the project Docker image — never on the host.
 
 ## Release Checklist
 
-- [ ] Every supported target has both `{project_name}-{platform}-{arch}{.ext}` server and `{project_name}-cli-{platform}-{arch}{.ext}` client artifacts; each declared agent has matching `{project_name}-agent-{platform}-{arch}{.ext}` artifacts
-
 - [ ] CI version comes from the pushed tag (a leading `v` or `V` stripped), commit id (devel) or timestamp (beta); only the Makefile reads `release.txt`
 - [ ] Official site comes from `site.txt` when present
 - [ ] Release notes match actual changes
@@ -48299,10 +48426,10 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Static-linkage check (`llvm23-readobj --program-headers --dynamic-table` for Linux musl; `llvm23-objdump -p` for Windows and FreeBSD; `llvm23-otool -L` for macOS) was run and recorded for every published target
 - [ ] `LICENSE.md` regenerated and committed if `Cargo.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
-- [ ] Server artifacts follow `{project_name}-{platform}-{arch}{.ext}` and client artifacts follow `{project_name}-cli-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped
-- [ ] Artifacts cover the supported target matrix declared in IDEA.md (defaults include server and client artifacts for Linux amd64/arm64, Windows amd64/arm64, and Darwin amd64/arm64; each declared agent has `{project_name}-agent-{platform}-{arch}{.ext}` artifacts)
+- [ ] Artifact filenames follow `{project_name}-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped
+- [ ] Artifacts cover the supported target matrix declared in IDEA.md (defaults: `{project_name}-linux-{amd64,arm64}`, `{project_name}-windows-{amd64,arm64}.exe`, `{project_name}-darwin-{amd64,arm64}`)
 - [ ] SBOM generated via `cargo-cyclonedx` and published with the release; provenance/attestation included when the platform supports it
-- [ ] Packaging metadata matches the supported server (web frontend + REST/GraphQL), client (CLI/TUI and declared GUI), and optional agent artifacts
+- [ ] Packaging metadata matches the supported server (web frontend + REST/GraphQL) and client (CLI/TUI) surfaces
 - [ ] Backup and restore were exercised against a built release binary, not just in-tree via `cargo test`
 - [ ] `--status` / the healthz endpoint were verified against the release binary before publishing
 
@@ -48325,12 +48452,12 @@ These are constraints to check against AI.md, IDEA.md, project data and current 
 A compliant Rust project following this specification:
 - is driven by `IDEA.md` project variables while `AI.md` stays read-only
 - preserves the governance/documentation discipline of this specification
-- ships separate required `{project_name}` server and `{project_name}-cli` client binaries for every supported target, plus `{project_name}-gui-{os}-{arch}` when GUI is declared and `{project_name}-agent` when an agent is declared — never described as merely an "API server"
+- ships one default statically linked binary per target that contains the full server (web frontend, REST API, GraphQL API) and the declared CLI/TUI surfaces, plus the separate GUI artifact when IDEA.md declares GUI — never described as merely an "API server"
 - ships the optional server admin panel (PART 28) only when IDEA.md declares it, and is complete when it does
 - registers every running instance on the per-user socket registry and offers web instance switching scoped to the authenticated system user (PARTs 2, 4, 8, 15)
 - in system service mode, serves every system user from a single root-started listener (single/dual port) that routes to per-user instances through per-user relays — never per-user port binds (PART 4 → "System Service Mode")
 - ships exclusively Rust source code (small Docker shell helpers excepted)
-- produces a server binary per target with all server assets embedded, plus client and conditionally declared GUI/agent artifacts
+- produces one default statically linked binary per target with all assets (frontend, locales, schemas, default config) embedded, plus the separate GUI artifact when IDEA.md declares GUI
 - runs end-to-end from the binary alone on an air-gapped machine, aside from explicitly opt-in outbound features (updates, GeoIP, Let's Encrypt)
 - builds, tests, and runs only inside the project's Docker image — never on the host
 - enforces global `server.token` authentication on protected routes
@@ -48469,7 +48596,7 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 - The examples below are condensed: they use short labels and omit some of the required `## Business logic` subsections for brevity; a real IDEA.md MUST use the `###` subsections of the template above (see "IDEA.md Required Layout").
 - Routes appear only under `### API routes` and `### Page routes` (server-rendered pages and form actions), and only the routes the project defines beyond the template's own (AI.md PART 13); everywhere else describe the behavior ("Get random joke"), not the path.
 - No implementation details — describe behavior, not algorithms or libraries. AI.md PARTs 0–29 define HOW; compliance verification is covered in PART 30.
-- This specification targets the HYBRID model: separate required `{project_name}` server and `{project_name}-cli` client binaries built from shared Rust code, with a separate GUI client artifact and optional agent artifact when declared (PART 2 → "Application & Server Model").
+- This specification targets the HYBRID model: a single static Rust binary that is both a full server (web frontend + REST + GraphQL) and, together with its companion client, a CLI/TUI surface (PART 2 → "Application & Server Model").
 - Cross-reference AI.md PARTs by number for any pattern that already exists there (database → PART 10, security → PART 11, scheduler → PART 17, license exceptions → PART 25, etc.).
 - `internal_name` and `internal_org` are stable after first set and reset only on an explicit rename or at a fork's first setup (see "IDEA.md Required Layout" → Project variables rules).
 - Never describe the project as an "API server" in IDEA.md — always "server".
@@ -48711,7 +48838,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (commands of `{project_name}-cli`, over the local sockets)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: yes
@@ -48781,7 +48908,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (commands of `{project_name}-cli`, over the local sockets)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: no
@@ -48852,7 +48979,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (commands of `{project_name}-cli`, over the local sockets)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: yes
