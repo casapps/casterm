@@ -418,11 +418,11 @@ The required deliverable for each supported target is **one statically linked de
 | `x86_64-unknown-freebsd` / `x86_64-unknown-netbsd` / `x86_64-unknown-openbsd` (and aarch64 equivalents) | native BSD libc, statically linked where the platform supports it | NOT musl — opt-in per IDEA.md |
 | `x86_64-pc-windows-gnu` | static CRT via `-C target-feature=+crt-static` | Single `.exe`; `casjaysdev/rust:latest` ships no MSVC toolchain — use `-gnu`/`-gnullvm`, never `-msvc` |
 | `aarch64-pc-windows-gnullvm` | static CRT via `-C target-feature=+crt-static` | Single `.exe`; use `-gnullvm`, not `-msvc` |
-| `x86_64-apple-darwin` / `aarch64-apple-darwin` | system frameworks only (Apple disallows static libSystem) | "Static" means: no third-party dynamic libraries; only Apple-provided frameworks |
+| `x86_64-apple-darwin` / `aarch64-apple-darwin` | system frameworks only (Apple disallows static libSystem) | "Static" means: no third-party dynamic libraries; only Apple-provided frameworks and `/usr/lib` system dylibs |
 
 **Rules:**
 - No `glibc` runtime dependency on Linux release artifacts — musl by default; BSD artifacts use the platform's native libc, statically linked where allowed
-- A BSD artifact may link base-system libraries dynamically where the build environment has no static libraries for them; the static rule is about third-party libraries. FreeBSD release verification permits only `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9` as `NEEDED` entries (PART 6 → "Build Rules"). It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
+- A BSD artifact may link base-system libraries dynamically where the build environment has no static libraries for them; the static rule is about third-party libraries. FreeBSD release verification permits only `libm.so.5`, `libthr.so.3`, `libc.so.7`, `libutil.so.9` and the base libraries `sysinfo` links (`libgeom`, `libkvm`, `libmemstat`, `libprocstat`, `libdevstat`) as `NEEDED` entries (PART 6 → "Build Rules"). It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary; no `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`/wrapper-script tricks to find runtime libs
 - Release verification inspects ELF metadata on Linux musl and requires no interpreter program header or `DT_NEEDED` entries; macOS, Windows and FreeBSD use the target-specific checks and allowlists in PART 6 → "Build Rules"
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies
@@ -1225,7 +1225,7 @@ The source of each release is the tag it was built from: {repository_url}
 | Allowed only when IDEA.md names it | `AGPL-3.0-*` |
 | Denied: cannot be combined with GPL-3.0 or not open source | `GPL-2.0-only`, `AGPL-1.0-*`, `SSPL-1.0`, `BUSL-*`, `Commons-Clause`, `Elastic-2.0`, `Confluent-Community-*`, `OpenSSL` (the old OpenSSL/SSLeay text), `BSD-4-Clause`, unknown or unclassified |
 
-A dual-licensed dependency is accepted when any one alternative is allowed. Keep every upstream notice; an LGPL or GPL dependency also needs its license text and a link to its source. Independent manuals, datasets, fonts and images distributed alongside the application may keep their own licenses when every condition is met: record provenance and license per item.
+A dual-licensed dependency is accepted when any one alternative is allowed. Keep every upstream notice; an LGPL or GPL dependency also needs its license text and a link to its source. Independent manuals, datasets, fonts and images distributed alongside the application may keep their own licenses when every condition is met: record provenance and license per item. A `GPL-2.0-only` dataset is never embedded in the binary; it may only be fetched at run time as a separate file with its license.
 
 **The check.** `cargo deny check licenses` allows exactly this list; `about.toml` accepts the same ids.
 
@@ -1743,6 +1743,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 │       ├── ai-rules.md         # PART 0: Critical Rules — Read First
 │       ├── project-rules.md    # PART 1, 2, 3: Project Files/Governance/License, Application & Server Model, Project Structure & OS-Specific Paths
 │       ├── config-rules.md     # PART 4, 5: Runtime Mode Selection & Privilege Escalation, Configuration
+│       ├── backend-rules.md    # PART 9, 10, 11: Error Handling & Caching, Database, Security, Logging & Privacy
 │       ├── build-rules.md      # PART 6, 7: Toolchain/Build/Packaging (incl. Makefile, Docker), Version/Site/Build Metadata
 │       ├── binary-rules.md     # PART 8, 22, 29: Server Binary CLI, Service Support, Local Access
 │       ├── api-rules.md        # PART 12, 13, 14: Server Configuration/Health/Versioning, API Structure, SSL/TLS & Let's Encrypt
@@ -2458,7 +2459,7 @@ impl LibsqlClient {
 | `actix-web` (if not chosen) | N/A - pick one framework | `axum` |
 | Any library requiring system C deps | Breaks static builds | Find pure Rust alternative |
 
-**Static Binary Rule:** All libraries must support static linking. If a library requires system C dependencies, find a pure Rust alternative or use the bundled/vendored variant. **Static check (every release target).** On Linux musl, ELF metadata must have no interpreter program header and no `DT_NEEDED` entries; a failed or incomplete inspection fails the check. A Windows executable imports only system DLLs (`KERNEL32`, `ADVAPI32`, `bcrypt`, `ntdll` and the `api-ms-win-*` Universal CRT forwarders), never a mingw runtime DLL or a third-party DLL. macOS and BSD follow the platform-specific inspection and allowlists of PART 6 → "Build Rules". A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
+**Static Binary Rule:** All libraries must support static linking. If a library requires system C dependencies, find a pure Rust alternative or use the bundled/vendored variant. **Static check (every release target).** On Linux musl, ELF metadata must have no interpreter program header and no `DT_NEEDED` entries; a failed or incomplete inspection fails the check. A Windows executable imports only Windows OS system DLLs (for example `KERNEL32`, `ADVAPI32`, `bcrypt`, `ntdll` and the `api-ms-win-*` Universal CRT forwarders), never a mingw runtime DLL or a third-party DLL. macOS and BSD follow the platform-specific inspection and allowlists of PART 6 → "Build Rules". A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
 
 ### Example Cargo.toml
 
@@ -3585,10 +3586,10 @@ pw useradd -n {internal_name} -u {id} -g {id} \
 
 Virtual Service Accounts are automatically managed by Windows, require no password management, and have minimal privileges. They are created automatically when the service is installed.
 
-**Service Account Format:** `NT SERVICE\{internal_name}` — the VSA name derives from the installed service name, which is always `{internal_name}` so config/data paths stay stable across binary renames
+**Service account:** LocalSystem (no `ServiceStartName`).
 
 ```powershell
-# Create service with Virtual Service Account (automatic)
+# Create the service; with no -Credential it runs as LocalSystem
 New-Service -Name "{internal_name}" `
   -BinaryPathName '"C:\Program Files\{internal_org}\{internal_name}\{project_name}.exe" --server system' `
   -DisplayName "{project_name}" `
@@ -3599,20 +3600,7 @@ New-Service -Name "{internal_name}" `
 # the web server child runs under a restricted token (PART 4 -> "Privilege Separation")
 ```
 
-**Directory Permissions:**
-```powershell
-# Grant Virtual Service Account access to config/data directories
-$acl = Get-Acl "C:\ProgramData\{internal_org}\{internal_name}"
-$rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-    "NT SERVICE\{internal_name}",
-    "FullControl",
-    "ContainerInherit,ObjectInherit",
-    "None",
-    "Allow"
-)
-$acl.SetAccessRule($rule)
-Set-Acl "C:\ProgramData\{internal_org}\{internal_name}" $acl
-```
+**Directory Permissions:** none to grant: LocalSystem already has full access, and the private ACL of "Windows private ACL (system mode)" applies.
 
 **Rust Implementation (Windows):**
 ```rust
@@ -3631,10 +3619,9 @@ fn install_windows_service() -> anyhow::Result<()> {
 
     let exe_path = std::env::current_exe()?;
 
-    // Create service as the Virtual Service Account NT SERVICE\{name};
-    // an unset account_name would mean LocalSystem, which this spec forbids
+    // HYBRID system mode runs as LocalSystem, so no service account is named
     let service_info = ServiceInfo {
-        // Service name (and thus the VSA, NT SERVICE\{internal_name}) uses {internal_name}
+        // Service name is always {internal_name}
         name: std::ffi::OsString::from("{internal_name}"),
         display_name: std::ffi::OsString::from("{project_name}"),
         service_type: ServiceType::OWN_PROCESS,
@@ -3643,8 +3630,7 @@ fn install_windows_service() -> anyhow::Result<()> {
         executable_path: exe_path,
         launch_arguments: vec![],
         dependencies: vec![],
-        // The Virtual Service Account: Windows creates it with the service and needs no password
-        account_name: Some(std::ffi::OsString::from("NT SERVICE\\{internal_name}")),
+        account_name: None,
         account_password: None
     };
 
@@ -3801,7 +3787,7 @@ An unknown instance returns JSON-RPC error `-32001`; an unknown or detached stre
 
 Accounts are the system's own user accounts; there are no application accounts. A web session authenticates with a `sys_` token (PART 8 → "Per-System-User Tokens"), which resolves to exactly one system user.
 
-To reach that user's sockets the holder starts a **relay**: the same binary, running as that user (in the user scope it is already that user and connects directly). The relay is the only thing that opens `{name}.sock`, connects only to sockets owned by its own user, creates a new instance when the user asks, and exits with the session. It takes no command line, path or environment from the browser. A session never reaches another user's relay.
+To reach that user's sockets the holder starts a **relay**: the same binary, running as that user (in the user scope it is already that user and connects directly). The relay is the only thing that opens `{name}.sock`, connects only to sockets owned by its own user, creates a new instance when the user asks, and exits with the session. It takes no command line, path or environment from the browser; an IDEA-defined method that works on the user's files picks a directory by an opaque id from a list the relay builds from the roots configured in that user's `cli.yml`, never by a path the browser sends. A session never reaches another user's relay.
 
 **No user reaches another user's instances or web UI, root included.** The app has no administrator view of other users, no impersonation and no "log in as". This is the app's behavior, not a defense against the machine's administrator, who can become any user or read process memory.
 
@@ -3912,9 +3898,9 @@ PART 22's rule, bind and then drop to the `{internal_name}` service user, applie
 
 The web server asks the broker only to resolve a token, start or close its user-bound relay, forward the closed set of relay methods below, and synchronize token metadata. The broker checks the token itself and takes the user from its own store, so a compromised web server cannot pick a user. The broker starts its relay with the fixed arguments of the binary: `setgroups` → `setgid` → `setuid` (verified, not reversible), a fresh environment from the user's account, the user's home as working directory. If any step fails nothing is started and the attempt is audited.
 
-**Private broker/web-child IPC (not `{internal_name}_server.sock`):** before dropping privileges, the broker creates a private inherited local channel (a socket pair or anonymous pipe on Unix; a restricted inherited handle on Windows) whose other end exists only in the web child. This channel is not a filesystem socket, is never passed to a user process, and is the sole web-child path for system-token resolution, relay requests and token-mirror synchronization. Its closed JSON-RPC method set contains `broker.auth.resolve`, `broker.relay.request`, `broker.relay.close`, `broker.token.mirror.next` and `broker.token.mirror.ack`. The child sends `broker.auth.resolve` with only a lowercase SHA-256 token hash; it never sends the raw token or an OS username. An invalid, revoked, or disabled hash returns only `{"authenticated":false}`. A valid hash returns `{"authenticated":true,"username":"<broker-owned username>","uid":"<broker-owned UID-or-SID>","token_generation":<integer>,"relay_id":"<opaque UUID>"}`. The broker derives identity from its authoritative root-owned store, starts a relay restricted to it, and binds `relay_id` to that user and token generation; the child cannot substitute another username or open another user's socket. `broker.relay.request` accepts only `socket.list`, `instance.create`, version 1 `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`, `instance.close`, `token.set`, `token.revoke`, `token.list`, or an IDEA-defined project method. Each token method is forwarded through the same user-bound relay, so it can affect only that peer user's records; token hashes may cross this private channel, raw tokens may not. `instance.create` starts only the product's default instance with fixed arguments. The broker verifies every handle's user and current token generation, returns relay results on the same handle, and rejects unknown handles, stale generations, and methods outside this closed set before contacting a user socket. `broker.relay.close` closes only that handle's streams and relay session. A token mutation invalidates old-generation relay handles and closes their streams. The broker returns no other user's identity, token hash or token record. JSON-RPC framing and error codes match the local protocol. Auth, close, mirror and other control messages are at most 4 KiB; `broker.relay.request` messages, their results, and notifications carrying terminal bytes or the bounded socket/token inventories are at most 66 KiB. Every method has closed fields and malformed input receives generic `-32602`. The public `{internal_name}_server.sock` method list stays closed and is not extended for this purpose.
+**Private broker/web-child IPC (not `{internal_name}_server.sock`):** before dropping privileges, the broker creates a private inherited local channel (a socket pair or anonymous pipe on Unix; a restricted inherited handle on Windows) whose other end exists only in the web child. This channel is not a filesystem socket, is never passed to a user process, and is the sole web-child path for system-token resolution, relay requests and token-mirror synchronization. Its closed JSON-RPC method set contains `broker.auth.resolve`, `broker.relay.request`, `broker.relay.close`, `broker.token.mirror.next` and `broker.token.mirror.ack`. The child sends `broker.auth.resolve` with only a lowercase SHA-256 token hash; it never sends the raw token or an OS username. An invalid, revoked, or disabled hash returns only `{"authenticated":false}`. A valid hash returns `{"authenticated":true,"username":"<broker-owned username>","uid":"<broker-owned UID-or-SID>","token_generation":<integer>,"relay_id":"<opaque UUID>"}`. The broker derives identity from its authoritative root-owned store, starts a relay restricted to it, and binds `relay_id` to that user and token generation; the child cannot substitute another username or open another user's socket. `broker.relay.request` accepts only `socket.list`, `instance.create`, version 1 `instance.attach`, `instance.input`, `instance.resize`, `instance.detach`, `instance.close`, `token.set`, `token.revoke`, `token.list`, `token.rotate`, or an IDEA-defined project method. Each token method is forwarded through the same user-bound relay, so it can affect only that peer user's records; token hashes may cross this private channel, raw tokens may not, with one exception: `token.rotate` is answered by the relay itself, which generates the new `sys_` token as that user, rewrites `{cli_config_dir}/user.token` atomically, stores the hash with `token.set`, and returns the raw token once in that result so the web page can show it. It is never logged, stored or replayed, and the public socket has no such method. `instance.create` starts only the product's default instance with fixed arguments. The broker verifies every handle's user and current token generation, returns relay results on the same handle, and rejects unknown handles, stale generations, and methods outside this closed set before contacting a user socket. `broker.relay.close` closes only that handle's streams and relay session. A token mutation invalidates old-generation relay handles and closes their streams. The broker returns no other user's identity, token hash or token record. JSON-RPC framing and error codes match the local protocol. Auth, close, mirror and other control messages are at most 4 KiB; `broker.relay.request` messages, their results, and notifications carrying terminal bytes or the bounded socket/token inventories are at most 66 KiB. Every method has closed fields and malformed input receives generic `-32602`. The public `{internal_name}_server.sock` method list stays closed and is not extended for this purpose.
 
-The broker owns token hashes, so the web child never reads the token store. After each successful token mutation (`token.set` or `token.revoke`, including CLI-originated mutations), the broker durably increments a global sequence and records a mirror event containing `sequence`, broker-derived `username`, broker-derived `uid`, `scope`, optional agent `name`, `token_hash` (or NULL), `generation`, enabled state and timestamps; it never contains a raw token. The event travels only over the private inherited IPC channel. `broker.token.mirror.next` takes `{ "after_sequence": integer }` and returns `{ "event": null }` or `{ "event": { "sequence", "username", "uid", "scope", "name", "token_hash", "generation", "enabled", "created_at", "last_seen_at" } }`; the child cannot supply an identity. The web child continuously polls while its database is connected, including when no browser request or database reconnect occurs, applying events in global sequence order. It applies each event idempotently and stores the highest contiguous applied sequence in the same database transaction. It then calls `broker.token.mirror.ack` with that sequence. Acknowledgment is cumulative and idempotent: the broker removes retained events through the acknowledged sequence, including after a child restart. The broker durably records the highest sequence it has offered and rejects an acknowledgment beyond it, so the child cannot skip an event that was never offered. At startup and after reconnect, the child acknowledges its stored applied sequence before requesting the next event, so a crash after database commit but before acknowledgment cannot strand an already-applied event. The broker retains unacknowledged events across restart. If the database is unavailable, the child keeps its cursor unchanged and retries with bounded backoff; no broker mutation waits on the database. Each mirror request, response and event stays under 4 KiB.
+The broker owns token hashes, so the web child never reads the token store. After each successful token mutation (`token.set` or `token.revoke`, including CLI-originated mutations), the broker durably increments a global sequence and records a mirror event containing only `sequence`, broker-derived `username` and `uid`, `scope`, optional agent `name`, `generation`, enabled state and timestamps—never a token hash or raw token. `broker.token.mirror.next` takes `{ "after_sequence": integer }` and returns `{ "event": null }` or `{ "event": { "sequence", "username", "uid", "scope", "name", "generation", "enabled", "created_at", "last_seen_at" } }`; the child cannot supply an identity. The web child continuously polls while its database is connected, including when no browser request or database reconnect occurs, applying events in global sequence order. It applies each event idempotently and stores the highest contiguous applied sequence in the same database transaction. It then calls `broker.token.mirror.ack` with that sequence. Acknowledgment is cumulative and idempotent: the broker removes retained events through the acknowledged sequence, including after a child restart. The broker durably records the highest sequence it has offered and rejects an acknowledgment beyond it, so the child cannot skip an event that was never offered. At startup and after reconnect, the child acknowledges its stored applied sequence before requesting the next event, so a crash after database commit but before acknowledgment cannot strand an already-applied event. The broker retains unacknowledged events across restart. If the database is unavailable, the child keeps its cursor unchanged and retries with bounded backoff; no broker mutation waits on the database. Each mirror request, response and event stays under 4 KiB.
 
 On Windows the service takes the user's token from their logged-on session (`CreateProcessAsUser`); a user with no session cannot be served by the system service, and the service never asks for or stores a password. For this the broker runs as LocalSystem, and the web server child runs under a restricted token.
 
@@ -4420,7 +4406,7 @@ Self-Healing Successful?                        │
 
 ### Operator Guidance in Maintenance Mode
 
-**The server logs and health endpoint (`/api/{api_version}/server/healthz`) remain available and provide operator guidance. The admin maintenance page requires the normal admin session while the selected user database is available (`users.db` in SQLite mode, or the remote user tables in libSQL/Turso mode). If that user database prevents session verification, the page is a narrowly scoped unauthenticated, read-only exception showing only the public health `maintenance` object fields (`reason`, `message`, `since`, self-healing state and attempts) plus general fix guidance; it exposes no configuration values, host paths, secrets, logs, detailed diagnostics or mutations. Recovery uses local CLI maintenance commands or self-healing.**
+**The server logs and health endpoint (`/api/{api_version}/server/healthz`) remain available and provide operator guidance. The admin maintenance page exists only when PART 28 is implemented (without it the public health fields are the guidance); it requires the normal admin session while the selected user database is available (`users.db` in SQLite mode, or the remote user tables in libSQL/Turso mode). If that user database prevents session verification, the page is a narrowly scoped unauthenticated, read-only exception showing only the public health `maintenance` object fields (`reason`, `message`, `since`, self-healing state and attempts) plus general fix guidance; it exposes no configuration values, host paths, secrets, logs, detailed diagnostics or mutations. Recovery uses local CLI maintenance commands or self-healing.**
 
 #### Maintenance Status
 
@@ -4853,7 +4839,7 @@ impl CreateResourceRequest {
 
 ## Environment Variables
 
-**Which variables are read when.** An environment variable is read at EVERY start only when it locates the app's files, binds its listener, names the host, selects the run mode, shapes terminal output, or is an exact project-specific runtime credential declared in IDEA.md with its owner key, surface and precedence. Such a credential overrides that key only in the declared surface, is never written to a file, and is always masked. These are values a service definition or a container sets per deployment, which must win over the files and must never be stored. Every other variable is INIT-ONLY: it is read once, on the first run, to seed `server.yml` (a credential goes to `secrets.yml`), and is ignored afterwards; a later change of an init-only variable has no effect, and the setting is changed in the files or the admin panel instead ("Configuration Files"). An every-start variable is never written to any file, overrides every file, and appears read-only in the admin panel (when the project implements it) and in `--maintenance config show` with the variable named as its source (a variable that has no configuration key, such as `DATABASE_DIR`, is listed there in its own `environment` group with its name, effective value and source `environment`), except `PID_FILE` and `DEBUG`: the PID file path is an operational path with no configuration key (`server.pid` only turns the PID file on or off) and the debug flag is a per-run opt-in that deliberately has no `server.yml` key ("Debug Flag"), so neither is stored and neither `--maintenance config show` nor the admin panel lists them. No other variable is read beyond these tables and exact IDEA.md-declared project-specific runtime credentials (there is no generic `{PROJECT_NAME}_*` override, and the client binaries follow the same rule with their own closed lists), with one explicit exception: a variable that the operator names in a `${NAME}` reference inside a configuration value ("Connection Strings" → "References") is read at every configuration load. That is the operator's own indirection, so the name needs no declaration and is never written to a file. The closed lists govern configuration overrides only: operational detection inputs are read where their own sections define them and never feed a key or appear in `--maintenance config show` as a source. They are `DISPLAY` and `WAYLAND_DISPLAY` (display and privilege detection), `container`, `KUBERNETES_SERVICE_HOST`, `INVOCATION_ID`, `RC_SVCNAME`, `SVDIR` and `S6_LOGGING` (container and service-manager detection), `SSH_CLIENT`, `SSH_TTY`, `SSH_CONNECTION`, `MOSH`, `TMUX`, `STY`, `__CFBundleIdentifier` (macOS) and `SESSIONNAME` (Windows) (remote, multiplexer and GUI-session detection), `SHELL` (completion shell detection), the platform base directories `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramData` and `TMPDIR` (default paths) and, for CLI output only, `LANG` and `LC_ALL` (the system-locale step of language selection; a configured language key or flag outranks them).
+**Which variables are read when.** An environment variable is read at EVERY start only when it locates the app's files, binds its listener (the `{PROTO}_PORT` overrides of "Raw Protocol Ports" included), names the host, selects the run mode, shapes terminal output, or is an exact project-specific runtime credential declared in IDEA.md with its owner key, surface and precedence. Such a credential overrides that key only in the declared surface, is never written to a file, and is always masked. These are values a service definition or a container sets per deployment, which must win over the files and must never be stored. Every other variable is INIT-ONLY: it is read once, on the first run, to seed `server.yml` (a credential goes to `secrets.yml`), and is ignored afterwards; a later change of an init-only variable has no effect, and the setting is changed in the files or the admin panel instead ("Configuration Files"). An every-start variable is never written to any file, overrides every file, and appears read-only in the admin panel (when the project implements it) and in `--maintenance config show` with the variable named as its source (a variable that has no configuration key, such as `DATABASE_DIR`, is listed there in its own `environment` group with its name, effective value and source `environment`), except `PID_FILE` and `DEBUG`: the PID file path is an operational path with no configuration key (`server.pid` only turns the PID file on or off) and the debug flag is a per-run opt-in that deliberately has no `server.yml` key ("Debug Flag"), so neither is stored and neither `--maintenance config show` nor the admin panel lists them. No other variable is read beyond these tables and exact IDEA.md-declared project-specific runtime credentials (there is no generic `{PROJECT_NAME}_*` override, and the client binaries follow the same rule with their own closed lists), with one explicit exception: a variable that the operator names in a `${NAME}` reference inside a configuration value ("Connection Strings" → "References") is read at every configuration load. That is the operator's own indirection, so the name needs no declaration and is never written to a file. The closed lists govern configuration overrides only: operational detection inputs are read where their own sections define them and never feed a key or appear in `--maintenance config show` as a source. They are `DISPLAY` and `WAYLAND_DISPLAY` (display and privilege detection), `container`, `KUBERNETES_SERVICE_HOST`, `INVOCATION_ID`, `RC_SVCNAME`, `SVDIR` and `S6_LOGGING` (container and service-manager detection), `SSH_CLIENT`, `SSH_TTY`, `SSH_CONNECTION`, `MOSH`, `MOSH_IP`, `MOSH_KEY`, `TMUX`, `STY`, `__CFBundleIdentifier` (macOS) and `SESSIONNAME` (Windows) (remote, multiplexer and GUI-session detection), `SHELL` (completion shell detection), the platform base directories `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramData` and `TMPDIR` (default paths) and, for CLI output only, `LANG` and `LC_ALL` (the system-locale step of language selection; a configured language key or flag outranks them).
 
 ### Every-Start Variables
 
@@ -5054,7 +5040,7 @@ metrics:
 | `server.api_version` | `v1` | API version prefix of `/api/{api_version}/` routes |
 | `server.pid` | `true` | Create and check the PID file at start (false: none outside containers) |
 | `server.daemonize` | `false` | Detach from the terminal at start (a service manager is the normal way) |
-| `server.baseurl` | `/` | Path prefix when served below a sub-path; empty or `/` serves from the root |
+| `server.baseurl` | `/` | Path prefix when served below a sub-path; empty or `/` serves from the root. The prefix covers application routes; `/robots.txt` and `/.well-known/**` are defined by their protocols at the origin root and are answered there too |
 | `server.token` | `(generated)` | Operator token (secret): generated at first run when empty, kept in `secrets.yml` |
 
 #### `config.*`: Directories
@@ -5187,7 +5173,7 @@ metrics:
 |-----|---------|-------------|
 | `ssl.enabled` | `false` | Serve HTTPS directly (false: plain HTTP behind a reverse proxy) |
 | `ssl.letsencrypt.enabled` | `false` | Obtain and renew certificates from Let's Encrypt |
-| `ssl.cert` | `""` | Manual certificate path (PEM, full chain; user managed, no auto-renewal); when set and loadable the pair is used INSTEAD of auto-detection |
+| `ssl.cert` | `""` | Manual certificate path (PEM, full chain; user managed, no auto-renewal, even when the path is under `{config_dir}/ssl/letsencrypt/`: an explicit `ssl.cert` decides ownership); when set and loadable the pair is used INSTEAD of auto-detection |
 | `ssl.key` | `""` | Manual private-key path (PEM); empty means the key is in the `ssl.cert` file; a key without `ssl.cert` is ignored with ONE warning; a pair that cannot be loaded is ONE warning and auto-detection applies ("Startup Never Fails") |
 | `ssl.min_version` | `"TLS1.2"` | TLS1.2, TLS1.3 |
 | `ssl.letsencrypt.email` | `""` | ACME account e-mail; empty uses `contact.admin.email` |
@@ -5493,7 +5479,7 @@ metrics:
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `cli.binary_download.dir` | `{data_dir}/cli` | Directory holding the release files the server distributes (a directory: a change needs a restart) |
+| `cli.binary_download.dir` | `{data_dir}/releases` | Directory holding the release files the server distributes (a directory: a change needs a restart). Not `cli/`, which in user scope is `{cli_data_dir}`: at start, release artifacts found in a legacy `{data_dir}/cli/` are moved here and every other file there stays |
 | `cli.binary_download.require_auth` | `false` | `true`: the CLI binary download needs an `Authorization: Bearer` token; `false`: it is public |
 
 #### `update.*`: Updates
@@ -5644,7 +5630,7 @@ The `compliance.*` keys are exactly the switches above. An option of one standar
 |-----|---------|-------------|
 | `debug.log_queries` | `true` | Log SQL queries in debug mode |
 | `debug.log_cache` | `true` | Log cache operations in debug mode |
-| `debug.log_bodies` | `false` | Log request and response bodies in debug mode |
+| `debug.log_bodies` | `false` | Log request and response bodies in debug mode; never for a payload IDEA.md says is not logged (model-provider requests and responses, for example) |
 | `debug.max_body_log_size` | `10KB` | Largest body logged |
 | `debug.runtime_endpoints` | `true` | Serve runtime endpoints in debug mode |
 | `debug.profiling` | `true` | Serve the profiling endpoints (flamegraph, tokio-console) in debug mode |
@@ -5921,7 +5907,7 @@ sudo {project_name} --server system --service --install
 
 # Windows (run as Administrator)
 {project_name}.exe --service --install
-# Binary creates Windows service with Virtual Service Account (NT SERVICE\{internal_name})
+# Binary creates the Windows service running as LocalSystem
 ```
 
 #### Unix-Like Platforms (Linux, macOS, FreeBSD)
@@ -5973,10 +5959,10 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 
 | Step | Running As | Actions |
 |------|-----------|---------|
-| 1 | **NT SERVICE\\{internal_name}** | Service manager starts binary |
-| 2 | **NT SERVICE\\{internal_name}** | Create directories (has access via ACL) |
-| 3 | **NT SERVICE\\{internal_name}** | Bind configured ports |
-| 4 | **NT SERVICE\\{internal_name}** | Initialize and serve requests |
+| 1 | **LocalSystem** | Service manager starts binary |
+| 2 | **LocalSystem** | Create directories (has access via ACL) |
+| 3 | **LocalSystem** | Bind configured ports |
+| 4 | **LocalSystem** | Initialize and serve requests |
 
 **Note:** VSA is auto-created by Windows when service is installed. No manual user creation needed.
 
@@ -6187,7 +6173,7 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 
 | Command/Flag | Escalation? | How Binary Determines | Fallback |
 |--------------|:-----------:|----------------------|----------|
-| `--service --install` | ⚠️ Check | Can write to `/etc/systemd/system/`? | User service |
+| `--server system --service --install` (without `--server system` the install is a user service and nothing is checked) | ⚠️ Check | Can write to `/etc/systemd/system/`? | User service |
 | `--service --uninstall` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
 | `--service --disable` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
 | `--service start` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
@@ -6830,7 +6816,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 - The default artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary") — this applies equally when it runs as a server: it embeds its own frontend assets, templates, and static files, and never ships a companion asset directory. When IDEA.md declares a GUI, the separate GUI artifact also embeds its required assets and follows "GUI Build Separation"
 - Keep the static-link rustflags in `.cargo/release-paths.toml`, which only release commands load, and name `--target` on every one of them; never put `+crt-static` in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`, because a command without `--target` (`cargo test`, `cargo clippy`, a coverage run) would apply it to proc-macros and build scripts on the musl image host, which cannot build them statically. Do not set `RUSTFLAGS` because it overrides configured rustflags. The image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
 - All runtime assets are embedded at compile time; the repo's `assets/` directory is build-time input only (PART 0 → "Self-Contained Assets")
-- A static-binary self-check runs as part of CI. On Linux musl, run `llvm23-readobj --program-headers --dynamic-table "$ARTIFACT"`; require successful inspection of an ELF file with a `ProgramHeaders` block, and fail if the output contains `Type: PT_INTERP` or `Tag: DT_NEEDED`. A failed command, non-ELF output, missing program-header output, or either forbidden entry fails the check. Do not use `ldd`: this image reports valid static ELF binaries as "not a valid dynamic program". On macOS, `llvm23-otool -L` must show only Apple-provided frameworks. On Windows GNU/static-CRT builds, `llvm23-objdump -p` must show only Windows OS system DLLs. On FreeBSD, `llvm23-objdump -p` may show only these base-system dependencies: `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`; any other `NEEDED` entry fails.
+- A static-binary self-check runs as part of CI. On Linux musl, run `llvm23-readobj --program-headers --dynamic-table "$ARTIFACT"`; require successful inspection of an ELF file with a `ProgramHeaders` block, and fail if the output contains `Type: PT_INTERP` or `Tag: DT_NEEDED`. A failed command, non-ELF output, missing program-header output, or either forbidden entry fails the check. Do not use `ldd`: this image reports valid static ELF binaries as "not a valid dynamic program". On macOS, `llvm23-otool -L` must show only Apple-provided frameworks and system dylibs under `/usr/lib` (`libSystem`, `libiconv`, `libcharset` and the like). On Windows GNU/static-CRT builds, `llvm23-objdump -p` must show only Windows OS system DLLs. On FreeBSD, `llvm23-objdump -p` may show only these base-system dependencies: `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`, plus the `sysinfo` base libraries `libgeom`, `libkvm`, `libmemstat`, `libprocstat`, `libdevstat`; any other `NEEDED` entry fails.
 - If a workspace is used, keep one top-level `Cargo.toml` as the build entry point
 - Recommended release profile in `Cargo.toml`:
 
@@ -7362,7 +7348,7 @@ make release
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined above — single statically linked file, `-musl`/vendor/ABI tokens stripped
 - Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-freebsd-amd64` (the 7-platform matrix; freebsd/arm64 is excluded as a Rust Tier 3 target; a subset is acceptable only when IDEA.md narrows platform scope)
-- A static-linkage verification step is part of release: Linux musl uses `llvm23-readobj --program-headers --dynamic-table` and must have no `PT_INTERP` program header or `DT_NEEDED` entry; macOS `llvm23-otool -L` output is checked against Apple system frameworks; Windows GNU `llvm23-objdump -p` output is checked against Windows OS system DLLs; FreeBSD `llvm23-objdump -p` output is checked against exactly `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`. Any other dependency fails the release.
+- A static-linkage verification step is part of release: Linux musl uses `llvm23-readobj --program-headers --dynamic-table` and must have no `PT_INTERP` program header or `DT_NEEDED` entry; macOS `llvm23-otool -L` output is checked against Apple system frameworks and `/usr/lib` system dylibs; Windows GNU `llvm23-objdump -p` output is checked against Windows OS system DLLs; FreeBSD `llvm23-objdump -p` output is checked against exactly `libm.so.5`, `libthr.so.3`, `libc.so.7` and `libutil.so.9`, plus the FreeBSD base libraries `sysinfo` links (`libgeom`, `libkvm`, `libmemstat`, `libprocstat`, `libdevstat`). Any other dependency fails the release.
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include two aggregate checksum manifests covering every release asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets, never per-artifact sidecar files; computed LAST, after `version.txt`/source-archive/SBOM are added to the binaries directory, over the full and identical file list (`FILES="$(ls)"` captured once, reused for both manifests) so the two manifests always cover the same asset set and never hash each other
 - Include release notes that describe actual changes
@@ -9020,7 +9006,8 @@ NO_COLOR=1 {project_name} --status | grep -E '✅|❌|⚠️|🚀'
 --baseurl {path}
 # Show status and health (exit 0=healthy, 1=degraded or unhealthy)
 --status
-# Service control takes exactly one value, the next token taken literally, so a value may begin with -- (--service --install is --service with the value --install, never two flags); only these eight values are valid: start, restart, stop, reload, --install, --uninstall, --disable, --help
+# Service control takes exactly one value, the next token taken literally, so a value may begin with -- (--service --install is --service with the value --install, never
+# two flags); only these eight values are valid: start, restart, stop, reload, --install, --uninstall, --disable, --help
 --service {start,restart,stop,reload,--install,--uninstall,--disable,--help}
 # Daemonize (detach from terminal)
 --daemon
@@ -10279,7 +10266,7 @@ See **PART 10: DATABASE** for full database configuration.
 
 **Year 2038 regression coverage.** Numeric Unix-seconds values use signed 64-bit representations; SQL date/time columns use the driver-specific type in the schema mapping. A schema may explicitly declare an RFC 3339 UTC text timestamp, written with a `Z` suffix and parsed by the shared timestamp parser; no timestamp column, variable, API value or wire field narrows epoch seconds to 32 bits. The ordinary unit-test suite checks conversion, parsing and serialization at Unix seconds `2147483647` (`2038-01-19T03:14:07Z`), `2147483648` (one second later), `2208988800` (`2040-01-01T00:00:00Z`) and `253402300799` (`9999-12-31T23:59:59Z`), including round-trips through every schema-declared text timestamp. These cases run with the normal unit-test gate and need no database.
 
-The standalone `./tests/database_compatibility.sh` script runs directly from a quarterly scheduled CI job where supported and after a database driver, schema, or date/time mapping changes. It is never part of `make test` or exposed as a Makefile target; the fixed Makefile target set stays unchanged. The script starts each server engine itself as a disposable container named for the run and removes it on exit: PostgreSQL with trust authentication, MySQL and MariaDB with an empty root password, a libSQL server without authentication, and MSSQL with a password generated for that run, passed only to that container and never printed. Its CI job therefore runs on the host runner, like `image-scan`, with no secrets configured. It uses only disposable local database instances in an isolated test environment, never production or managed services, and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential (an engine that insists on a password gets a throwaway one generated for the run). It exercises every SQL driver supported by this template: bind and read back the signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, and round-trip the matching UTC date/time values `2038-01-19T03:14:07Z`, `2038-01-19T03:14:08Z`, `2040-01-01T00:00:00Z`, and `9999-12-31T23:59:59Z` using each driver's mapped types. For each schema-declared text timestamp, assert the column remains textual and round-trip the same RFC 3339 UTC values through the application parser. It asserts that schema types match the mapping table and fails on truncation, overflow, mapping mismatch, or changed values. MySQL and MariaDB must use `DATETIME`, never `TIMESTAMP`, so range behavior does not depend on server version or platform. The test binds values directly and does not depend on database-side Unix-time conversion functions. See [MySQL date and time types](https://dev.mysql.com/doc/refman/8.4/en/datetime.html) and [MariaDB `TIMESTAMP`](https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp).
+The standalone `./tests/database_compatibility.sh` script runs directly from a quarterly scheduled CI job where supported and after a database driver, schema, or date/time mapping changes. It is never part of `make test` or exposed as a Makefile target; the fixed Makefile target set stays unchanged. HYBRID supports only SQLite and libSQL, so the script covers those two: SQLite as a temporary file, and a libSQL server without authentication that the script starts as a disposable container named for the run and removes on exit. Its CI job therefore runs on the host runner, like `image-scan`, with no secrets configured. It uses only disposable local database instances in an isolated test environment, never production or managed services, and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential. It exercises every SQL driver supported by this template: bind and read back the signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, and round-trip the matching UTC date/time values `2038-01-19T03:14:07Z`, `2038-01-19T03:14:08Z`, `2040-01-01T00:00:00Z`, and `9999-12-31T23:59:59Z` using each driver's mapped types. For each schema-declared text timestamp, assert the column remains textual and round-trip the same RFC 3339 UTC values through the application parser. It asserts that schema types match the mapping table and fails on truncation, overflow, mapping mismatch, or changed values. MySQL and MariaDB must use `DATETIME`, never `TIMESTAMP`, so range behavior does not depend on server version or platform. The test binds values directly and does not depend on database-side Unix-time conversion functions. See [MySQL date and time types](https://dev.mysql.com/doc/refman/8.4/en/datetime.html) and [MariaDB `TIMESTAMP`](https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp).
 
 **Automatic Detection:**
 
@@ -10627,11 +10614,11 @@ Restore accepts only an active primary token (an owner's `own_` primary, or `ser
 |---|---|
 | Format | `sys_` + 32 random base62 characters (distinct from the `adm_` operator and `own_` owner tokens) |
 | Generation | On a user's first run of any persona, generate the token and atomically write it raw to `{cli_config_dir}/user.token` (0600, owned by that user); do not print it or return it in a response. This file is the initial private recovery copy |
-| Server-side storage | Only `SHA-256(token)` is stored in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`, `token_generation`). Raw tokens are never written to server-side storage or logs. An HTTP bearer/login request necessarily holds the presented token in request memory only. In System Service Mode the broker's root-owned 0600 token file is authoritative; the database is a hash/status/generation mirror for web lookup and the admin view |
+| Server-side storage | Only `SHA-256(token)` is stored in the `system_users` table (`username` UNIQUE, `uid`, `token_hash`, `created_at`, `rotated_at`, `last_used_at`, `status`, `token_generation`). Raw tokens are never written to server-side storage or logs. An HTTP bearer/login request necessarily holds the presented token in request memory only. In System Service Mode the broker's root-owned 0600 token file is authoritative; the database is a status/generation mirror, without the hash, for per-user records and the admin view |
 | Enrollment | `token.set` on `{internal_name}_server.sock`: the instance submits the hash, and the kernel peer credential (UID) is the identity proof (PART 4 → "`{internal_name}_server.sock` Security") — the server process never reads user home directories |
 | Web login | The user presents the token (Bearer header, or login form → session cookie); in System Service Mode `broker.auth.resolve` maps its SHA-256 hash to the broker-owned username and UID, and the web session is scoped to that OS user's instances, preferences, and resources. The database mirror is not an authority for this lookup |
-| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE in the successful response; old hash invalid immediately; the session's relay sends `token.set` and atomically rewrites `user.token`, since the web server cannot write the store) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `{internal_name}_server.sock`, atomically rewrites `{cli_config_dir}/user.token` and does not print the secret). If a web response is lost, the user reads the already-rotated value from the private file or explicitly rotates again; no request replays a secret. The operator can force-rotate or disable any user via `--maintenance` |
-| Broker/database consistency | Each broker token record has an integer `generation` incremented for every successful `web` set/revoke. A mutation is committed by writing the complete broker file to a same-directory temporary file, fsyncing it, renaming it, then fsyncing the directory; only after that durable commit does the broker acknowledge the mutation. The web database mirror is then upserted in one transaction with `username`, `uid`, `token_hash` (or NULL), `status`, `token_generation`, and timestamps. The database never becomes the authority for token validity: in System Service Mode every login hash match is confirmed through the private `broker.auth.resolve` channel against the broker's current record, and a stale mirror alone never authorizes a login. A database failure does not roll back a broker commit: return `-32001`, queue/retry the mirror update, and use the authoritative broker record for token validity. At broker startup and database reconnect, replay every record whose generation is newer than the mirror; updates are idempotent, and a crash after the database commit but before acknowledgment is harmless. A retried set/revoke with the already committed hash/state returns the existing generation without incrementing it. No raw token is included in this synchronization or its logs. |
+| Rotation | Self-service: web UI → user settings → "Rotate token" (new token shown ONCE in the successful response; old hash invalid immediately; the web server calls `token.rotate` and the session's relay does the write (PART 4), since the web server cannot write the store or the user's home; the response carrying the token is sent before the old-generation relay handle closes) or `{project_name} token rotate` from the user's own shell (peer-credential-verified over `{internal_name}_server.sock`, atomically rewrites `{cli_config_dir}/user.token` and does not print the secret). If a web response is lost, the user reads the already-rotated value from the private file or explicitly rotates again; no request replays a secret. There is no operator command to rotate or disable another user's token: accounts belong to the operating system, so removing the OS account ends its access, and `--maintenance data delete --user` removes its records |
+| Broker/database consistency | Each broker token record has an integer `generation` incremented for every successful `web` set/revoke. A mutation is committed by writing the complete broker file to a same-directory temporary file, fsyncing it, renaming it, then fsyncing the directory; only after that durable commit does the broker acknowledge the mutation. The web database mirror is then upserted in one transaction from the mirror event with `username`, `uid`, `status`, `token_generation`, and timestamps; with a broker, `token_hash` stays NULL (the broker alone holds and resolves hashes, PART 4). The database never becomes the authority for token validity: in System Service Mode every login hash match is confirmed through the private `broker.auth.resolve` channel against the broker's current record, and a stale mirror alone never authorizes a login. A database failure does not roll back a broker commit: return `-32001`, queue/retry the mirror update, and use the authoritative broker record for token validity. At broker startup and database reconnect, replay every record whose generation is newer than the mirror; updates are idempotent, and a crash after the database commit but before acknowledgment is harmless. A retried set/revoke with the already committed hash/state returns the existing generation without incrementing it. No raw token is included in this synchronization or its logs. |
 | Scope | Never operator-scope — a `sys_` token grants access to its own user's context only; `server.token` remains the sole operator credential |
 | Per-user records | Every project table that holds a system user's records carries `username TEXT NOT NULL REFERENCES system_users(username) ON DELETE CASCADE` and an index on it (the database connection enforces foreign keys). The rule is mechanical: `data export --user` and `data delete --user` find those tables from the schema's foreign keys, so no table is ever listed, in IDEA.md or anywhere else. The one exception is a table that must be kept for a legal or contractual reason: IDEA.md declares it (name and reason), it carries `username` without the foreign key, and `data delete` replaces the value with the anonymized id |
 | Relation to accounts | There is no application-level account system in HYBRID (PART 2) — system user accounts ARE the accounts, and `sys_` tokens are the only per-user credential. In System Service Mode the shared listener resolves every request's `sys_` token to its system user before touching any socket (PART 4 → "System Service Mode") |
@@ -11730,7 +11717,7 @@ fn is_valid_host(host: &str, dev_mode: bool, project_name: &str) -> bool {
 
 ### SSL/Let's Encrypt FQDN Requirements
 
-When requesting SSL certificates (Let's Encrypt), the FQDN must be **publicly resolvable**. This uses the same validation as production mode - no internal/dev-only TLDs allowed.
+When requesting SSL certificates (Let's Encrypt), the FQDN must be **publicly resolvable**. This uses the same validation as production mode - no internal/dev-only TLDs allowed. An IP literal never qualifies (a `{fqdn}` that fell back to a public IP gets no certificate request), and "publicly resolvable" means a name with a public suffix whose live DNS lookup succeeds.
 
 **Rust Implementation for SSL validation:**
 ```rust
@@ -11917,7 +11904,7 @@ pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
 | Compatibility-layer routes | Accept exactly the credential form the emulated protocol defines (for example an API-key header), on that layer's routes only |
 | Priority | There is no priority list: no `Authorization` header means anonymous |
 | `401` | A missing, invalid, expired or revoked token returns `401` with `WWW-Authenticate: Bearer realm="{project_name}"` (RFC 6750 §3); an invalid, expired or revoked token adds `error="invalid_token"` |
-| `403` | A valid token without the needed scope or ownership returns `403`; when the route is bearer-protected the response adds `WWW-Authenticate: Bearer error="insufficient_scope"` |
+| `403` | A valid token without the needed scope or ownership returns `403`; when the route is bearer-protected the response adds `WWW-Authenticate: Bearer error="insufficient_scope"`. This is authorization, not an authentication failure, so the uniform authentication-failure response does not apply |
 | Logging | The `Authorization` value is never logged and never echoed in an error body |
 
 `X-CSRF-Token` and `X-XSRF-Token` carry the CSRF token on web forms; they are not credentials. Service-to-service calls use the same Bearer token — there is no separate internal-token header.
@@ -12087,7 +12074,7 @@ fn detect_mode(args: &[String]) -> &'static str {
 | **Linux/BSD** | `WAYLAND_DISPLAY` or `DISPLAY` | Wayland preferred over X11 |
 | **macOS** | Always, unless SSH or a process outside the user's GUI session (a LaunchDaemon) | Native Cocoa display |
 | **Windows** | Always (unless service) | Native Win32 display |
-| **SSH/Mosh** | `SSH_CLIENT`, `SSH_TTY`, `SSH_CONNECTION`, `MOSH` | No GUI, TUI or CLI only |
+| **SSH/Mosh** | `SSH_CLIENT`, `SSH_TTY`, `SSH_CONNECTION`, `MOSH`, `MOSH_IP`, `MOSH_KEY` | No GUI, TUI or CLI only |
 
 #### Module Layout
 
@@ -12159,7 +12146,7 @@ pub fn detect_display_env() -> DisplayEnv {
 
     // Remote session detection
     let is_ssh = env::var("SSH_CLIENT").is_ok() || env::var("SSH_TTY").is_ok() || env::var("SSH_CONNECTION").is_ok();
-    let is_mosh = env::var("MOSH").is_ok() || terminal_type.contains("mosh");
+    let is_mosh = env::var("MOSH").is_ok() || env::var("MOSH_IP").is_ok() || env::var("MOSH_KEY").is_ok() || terminal_type.contains("mosh");
     let is_screen = env::var("STY").is_ok() || env::var("TMUX").is_ok();
 
     let (has_display, display_type) = detect_platform_display(is_ssh);
@@ -12426,7 +12413,7 @@ fn is_remote_session() -> bool {
     }
 
     // Mosh detection
-    if std::env::var("MOSH").is_ok() {
+    if std::env::var("MOSH").is_ok() || std::env::var("MOSH_IP").is_ok() || std::env::var("MOSH_KEY").is_ok() {
         return true;
     }
 
@@ -12963,7 +12950,7 @@ When launched with no arguments in an interactive terminal:
 | `log.keep` | `none` | - | - | Rotated files kept |
 | `log.compress` | `false` | - | - | Compress rotated files (only useful when `log.keep` is not `none`) |
 | `debug` | `false` | `--debug` | `{PROJECT_NAME}_DEBUG` | Debug output |
-| `defaults.lang` | `auto` | `--lang` | - | Output language; `auto` detects it from `LANG` |
+| `defaults.lang` | `auto` | `--lang` | - | Output language; `auto` detects it from `LC_ALL`, then `LANG` |
 | `defaults.{flag}` | per flag | the project flag of that name | - | The default of a project-specific flag (`defaults.public`, `defaults.expire`, `defaults.limit`); a project adds one row per flag |
 | `web.pref.{key}` | per key | - | - | A preference of the signed-in web UI that no flag covers (PART 16 "Client-Side Preferences") |
 
@@ -14733,7 +14720,7 @@ impl Paste {
 
 **A primary key is never converted by the schema step.** `admins.id` is `INTEGER PRIMARY KEY AUTOINCREMENT` from the first release of a project built on this template, so there is no type to migrate; the schema step never rebuilds a table, which keeps "Never destructive" true. An existing table keeps its key, and code treats `admins.id` as an opaque value it only compares. The ONLY exception to "No migration files" is a one-time adoption step for an installation that predates this template: the adopting project writes it in its own code (never in this template), the maintainer runs it ONCE, by hand, before the first start on the new binary (it is not part of startup, not versioned and never repeated), and it adopts the canonical key like this (it is NOT the schema step, so it MAY change the stored type of `admins.id` and rewrite every dependent foreign key column in the same transaction; once it has run, the schema step again preserves whatever type is stored): a backup first (the driver's own backup, a dump for a remote database), then the swap below: create the new table, copy every row with its references remapped, swap the tables and re-check the foreign keys, in ONE transaction wherever the driver's DDL is transactional ("One-time adoption on every driver").
 
-**One-time adoption on every driver.** The same steps run on SQLite, libSQL, PostgreSQL, MySQL/MariaDB and MSSQL; only the swap and the foreign-key check differ. (1) Create the new table under a temporary name with its canonical key and every canonical column, constraint and index name. (2) Copy every row with its references remapped, then compare the row count of the old and the new table. (3) Check every foreign key that points at the table with the portable query `SELECT COUNT(*) FROM {child} c LEFT JOIN {new} p ON c.{fk} = p.id WHERE c.{fk} IS NOT NULL AND p.id IS NULL`, which must be `0` for each. (4) Swap the names. A failed step before the swap drops the new table and leaves the old one untouched; the old table is dropped only after the swap and the checks succeed. SQLite and libSQL: `PRAGMA foreign_keys` is switched off BEFORE the transaction (it cannot change inside one) and back on after it; the swap is `DROP TABLE {old}` then `ALTER TABLE {new} RENAME TO {old}` in the transaction, and `PRAGMA foreign_key_check` runs before the commit. PostgreSQL and MSSQL: DDL is transactional, so steps 1 to 4 are one transaction; the rename is `ALTER TABLE ... RENAME TO` (PostgreSQL) or `sp_rename` (MSSQL), and indexes, constraints and sequences keep their old names until renamed explicitly, so the step renames them to the canonical names. MySQL and MariaDB: DDL commits implicitly, so only the copy is a transaction and the swap is the single atomic `RENAME TABLE {old} TO {old}_adopted, {new} TO {old}`; the `_adopted` table is dropped by the maintainer after the checks pass, never by the step. The one-time adoption that rebuilds a legacy `security_reports` table follows this contract too.
+**One-time adoption on every driver.** The same steps run on SQLite and libSQL; only the swap and the foreign-key check differ. (1) Create the new table under a temporary name with its canonical key and every canonical column, constraint and index name. (2) Copy every row with its references remapped, then compare the row count of the old and the new table. (3) Check every foreign key that points at the table with the portable query `SELECT COUNT(*) FROM {child} c LEFT JOIN {new} p ON c.{fk} = p.id WHERE c.{fk} IS NOT NULL AND p.id IS NULL`, which must be `0` for each. (4) Swap the names. A failed step before the swap drops the new table and leaves the old one untouched; the old table is dropped only after the swap and the checks succeed. SQLite and libSQL: `PRAGMA foreign_keys` is switched off BEFORE the transaction (it cannot change inside one) and back on after it; the swap is `DROP TABLE {old}` then `ALTER TABLE {new} RENAME TO {old}` in the transaction, and `PRAGMA foreign_key_check` runs before the commit. PostgreSQL and MSSQL: DDL is transactional, so steps 1 to 4 are one transaction; the rename is `ALTER TABLE ... RENAME TO` (PostgreSQL) or `sp_rename` (MSSQL), and indexes, constraints and sequences keep their old names until renamed explicitly, so the step renames them to the canonical names. MySQL and MariaDB: DDL commits implicitly, so only the copy is a transaction and the swap is the single atomic `RENAME TABLE {old} TO {old}_adopted, {new} TO {old}`; the `_adopted` table is dropped by the maintainer after the checks pass, never by the step. The one-time adoption that rebuilds a legacy `security_reports` table follows this contract too.
 
 ### Remote Database Updates
 
@@ -14860,7 +14847,7 @@ SQLite allows ONE writer at a time. Without the rules below, concurrent requests
 | Batches | Cleanup, retention, audit purge and import work in batches of at most 500 rows per transaction, with a short yield between batches (the scheduler tasks of PART 19). `VACUUM` runs only from a maintenance task on the write handle, never inside a transaction and never during a request |
 | Hot counters | Rate-limit counters, request metrics, session `last_used` and other per-request bookkeeping are NOT written per request. They live in memory and one goroutine flushes them every 30 s and on shutdown, in one transaction per database file (a single transaction cannot span `server.db` and `users.db`): a failed flush of one file leaves its counters in memory for the next flush and never blocks or rolls back the other. `last_used` (a token's `last_used_at`, and a session's where the template has sessions) is updated only when the stored value is older than 60 seconds and then reaches the database with the next flush, so a token or session is written at most once a minute |
 | Retry | `write` makes at most 5 attempts (the first one and 4 retries) on a busy or locked error (`SQLITE_BUSY`, `SQLITE_LOCKED` and their extended codes) with exponential backoff (25 ms base, doubled each time) plus jitter, always inside the context deadline. A callback is never retried after its commit succeeded |
-| One process | Only the server process writes the file. A CLI or `--maintenance` command that runs while the server is up uses the same store helper (same pragmas, same busy timeout, short transactions). A second server instance is refused by the PID check; `--maintenance restore` requires the server to be stopped (the WebUI and API restore run the same flow inside the running server, see "Restore Behavior"). A CLI or `--maintenance` command started as root drops to `{internal_name}:{internal_name}` (after creating any missing directory and repairing ownership as start steps 8b-8d do) BEFORE it opens the database or writes any app file, so no `-wal`, `-shm`, database, backup, key or `secrets.yml` file is ever left owned by root (the ONE exception is the step that replaces the installed binary, `--update yes` and the install step of `--maintenance update`: it stays root because replacing the binary needs it, and it touches only the binary path and its temporary sibling; every other update command, `--update check` and `--update branch` included, drops to the service user like any other command before it writes update state or `server.yml`): such a file makes every write of the server fail with `attempt to write a readonly database` (or a permission error) until the next start repairs it |
+| One process | Only the server process writes the file. A CLI or `--maintenance` command that runs while the server is up uses the same store helper (same pragmas, same busy timeout, short transactions). A second server instance is refused by the PID check; `--maintenance restore` requires the server to be stopped (the WebUI and API restore run the same flow inside the running server, see "Restore Behavior"; they exist only when PART 28 is implemented, and without it restore is CLI only). A CLI or `--maintenance` command started as root drops to `{internal_name}:{internal_name}` (after creating any missing directory and repairing ownership as start steps 8b-8d do) BEFORE it opens the database or writes any app file, so no `-wal`, `-shm`, database, backup, key or `secrets.yml` file is ever left owned by root (the ONE exception is the step that replaces the installed binary, `--update yes` and the install step of `--maintenance update`: it stays root because replacing the binary needs it, and it touches only the binary path and its temporary sibling; every other update command, `--update check` and `--update branch` included, drops to the service user like any other command before it writes update state or `server.yml`): such a file makes every write of the server fail with `attempt to write a readonly database` (or a permission error) until the next start repairs it |
 | Location | A local disk only, never NFS, SMB or a FUSE mount. The `-wal` and `-shm` files stay next to the database. In Docker the data volume is a local volume or bind mount |
 | Backups | The SQLite online backup API or `VACUUM INTO` through the write handle, never `cp` of a live file |
 | Shutdown | After in-flight requests drain: `PRAGMA wal_checkpoint(TRUNCATE)`, then close `read pool`, then `write pool` |
@@ -15331,14 +15318,14 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 
 ### Output Sanitization Pipeline
 
-**Every public response passes through a sanitization pipeline before it leaves the server. The pipeline is a single chokepoint — features cannot opt out, only add additional filters.**
+**Every public response passes through a sanitization pipeline before it leaves the server. The pipeline is a single chokepoint — features cannot opt out, only add additional filters.** For HTML and text responses the field allow-list applies to the view model handed to the template (only public fields exist on it), and redaction and truncation apply to the values as they are put into it.
 
 | Stage | Action |
 |-------|--------|
 | 1. Allow-list fields | Marshal only fields explicitly tagged for the response shape. Drop any field not in the allow-list. (Defense against accidentally adding a sensitive field to a struct returned by a public handler.) |
 | 2. Redact known-sensitive query params | URL fields in the response body (and logged URLs): drop or hash query params named `token`, `session`, `code`, `key`, `password`, `secret`, `auth`, `pwd`, `api_key`, `apikey`, `access_token`, `refresh_token`. Match case-insensitive. |
 | 3. Strip internal IPs / paths | Regex-detect `10\.|172\.(1[6-9]\|2[0-9]\|3[01])\.|192\.168\.|127\.|169\.254\.` and filesystem paths in any string field; replace with `[redacted]`. |
-| 4. Truncate | Strings to 256 chars (URLs), 200 chars (messages, samples), 2KB (stacks). Long fields are a leakage and DOS risk. |
+| 4. Truncate | Strings to 256 chars (URLs), 200 chars (messages, samples), 2KB (stacks); the one exception is a protocol redirect URL the server itself builds (the SAML `redirect_url`), returned whole and not query-redacted. Long fields are a leakage and DOS risk. |
 | 5. Strip dev-only fields | In production mode, drop fields tagged `dev_only:"true"` (e.g., `_debug`, `_internal_id`). Dev mode keeps them for troubleshooting. |
 | 6. Constant-time finalize | For write endpoints and sensitive operations, pad response time to a fixed minimum (e.g., 100ms) so success/fail timing doesn't leak internal state. |
 
@@ -15532,7 +15519,7 @@ The root secret all other derived material hangs off. Without it, in-flight HMAC
 
 | Secret | Length | Storage | Purpose | Rotation |
 |--------|--------|---------|---------|----------|
-| `cookie_signing_key` | 32 bytes (HMAC-SHA256) | Primary database row `app_secrets.cookie_signing_key` | Signs short-lived browser values that need tamper detection (including the one-use token-view cookie; the contact-form token is keyed with `installation_secret`, see the contact antispam rules). When the optional admin panel is enabled, its `admin_session` cookie is an opaque handle to the server-side `admin_sessions` row (PART 28), not a token signed by this key; without that panel the product has no login session. Wire format of every signed value: `base64url(payload) "." base64url(HMAC-SHA256(key, "v1." + payload))`; a verifier splits at the LAST `.`, recomputes in constant time and treats a value that is malformed, badly signed or unsigned (a legacy value) as absent, so the visitor simply gets a new session and no unsigned value is ever accepted. While a previous key is valid it also verifies; new values are always signed with the current key. | Auto-rotated by the `cookie_key_rotation` task once it is 90 days old ("Scheduled rotation of `cookie_signing_key`"); previous key valid for 7 days. |
+| `cookie_signing_key` | 32 bytes (HMAC-SHA256) | Primary database row `app_secrets.cookie_signing_key` | Signs short-lived browser values that need tamper detection (including the one-use token-view cookie; the contact-form token is keyed with `installation_secret`, see the contact antispam rules). When the optional admin panel is enabled, its `admin_session` cookie is an opaque handle to the server-side `admin_sessions` row (PART 28), not a token signed by this key; without that panel the product has no admin login session (a system user's web session is PART 8's and does not depend on the panel). Wire format of every signed value: `base64url(payload) "." base64url(HMAC-SHA256(key, "v1." + payload))`; a verifier splits at the LAST `.`, recomputes in constant time and treats a value that is malformed, badly signed or unsigned (a legacy value) as absent, so the visitor simply gets a new session and no unsigned value is ever accepted. While a previous key is valid it also verifies; new values are always signed with the current key. | Auto-rotated by the `cookie_key_rotation` task once it is 90 days old ("Scheduled rotation of `cookie_signing_key`"); previous key valid for 7 days. |
 | `csrf_token_secret` | 32 bytes | Primary database row `app_secrets.csrf_token_secret` | HMAC base for CSRF tokens (double-submit pattern, PART 15 → CSRF). | Auto-rotated when `server.token` is regenerated + every 180 days (automatic only: `--maintenance secret rotate` rejects this name). |
 
 **Pre-existing key (auto-generated in `secrets.yml` on first run):**
@@ -15828,7 +15815,7 @@ Server-Timing: db;dur=12.4, render;dur=3.1, total;dur=18.7
 
 ## Third-Party Services
 
-**A third-party service is allowed when the application's purpose needs it, and only then.** A location app may show a map from OpenStreetMap; a paste service, a search page or an API reference may not, whatever is convenient. The purpose is the test, and it is decided in IDEA.md, never by the AI while coding.
+**A third-party service is allowed when the application's purpose needs it, and only then.** A location app may show a map from OpenStreetMap; a paste service, a search page or an API reference may not, whatever is convenient. The purpose is the test, and it is decided in IDEA.md, never by the AI while coding. The services this specification itself prescribes (Let's Encrypt, the GeoIP and blocklist downloads, the CVE data of the `cve_update` task, the release metadata of the update check) are part of the template, not project additions: their sources, data and failure behaviour are defined in their own sections, they send no user data, and IDEA.md lists one only when the project changes it. The rules below apply to services a project adds.
 
 | Rule | Detail |
 |------|--------|
@@ -16068,6 +16055,7 @@ pub fn extract_context_from_path(path: &str) -> Result<Context, anyhow::Error> {
 |------|------|---------|
 | `robots.txt` | `/robots.txt` | Search engine crawling rules |
 | `security.txt` | `/.well-known/security.txt` | Security vulnerability reporting (RFC 9116) |
+| `llms.txt` | `/.well-known/llms.txt` | What the site offers to language models |
 
 ### Additional Well-Known Paths
 
@@ -17011,6 +16999,7 @@ metrics:
 | `server.updated` | Application updated | Old version, new version |
 | `scheduler.task_failed` | Scheduled task failed | Task name, error |
 | `scheduler.task_manual_run` | Task manually triggered | Task name, IP |
+| `scheduler.task_run` | Task run by hand (`--maintenance scheduler run`, the admin action or its API) | Task name, `source` (`cli`, `web` or `api`) |
 | `scheduler.task_enabled` | Task enabled with `--maintenance scheduler enable` | Task name, `source` (`cli`), old and new `enabled` |
 | `scheduler.task_disabled` | Task disabled with `--maintenance scheduler disable` | Task name, `source` (`cli`), old and new `enabled` |
 
@@ -17539,7 +17528,7 @@ The application does **not** implement database-level encryption. This is intent
 | Detection Type | Trigger | Severity | Auto-Action |
 |----------------|---------|----------|-------------|
 | **Request Flood** | 10x rate limit in short burst from same IP | Medium | Block IP, alert via email |
-| **API Abuse** | Requests with one valid token exceed 10x that token's endpoint-class limit within 60 seconds, counting rejected requests | Medium | Throttle that token ("API-abuse throttle"), alert; never block the shared IP |
+| **API Abuse** | Requests with one valid token exceed 10x that token's endpoint-class limit within 60 seconds across all source IPs, counting rejected requests | Medium | Throttle that token ("API-abuse throttle"), alert; never block the shared IP |
 | **Database Anomaly** | The active database driver's scheduled integrity/foreign-key check fails, or a required database invariant fails during a transaction | Critical | Reject the affected write and enter maintenance for the affected database; do not classify SQL-looking parameter values as query anomalies |
 | **Invalid Config Change** | A watched config edit cannot be parsed, has a key of the wrong container type, or is a file that is not private and cannot be fixed, during hot reload (a bad scalar value is not this event: it falls through to the next lower layer with one warning); a file edit carries no authenticated editor identity, so valid edits are not classified as tampering | High | Keep the active last-known-good in-memory configuration, reject the reload, leave the operator's file untouched and log `config.reload_rejected` (log-only: a rejected edit is an operator mistake, not an attack, so it sends no email and no `security_alert`, as the operator notification rules say) |
 
@@ -17618,7 +17607,7 @@ Allowlisted IPs bypass security enforcement. Use for monitoring, CI/CD, load bal
 | Layer | Bypassed | Why |
 |-------|----------|-----|
 | IP blocklists | Yes | Trusted source, don't block |
-| Rate limiting | Yes | Monitoring/CI may send many requests |
+| Rate limiting | Yes | Monitoring/CI may send many requests (the API-abuse token counter and throttle included) |
 | GeoIP country blocking | Yes | Operator may be in a blocked country |
 | Auto IP blocking | Yes | Never auto-block trusted IPs |
 
@@ -19473,7 +19462,7 @@ pub struct StatsInfo {
 
 **Follows standard content negotiation (PART 13). The frontend routes (`/server/healthz`, `/healthz`) use the frontend rules, `/api/{api_version}/server/healthz` uses the API rules, and all three render from one shared health result: browsers get HTML, curl/wget and `Accept: text/plain` get formatted text, and `Accept: application/json` gets JSON (the API default).**
 
-**Optional root alias:** if `healthz.root.enabled: true`, `/healthz` MUST serve these exact same responses by mounting the same handler as `/server/healthz`. No redirect, no forked logic, no separate formatter path.
+**Optional root alias:** if `healthz.root.enabled: true`, `/healthz` MUST serve these exact same responses by mounting the same handler as `/server/healthz`. No redirect, no forked logic, no separate formatter path. "Exact same" means the same content, status and headers; a link the page makes to itself (the `Refresh` link) points at the path that was requested, so `/healthz` refreshes to `/healthz`.
 
 #### HTML (browsers)
 
@@ -19653,7 +19642,7 @@ pub struct StatsInfo {
 
 **Refresh contract (accessible, and the one definition of the countdown).** WCAG 2.2.1 and 2.2.2 fail a timed refresh the visitor cannot stop, so the page NEVER uses `<meta http-equiv="refresh">`.
 - **Always (no JavaScript):** a plain `Refresh` link to the same URL, beside the `Last checked` line. That is the working baseline.
-- **With JavaScript (an `app.js` enhancement, never required; the one page-specific feature that lives in `app.js`, and the one timed refresh that is allowed):** the page refreshes in place every 30 seconds and shows the `p.auto-refresh` line (`Auto-refreshing in {n}s`) with a `Pause` button (`aria-pressed`, label switching to `Resume`); a paused or reduced-motion visitor (`prefers-reduced-motion: reduce`) starts paused, and the countdown text is not a live region (it is not announced every second).
+- **With JavaScript (an `app.js` enhancement, never required; the one page-specific feature that lives in `app.js`, and, with the Logs page auto-refresh of PART 17, the only timed refresh allowed):** the page refreshes in place every 30 seconds and shows the `p.auto-refresh` line (`Auto-refreshing in {n}s`) with a `Pause` button (`aria-pressed`, label switching to `Resume`); a paused or reduced-motion visitor (`prefers-reduced-motion: reduce`) starts paused, and the countdown text is not a live region (it is not announced every second).
 - **Without JavaScript** the `p.auto-refresh` line is not rendered, so the conformance assertion for the line applies only to the JavaScript run of the test.
 
 #### JSON (Accept: application/json)
@@ -20037,7 +20026,7 @@ Plain text, no color. The first line is always `{binary_name} {project_version} 
 
 ### Mandatory Route Rules
 
-**GET and HEAD (RFC 9110):** Every route that accepts `GET` also accepts `HEAD` implicitly; route tables need not duplicate the `GET` row. `HEAD` uses the same route resolution, authentication, redirect, status and representation headers as `GET`, but sends no response body. It must not create or mutate product state, issue/rotate/reveal tokens, set or refresh cookies, or trigger build-stamp/cache-purge behavior. Request logging and security rate accounting may still apply. Add `HEAD` to `Allow` and CORS method lists wherever `GET` is allowed. Only a route that does not accept `GET` may reject `HEAD` with `405`, and the one other exception is a WebSocket route (a `GET` whose contract is the upgrade handshake, named "WebSocket upgrade" in its row): a handshake cannot be answered without upgrading, so `HEAD` on it answers `405` with `Allow: GET`, and its row stays a plain `GET` row. Route tests expand each `GET` row to `HEAD` (skipping WebSocket rows) and verify matching status/metadata, an empty body, and no state change. `GET` changes state in exactly three cases and nowhere else: (1) a compatibility route whose target documents a state-changing `GET` ("What a Compatibility Layer Is"), which changes product state; (2) the preference import `GET /server/preferences/sync/import` and its API mirror, which apply the imported preferences and write the preference cookies; (3) a `?lang=` link, which writes the language cookie when the Preferences consent category is accepted. Cases 2 and 3 change the visitor's own preference cookies and never product state. `HEAD` on any of them still changes nothing: it authenticates and answers the status and headers the `GET` would, without performing the action.
+**GET and HEAD (RFC 9110):** Every route that accepts `GET` also accepts `HEAD` implicitly; route tables need not duplicate the `GET` row. `HEAD` uses the same route resolution, authentication, redirect, status and representation headers as `GET`, but sends no response body. It must not create or mutate product state, issue/rotate/reveal tokens, set or refresh cookies, or trigger build-stamp/cache-purge behavior. Request logging and security rate accounting may still apply. Add `HEAD` to `Allow` and CORS method lists wherever `GET` is allowed. Only a route that does not accept `GET` may reject `HEAD` with `405`, and the one other exception is a WebSocket route (a `GET` whose contract is the upgrade handshake, named "WebSocket upgrade" in its row): a handshake cannot be answered without upgrading, so `HEAD` on it answers `405` with `Allow: GET`, and its row stays a plain `GET` row. Route tests expand each `GET` row to `HEAD` (skipping WebSocket rows) and verify matching status/metadata, an empty body, and no state change. `GET` changes state only in these cases and nowhere else: (1) a compatibility route whose target documents a state-changing `GET` ("What a Compatibility Layer Is"), which changes product state; (2) the preference import `GET /server/preferences/sync/import` and its API mirror, which apply the imported preferences and write the preference cookies; (3) a `?lang=` link, which writes the language cookie when the Preferences consent category is accepted; (4) request protection: issuing or refreshing the CSRF cookie on a frontend page, issuing a CAPTCHA challenge (a form page or its API descriptor), and consuming a one-use delivery cookie on the page it was set for; (5) a protocol callback whose specification requires `GET` (OIDC sign-in and logout callbacks, SAML single logout), which creates or ends a session. Cases 2 and 3 change the visitor's own preference cookies and cases 4 and 5 protection and session state; none of cases 2-5 changes anything else. `HEAD` on any of them still changes nothing: it authenticates and answers the status and headers the `GET` would, without performing the action, issuing a challenge, setting or clearing a cookie, or consuming anything.
 
 | Rule | Requirement | Wrong | Correct |
 |------|-------------|-------|---------|
@@ -24401,7 +24390,7 @@ The `.btn-sm`, `.btn-lg`, `.btn-xl` sizes, the busy state and the print and forc
 - Theme cycling and language choice: a form POST sets the cookie and the server renders the class. JavaScript never writes the cookie or `localStorage` and never reads `matchMedia`; its only part is the optional in-place enhancement of that same POST, which also recomputes the next mode from the live class (the "Theme switch without a reload" row).
 - Loading translations: strings reach the page rendered, or as `data-*` attributes of the element that needs them.
 - Building markup with `innerHTML`, template literals or string concatenation: render on the server, or clone a `<template>` element and set `textContent`.
-- Client-side routing, polling a page that the server can render, and `localStorage` as the source of truth for anything the server already knows are prohibited. A declared feature that updates live (for example, chat or a job log) uses server pushes over EventSource or its documented WebSocket and falls back to the server-rendered page with a manual refresh action; it never uses `<meta http-equiv="refresh">`. The `/server/healthz` page is the sole timed page-refresh exception: its accessible, pausable 30-second refresh is defined by PART 15 → "Refresh contract", and without JavaScript it exposes the manual `Refresh` link. The service-worker update check is the other allowed timer; it revalidates `/sw.js` and does not fetch or render page data.
+- Client-side routing, polling a page that the server can render, and `localStorage` as the source of truth for anything the server already knows are prohibited. A declared feature that updates live (for example, chat or a job log) uses server pushes over EventSource or its documented WebSocket and falls back to the server-rendered page with a manual refresh action; it never uses `<meta http-equiv="refresh">`. Only two pages refresh on a timer: the Logs page while its auto-refresh link is on (PART 17; a meta refresh the same link stops) and `/server/healthz`, where its accessible, pausable 30-second refresh is defined by PART 15 → "Refresh contract", and without JavaScript it exposes the manual `Refresh` link. The service-worker update check is the other allowed timer; it revalidates `/sw.js` and does not fetch or render page data.
 - Form validation that HTML does (`required`, `pattern`, `min`, `max`, `type`, `:user-invalid`), accordions (`<details name>`), tabs (`:target`), tooltips and menus (`popover`, `:focus-within`), sticky and scroll effects (`position: sticky`, `scroll-snap`), counters (`counter-reset`), smooth scrolling, dark mode (`prefers-color-scheme`, `light-dark()`), parent styling from a child state (`:has()`).
 
 **Budget.** The shared features above total at most 600 lines; the whole `app.js` is at most 1,500 non-blank, non-comment lines. The lint counts them and fails above that. Each scoped file has its own budget of at most 300 non-blank, non-comment lines ("Scoped JavaScript files"). Over a budget means a feature on the "Never" list is in the file: move it, do not raise the number. The "Never in JavaScript" list applies to every JavaScript file of the project, scoped files included.
@@ -24647,7 +24636,7 @@ The layout tests of "Page Layouts by Size, Forms and Filters" also assert, at ev
 | `public.css` | `pages` | Placement and spacing of public page content only; shared header and footer component styles live in `components.css` | Third, on public pages |
 | `admin.css` | `pages` | The same for the admin panel (only where the admin panel exists) | Third, on admin pages instead of `public.css` |
 
-No other stylesheet is written by hand: a project never adds a file per page. The server also GENERATES stylesheets from its configuration and the tokens, each served as `/static/css/{name}.css` with an `ETag` from its inputs and never stored in the repository: `runtime.css` (layer `tokens`, linked right after `common.css` on every page and ALWAYS generated: it carries the toast durations `--toast-duration` and `--toast-duration-warning` rendered from `notify.webui`, plus the accent variables when a valid `web.ui.accent` is set, "Accent") and, only where the Swagger and GraphQL pages exist, `swagger-theme.css` and `graphql-theme.css` (built by `src/swagger/theme.go` and `src/graphql/theme.go` from the same tokens and linked only on those pages). The HTML links the files in this order and the service worker precaches the hand-written files (`PRECACHE_ASSETS`); the generated stylesheets are never precached because their content follows the configuration: they are fetched network-first and cached at runtime under their `?v=` stamp (for `runtime.css` the stamp includes the configuration hash); the layer order, not the file order, decides the cascade.
+No other stylesheet is written by hand: a project never adds a file per page. The server also GENERATES stylesheets from its configuration and the tokens, each served as `/static/css/{name}.css` with an `ETag` from its inputs and never stored in the repository: `runtime.css` (layer `tokens`, linked right after `common.css` on every page and ALWAYS generated: it carries the toast durations `--toast-duration` and `--toast-duration-warning` rendered from `notify.webui`, plus the accent variables when a valid `web.ui.accent` is set, "Accent") and, only where the Swagger and GraphQL pages exist, `swagger-theme.css` and `graphql-theme.css` (built by `src/swagger/theme.rs` and `src/graphql/theme.rs` from the same tokens and linked only on those pages). The HTML links the files in this order and the service worker precaches the hand-written files (`PRECACHE_ASSETS`); the generated stylesheets are never precached because their content follows the configuration: they are fetched network-first and cached at runtime under their `?v=` stamp (for `runtime.css` the stamp includes the configuration hash); the layer order, not the file order, decides the cascade.
 
 ### Additional tokens
 
@@ -26713,7 +26702,7 @@ self.addEventListener('message', event => {
 
 ### Install Action (the Help page only)
 
-**Browsers already offer installation (the address-bar icon, the browser menu, Share → Add to Home Screen), so the site never advertises it.** No page, header, navigation, footer, banner, toast or dialog carries install wording or an install control (no "Install app" link or button, no install dialog, no iOS instructions modal, no install prompt shown on load). The ONE exception is a dedicated section of `/server/help`:
+**Browsers already offer installation (the address-bar icon, the browser menu, Share → Add to Home Screen), so the site never advertises it.** No page, header, navigation, footer, banner, toast or dialog carries install wording or an install control (no "Install app" link or button, no install dialog, no iOS instructions modal, no install prompt shown on load). "Install wording" means text or a control that offers to install this web app on a device; other uses of the word (an installation secret, an "update installed" notice) are not covered. The ONE exception is a dedicated section of `/server/help`:
 
 ```html
 <section class="section-card install-card" id="install" aria-labelledby="install-heading">
@@ -28070,7 +28059,7 @@ See **JavaScript Rules** section below for `app.js` structure.
 <label for="nav-toggle" class="nav-toggle">☰</label>
 <div class="nav-panel" id="nav-panel">
   <a href="/">Home</a>
-  <a href="/server/login">Login</a>
+  <a href="/server/auth/login">Login</a>
 </div>
 
 <!-- The CSS lives in static/css/components.css, never in a <style> block, and selects by class, never by ID:
@@ -31199,7 +31188,7 @@ pub fn tracking_script(headers: &HeaderMap, cfg: &Config) -> askama::MarkupDispl
 
 **Polish standard (what "uniform and professional" means, all measurable):** spacing only from the `--space-*` tokens and corners from the `--radius-*` tokens; one type scale; prose lines at most `70ch`; the same card padding, border and radius everywhere; destructive actions visually separate from safe ones and always behind a confirmation popover; sentence-case labels without trailing punctuation; the same word for the same thing on every page ("token", "revoke", "sync"); no layout shift on load; visible focus rings; contrast from the token pairs only; phone, tablet and desktop layouts defined per page type (one column on phones, content never wider than its container modifier).
 
-**Page conformance test (required, runs in CI).** For every registered page (see below) and every error page the test renders the HTML and asserts: exactly one `<main>` and one `<h1>`; the skip links come first; no inline `style` attribute, no `<style>` element, no executable `<script>` body (the one exception is the `<script type="application/ld+json">` structured-data block, which is data and is never executed), and no `on*` attribute; every `<img>` has `alt`; every form control has a label; every `POST` form carries `csrf_token`, except the setup-token entry form `POST /server/{admin_path}/setup`, which carries the token the operator typed instead; every `<table>` has a `<thead>` and sits in `.table-wrapper`; every internal link resolves; the header contains only the elements allowed by "Header and Navigation Conformance"; no install wording or install control appears on any page except the `#install` card of `/server/help`; a sub-page of a hub has exactly one breadcrumb link to its hub, a hub has none, and an admin page has the trail of the "Back link" rule. The same test asserts the `<body>` child order of "Body and Page-Chrome Conformance", that every header and drawer name of header rule 9 exists in the markup and has a CSS rule, that every drawer selector matches a rendered element, that no stylesheet selects a bare `header`, `footer`, `nav` or `main` element, and that no page is wider than a 320 px viewport. For a data page it also asserts the three side-column, label and command-block rules of the layout contract at 1024, 1200 and 1440 px. **The test works from the rendered page, never from a description or a screenshot:** it requests every registered page over HTTP (and in a headless browser for layout) and compares what comes back with the HTML example of the template section that defines the page, so a person never has to supply a screenshot for a defect to be found. For `/server/healthz` it asserts the "Health page rendering contract" (no `health.check.unknown` text, every finite key with its `health.check.{key}` and every dynamic kind with its `health.check_kind.{kind}`, no label without its emoji, every status cell with its icon and `status-*` class, the `dl.info-list` statistics, the `Refresh` link and, in the JavaScript run, the `auto-refresh` line with its `Pause` button, and no `<meta http-equiv="refresh">`); for every page it asserts the footer rows of "Default Application Footer" with their exact link labels (`About`, `Privacy`, `Terms`, `Help`, `API`, `Docs` (when a docs URL answers), `Preferences`, the language name), and that an address row's icon link lies on the same line as its address, to its left in a left-to-right language, at 320, 768 and 1280 px.
+**Page conformance test (required, runs in CI).** For every registered page (see below) and every error page the test renders the HTML and asserts: exactly one `<main>` and one `<h1>`; the skip links come first; no inline `style` attribute, no `<style>` element, no executable `<script>` body (the one exception is the `<script type="application/ld+json">` structured-data block, which is data and is never executed), and no `on*` attribute; every `<img>` has `alt`; every form control has a label; every `POST` form carries `csrf_token`, except the setup-token entry form `POST /server/{admin_path}/setup`, which carries the token the operator typed instead; every `<table>` has a `<thead>` and sits in `.table-wrapper`; every internal link resolves; the header contains only the elements allowed by "Header and Navigation Conformance"; no install wording or install control appears on any page except the `#install` card of `/server/help`; a sub-page of a hub has exactly one breadcrumb link to its hub, a hub has none, and an admin page has the trail of the "Back link" rule. The same test asserts the `<body>` child order of "Body and Page-Chrome Conformance", that every header and drawer name of header rule 9 exists in the markup and has a CSS rule, that every drawer selector matches a rendered element, that no stylesheet selects a bare `header`, `footer`, `nav` or `main` element, and that no page is wider than a 320 px viewport. For a data page it also asserts the three side-column, label and command-block rules of the layout contract at 1024, 1200 and 1440 px. **The test works from the rendered page, never from a description or a screenshot:** it requests every registered page over HTTP (and in a headless browser for layout) and compares what comes back with the HTML example of the template section that defines the page, so a person never has to supply a screenshot for a defect to be found. For `/server/healthz` it asserts the "Health page rendering contract" (no `health.check.unknown` text, every finite key with its `health.check.{key}` and every dynamic kind with its `health.check_kind.{kind}`, no label without its emoji, every status cell with its icon and `status-*` class, the `dl.info-list` statistics, the `Refresh` link and, in the JavaScript run, the `auto-refresh` line with its `Pause` button, and no `<meta http-equiv="refresh">`); for every public page it asserts the footer rows of "Default Application Footer" (an admin page asserts the "Default Admin Footer" instead) with their exact link labels (`About`, `Privacy`, `Terms`, `Help`, `API`, `Docs` (when a docs URL answers), `Preferences`, the language name), and that an address row's icon link lies on the same line as its address, to its left in a left-to-right language, at 320, 768 and 1280 px.
 
 ### Preferences and Help Hubs (page registry)
 
@@ -31275,7 +31264,7 @@ These rules tighten "Header Layout" above. A header that breaks one of them is a
 
 ### Body and Page-Chrome Conformance
 
-These rules tighten the document skeleton of the public pages. The admin tree keeps its own chrome ("Page Shell, Hubs and Uniformity") and follows rules 2 to 7 with `admin.css` in place of `public.css`. A page that breaks one of them is a defect, and the page conformance test asserts each.
+These rules tighten the document skeleton of the public pages. The admin tree keeps its own chrome ("Page Shell, Hubs and Uniformity") and follows rules 2 to 5 and 7 with `admin.css` in place of `public.css`; its footer is the "Default Admin Footer", not rule 6. A page that breaks one of them is a defect, and the page conformance test asserts each.
 
 | No. | Rule |
 |-----|------|
@@ -31285,7 +31274,7 @@ These rules tighten the document skeleton of the public pages. The admin tree ke
 | 4 | **Headings and brand:** the brand is a link, never a heading. The first heading is the one `<h1 class="page-title">`; the `<h1>`, the brand text and the first card `<h2>` never repeat the same word or phrase (a home page whose brand, `<h1>` and first card are all "Search" is a defect): the `<h1>` names the page and each `<h2>` names what its card does |
 | 5 | **Skip-link targets** `#main-content` and `#navigation` each exist exactly once on the page they are on; a skip link whose target is missing is a defect |
 | 6 | **Footer:** ONE `.site-footer` with the content of "Default Application Footer (Always Shown)"; the footer is a block of its own, not a `<p>` stack inside a page container, and it carries no install wording (header rule 8) |
-| 7 | **Stylesheets:** `common.css`, `components.css` and `public.css` only (on admin pages `admin.css` replaces `public.css`); a selector that matches no element of any page rendered by the conformance test is dead and is removed; `!important` appears only in the `prefers-reduced-motion` and print blocks |
+| 7 | **Stylesheets:** `common.css`, `components.css` and `public.css` only (on admin pages `admin.css` replaces `public.css`); the Swagger and GraphiQL pages additionally load their generated theme stylesheet and vendored library stylesheet; a selector that matches no element of any page rendered by the conformance test is dead and is removed; `!important` appears only in the `prefers-reduced-motion` and print blocks |
 
 ### Language Selection
 
@@ -33251,7 +33240,7 @@ Execute task
        │   │
        │   ▼
        │   Update: last_run, last_status=success, run_count++
-       │   Record the run in scheduler_history (task log only: no audit event)
+       │   Record the run in scheduler_history (task log only; no audit event unless an operator started the run, audited `scheduler.task_run`)
        │
        └─► Failure
            │
@@ -34968,7 +34957,7 @@ groups:
 
 **Where a backup stages its files.** The snapshot and the archive are staged in `{cache_dir}/tmp/` (the application's temporary directory, "Auto-cleaned"), with the archive finished beside its final path in the target directory (`{backup_dir}` or its fallback) so the rename stays on one filesystem. A backup never uses the project temp root of the build and test rules (`${TMPDIR:-$HOME/.local/tmp}/...`): that tree is for development and tests, and a service user's `$HOME` may not exist or be writable (`mkdir /root/.local: permission denied`). `{cache_dir}/tmp/` is created at startup with the other app directories (step 8b, or step 9 in user mode), and a run that finds it missing creates it ("Path Checks"), and `{backup_dir}` is the directory step 8b creates and step 8j probes.
 
-**Remote restore and mismatched key material.** A restore into a remote database compares the archive's `installation_secret` and PGP fingerprint with the live remote rows. When they differ, the archive's secrets and `pgp.*` files are NOT installed (the live remote key material stays authoritative, because other nodes use it), the restore logs one `restore.key_material_kept` WARN naming the mismatch, and reports encrypted under the archived key stay unreadable unless the operator imports that key explicitly (`--maintenance pgp import`).
+**Remote restore and mismatched key material.** A restore into a remote database compares the archive's `installation_secret` and PGP fingerprint with the live remote rows. A remote database with no `app_secrets` rows has nothing to differ from and is seeded from the archive (next paragraph). When they differ, the archive's secrets and `pgp.*` files are NOT installed (the live remote key material stays authoritative, because other nodes use it), the restore logs one `restore.key_material_kept` WARN naming the mismatch, and reports encrypted under the archived key stay unreadable unless the operator imports that key explicitly (`--maintenance pgp import`).
 
 **Remote database (libSQL/Turso driver):** the remote database itself is never part of a backup (its `app_secrets` rows are the one exception, exported as `app_secrets.json`), and that is neither an error nor a warning (a remote database is backed up by its own provider; the backup writes one `info` line naming the driver and records it as the manifest field `source_driver`). A remote-mode archive contains no `server.db` or `users.db`. On restore with a remote driver configured, the archive's `app_secrets.json` is applied to the remote database ONLY when its `app_secrets` rows are absent (a new setup generates them exactly as at first start). A remote database that already holds application data (any row in a table other than `app_secrets`) is left untouched and is never seeded from an archive. The two conditions are independent: `app_secrets.json` is applied exactly when the remote has no `app_secrets` rows, whether or not it holds application data; the seeding rule looks only at application tables. An archive taken with the SQLite driver (manifest `source_driver` is `sqlite`; an older archive without the field counts as SQLite exactly when its `contents` list `server.db`) seeds an empty remote database from both local databases: `server.db` tables map to `srv_` names and `users.db` tables map to `usr_` names, including `system_users`. This is the same initialization as a new remote setup; if any application table already has rows, neither database is imported.
 
@@ -35705,7 +35694,7 @@ A successful manual `--update check` or `update_check` task upserts the singleto
 - Resolve `{current_binary}` as the absolute installed executable path after resolving symlinks. Before replacement, the elevated updater preserves the current binary as a root/Administrator-owned sibling `{current_binary}.previous` on the same filesystem and atomically writes the root-owned, mode-`0600` `{current_binary}.update-pending.json` record beside it with the previous version, attempted version, and install path. It removes any prior `.previous` only after the prior update was finalized and clears any stale `{new_version}.ready` marker.
 - The staged `{project_name}.new`, its informational digest and the version selector `{project_name}.new.version` remain in untrusted `{data_dir}/update/`. The selector never outlives its update: it is deleted with the other staged files at the swap, on any failure and when a new update is staged (a leftover of a crash is deleted at the next startup step 7b), so a rollback finds none. Startup step 7b opens the staged file without following symlinks, requires a regular file owned by the expected service UID, copies it through the open descriptor into an exclusive root-owned temporary file beside `{current_binary}`, and verifies that protected copy against the release checksum fetched independently over verified HTTPS. The replacement uses only that protected copy; after the atomic swap, delete the staged binary, digest and version selector but retain the pending record and `.previous`.
 - Re-exec the candidate with the internal `{PROJECT_NAME}_UPDATE_ATTEMPT={new_version}` environment marker, set only by the elevated updater for that child. The candidate skips pending-update recovery only for that matching attempt, starts a 60-second watchdog, and after its listeners are bound and local readiness check succeeds writes `{data_dir}/update/{new_version}.ready`. If not ready by the deadline it exits nonzero; the service manager or next manual elevated start then enters recovery. The ready marker is an availability signal only, never authorization or checksum evidence. Do not emit `update_installed` before readiness.
-- On the next elevated startup, startup step 7b checks `{current_binary}.update-pending.json` before applying another staged version. A matching `{new_version}.ready` marker finalizes the update: record `update.installed` with previous/new versions, remove the marker, pending record and `.previous`, then continue startup. If the marker is absent or does not match, stop the service, restore `.previous`, remove the failed candidate and pending state, record `update.rollback_started` and then `update.rolled_back` (or `update.rollback_failed` when the restore itself fails) with `previous_version`, `attempted_version`, `failure_stage`, and `reason`, and send Server Admins the existing `update_failed` notification with both versions and the failure stage/reason. Never include filesystem paths or secrets in the notification.
+- On the next elevated startup, startup step 7b checks `{current_binary}.update-pending.json` before applying another staged version. A matching `{new_version}.ready` marker finalizes the update: record `update.installed` with previous/new versions, remove the marker, pending record and `.previous`, then continue startup. If the marker is absent or does not match, stop the service, restore `.previous`, remove the failed candidate and pending state, record `update.rollback_started` and then `update.rolled_back` (or `update.rollback_failed` when the restore itself fails) with `previous_version`, `attempted_version`, `failure_stage`, and `reason` (when the pending record cannot be parsed: `attempted_version` is the running binary's version, `previous_version` is `unknown`, `failure_stage` is `pending_record` and `reason` is the parse error), and send Server Admins the existing `update_failed` notification with both versions and the failure stage/reason. Never include filesystem paths or secrets in the notification.
 - **Handing the attempt to the candidate (every OS, system or per-user).** The environment marker works only when the updater or startup step 7b executes the candidate itself. A service manager starts a service with its configured environment, so a candidate it starts (a service restart or `--service restart`, including the one of a Unix `--update yes`) receives the attempt as the one-shot `{data_dir}/update/{new_version}.attempt` file plus `attempt` in the pending record, written before the restart and consumed once, as the Windows bullet below describes. A root updater creates that file owned by the service account, exclusively and without following symlinks; on Unix the root phase of step 7b consumes it before the privilege drop, opening the update directory without following symlinks.
 - **Windows handoff of the attempt marker.** The Service Control Manager starts a service with its configured environment, so the elevated updater cannot pass `{PROJECT_NAME}_UPDATE_ATTEMPT` to the restarted service, and the service account cannot write the protected install directory, so the pending record beside the binary stays read-only to it. The marker therefore travels as its own one-shot file in the service-writable update directory: the elevated updater writes `{data_dir}/update/{new_version}.attempt` (owned by the service account, content: the attempted version) before it stops and starts the service through the SCM, and records the same version as `attempt` in `{current_binary}.update-pending.json` (Administrator-owned, unchanged ACL). At startup step 7b the service reads the pending record (read access is enough), and when its `attempt` equals its own version it consumes the marker by renaming `{new_version}.attempt` to `{new_version}.attempt.consumed` (one atomic rename inside its own directory; only the start whose rename succeeds counts) and treats this one start exactly as a start that carried the environment marker (it skips pending-update recovery and runs the 60-second watchdog). A later start that finds only the `.consumed` file and no matching `{new_version}.ready` marker is the failed-attempt case and enters recovery, so the marker works once and cannot be replayed. Finalization and rollback (both elevated) remove the record and both marker files; the service account never gains create or delete rights in the install directory.
 - **Windows recovery (who finalizes or rolls back).** A Windows service runs as its virtual service account and is never elevated, so it never performs step 7b's finalize-or-rollback and never installs automatically (a non-elevated server only notifies). For a Windows SERVICE install the update is always the elevated `--update yes` process, and that process performs the recovery itself (a per-user Windows install has no service and follows "Per-user installs" below, unelevated): after the SCM start it waits up to 90 seconds (the candidate's own 60-second readiness deadline plus a 30-second margin for the service start and the marker write; a candidate that missed its 60 seconds has already exited nonzero) for `{data_dir}/update/{new_version}.ready`; when the marker appears it finalizes (records `update.installed`, removes the record, the markers and `.previous`); when it does not, it stops the service through the SCM, appends `update.rollback_started` to `audit.log`, restores `.previous` as described below and appends `update.rolled_back` (or `update.rollback_failed`), in that order. Only after those events are written does it create `{data_dir}/update/{new_version}.rolled_back` (owned by the service account, mode `0600`; the content is `previous_version`, `attempted_version`, `failure_stage` and `reason`, the fields of the audit event) and ONLY THEN start the service through the SCM. The restarted service is the one consumer of that marker, so the marker must exist before it can start: a marker written after the start can be missed, and the `update_failed` notification would then never be sent. The restarted service sends the `update_failed` notification once from the marker's content and then deletes the file. The service's own step 7b only consumes the attempt marker.
@@ -36166,7 +36155,7 @@ pub fn verify_checksum(file_path: &str, expected_hash: &str) -> anyhow::Result<(
 ## Service Templates
 
 **Unix default:** service starts elevated only for privileged startup, then drops to `{internal_name}` user after port binding.
-**Windows: Service runs as Virtual Service Account (`NT SERVICE\{internal_name}`).**
+**Windows: the `--server system` service runs as LocalSystem; its web server child runs under a restricted token.**
 
 This allows any port configuration without service file changes.
 
@@ -36238,7 +36227,8 @@ command="/usr/local/bin/{project_name}"
 command_args="--server system"
 # No command_user: the service starts as root so the binary can bind privileged ports, then drops to
 # {internal_name}:{internal_name} in-process (PART 8). start_pre creates the pid and log directories for that user.
-# OpenRC's own supervisor pid file. It must NOT be the server's own PID file (/var/run/{internal_org}/{internal_name}/{internal_name}.pid): OpenRC would write its supervisor PID there and the server would find it and exit "already running"
+# OpenRC's own supervisor pid file. It must NOT be the server's own PID file (/var/run/{internal_org}/{internal_name}/{internal_name}.pid): OpenRC would write its
+# supervisor PID there and the server would find it and exit "already running"
 pidfile="/var/run/{internal_org}-{internal_name}.pid"
 command_background=true
 output_log="/var/log/{internal_org}/{internal_name}/server.log"
@@ -36441,7 +36431,8 @@ The `run` script ends in `exec`, so the server itself is the supervised process,
 # Service identity comes from {internal_name} so config_dir/data_dir paths stay stable across binary renames
 name="{internal_name}"
 rcvar="{internal_name}_enable"
-# daemon(8)'s supervisor pid file: NOT the server's own PID file (/var/run/{internal_org}/{internal_name}/{internal_name}.pid), or the server would find the supervisor's PID there and exit "already running"
+# daemon(8)'s supervisor pid file: NOT the server's own PID file (/var/run/{internal_org}/{internal_name}/{internal_name}.pid), or the server would find the supervisor's
+# PID there and exit "already running"
 pidfile="/var/run/{internal_org}-{internal_name}.pid"
 # daemon(8) backgrounds and supervises the foreground server and writes the supervisor pid to ${pidfile}
 command="/usr/sbin/daemon"
@@ -36505,7 +36496,7 @@ sudo launchctl list | grep {internal_name}
 
 | Account | Description |
 |---------|-------------|
-| `NT SERVICE\{internal_name}` | Virtual Service Account - auto-managed by Windows |
+| `LocalSystem` | The `--server system` service (broker); the web server child runs under a restricted token |
 
 Use the `windows-service` crate for Windows service integration:
 
@@ -36565,7 +36556,7 @@ All gates execute inside the project Docker container (PART 6 → "Docker Rule")
 | Tests | `cargo test --workspace --all-features` | `docker compose run --rm dev cargo test …` |
 | Docs | `cargo doc --workspace --no-deps` | `docker compose run --rm dev cargo doc …` |
 | Licenses + advisories + bans + sources | `cargo deny check licenses advisories bans sources` | `docker compose run --rm dev cargo deny check …` |
-| Attribution drift | `cargo about generate --all-features about.hbs` (output diffed against the GENERATED region of `LICENSE.md`) | see PART 24 → "Suggested CI Steps" |
+| Attribution drift | `cargo about generate --all-features about.hbs` (output compared with the GENERATED region of `LICENSE.md` after sorting both sides into a stable order, since `cargo-about` does not group licenses deterministically) | see PART 24 → "Suggested CI Steps" |
 | GUI smoke (X11) | `cargo run` against an X11 socket | see PART 6 → "X11 and Wayland Forwarding" |
 | GUI smoke (Wayland) | `cargo run` against a Wayland socket | see PART 6 → "X11 and Wayland Forwarding" |
 
@@ -37869,7 +37860,8 @@ wait_for() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" >/dev/null 2
 # A native service listens on the port the server saved in server.yml (a random 64xxx port; 80 is only the container default), so read it there
 CONFIG_FILE="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}/server.yml"
 # server.port is read inside the server: section at ANY indentation; a dual port such as "8090,8443" yields its first number
-port() { awk '/^server:/ {s=1; next} /^[^[:space:]#]/ {s=0} s && /^[[:space:]]+port:/ {v=$2; gsub(/[^0-9,]/, "", v); sub(/,.*/, "", v); print v; exit}' "$CONFIG_FILE" 2>/dev/null; }
+port() { awk '/^server:/ {s=1; next} /^[^[:space:]#]/ {s=0} s && /^[[:space:]]+port:/ {v=$2; gsub(/[^0-9,]/, "", v); sub(/,.*/, "", v); print v; exit}' "$CONFIG_FILE" \
+  2>/dev/null; }
 api() { echo "http://localhost:$(port)/api/{api_version}/server/healthz"; }
 # The health helper asks for JSON: without an Accept header a curl client gets plain text and every jq check below would fail
 healthz() { curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$(api)"; }
@@ -37975,13 +37967,15 @@ echo "=== Project-Specific Endpoint Tests ==="
 
 echo "=== Open API Smoke Test ==="
 # No token needed for the public endpoints; MCP, metrics and token routes are checked separately (a missing token answers 401)
-if curl -q -LSsf -H 'Accept: application/json' http://localhost:$(port)/server/healthz | grep '"status"' >/dev/null; then pass "Health endpoint works"; else fail "Health endpoint"; fi
+if curl -q -LSsf -H 'Accept: application/json' http://localhost:$(port)/server/healthz | grep '"status"' >/dev/null; then pass "Health endpoint works"; else fail \
+  "Health endpoint"; fi
 
 echo "=== Binary Rename Tests ==="
 # Binaries show the ACTUAL name in --help/--version (not hardcoded)
 cp /usr/local/bin/${PROJECT_NAME} /tmp/renamed-server
 chmod +x /tmp/renamed-server
-if /tmp/renamed-server --help 2>&1 | grep 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail "Server --help does not show renamed binary name"; fi
+if /tmp/renamed-server --help 2>&1 | grep 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail \
+  "Server --help does not show renamed binary name"; fi
 
 echo "=== Agent Tests (if exists) ==="
 
@@ -38555,7 +38549,7 @@ The table is illustrative — the rule is universal: enumerate IDEA.md's feature
 - **Local adapters for project-named dependencies**: a dependency that IDEA.md names (database or resource provisioning, hosting or mail providers, workload engines, token-delivery providers) gets one local test adapter, an `httptest` server or an in-process fake that implements the same interface the code calls. The suite starts it on a loopback port of the 64000-64999 range inside the run directory, seeds it deterministically, resets it between scenarios and stops it in teardown; each scenario creates its resources under names that carry the run ID, so scenarios never share state, and a failure path is triggered by an input value the adapter documents, never by a real fault
 - **Zero external network**: every outbound dependency (search providers, webhooks, GeoIP downloads, update checks) is stubbed with local mock HTTP servers (e.g. `wiremock` or a hand-rolled hyper listener) — the whole suite MUST pass offline
 - Server under test starts once per suite on a port from 64500–64999, PID captured, killed and cleaned in teardown
-- Failure artifacts (screenshots, page HTML, server log) go to the tempdir structure — never the project tree
+- Failure artifacts (screenshots, page HTML, server log) go to the tempdir structure — never the project tree. A CI upload step points at that tempdir path; GitLab, which collects only from the project directory, copies them into `binaries/e2e-artifacts/` in `after_script`, the one permitted staging, gone at the next clean checkout
 
 ### Invocation & CI
 
@@ -39215,7 +39209,8 @@ mkdir -p binaries
 # Run gates inside the image (casjaysdev/rust:latest — all tools pre-installed)
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo fmt --check
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo clippy -- -D warnings
-docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo test --workspace --all-features
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo test \
+  --workspace --all-features
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo doc --workspace --no-deps
 
 # License + advisory enforcement (PART 25 → "License Compliance")
@@ -39235,7 +39230,11 @@ if grep -qF '@@CARGO_LOCK_SHA256@@' "$LICENSE_CHECK_DIR/LICENSE.generated.md"; t
   exit 1
 fi
 sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
-diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" "$LICENSE_CHECK_DIR/LICENSE.generated.md"
+# cargo-about does not group licenses deterministically, so both sides are compared as sorted lines
+for side in committed-generated generated; do
+  LC_ALL=C sort "$LICENSE_CHECK_DIR/LICENSE.$side.md" > "$LICENSE_CHECK_DIR/$side.sorted"
+done
+diff "$LICENSE_CHECK_DIR/committed-generated.sorted" "$LICENSE_CHECK_DIR/generated.sorted"
 
 # Build statically linked release binaries (one per supported target).
 # `cargo --target` keeps the full Rust target triple. The published artifact
@@ -42199,6 +42198,7 @@ test:
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
     - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "image"
 
 # =============================================================================
 # RELEASE (GitLab Release)
@@ -42717,7 +42717,7 @@ Create a second schedule so `docker:build:devel` also runs daily in addition to 
 | Variables | `SCHEDULE_TARGET=image` |
 | Activated | Yes |
 
-`SCHEDULE_TARGET` is a schedule variable (Pipeline schedules → Variables) that says what a scheduled pipeline runs: `binary` runs the devel binary jobs (`test`, `build:devel` and the jobs that follow it), `image` runs only the devel image job, and a schedule without it runs neither, so the two schedules never start each other's jobs.
+`SCHEDULE_TARGET` is a schedule variable (Pipeline schedules → Variables) that says what a scheduled pipeline runs: `binary` runs the devel binary jobs (`test`, `build:devel` and the jobs that follow it), `image` runs `test` and then the devel image job (no image is built without the test suite), and a schedule without it runs neither, so the two schedules never start each other's jobs.
 
 ## Variable Mapping
 
@@ -44415,7 +44415,8 @@ pymdown-extensions>=10.0
 
 ```bash
 # Docker
-docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -p 172.17.0.1:64580:80 {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest
+docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -p 172.17.0.1:64580:80 \
+  {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest
 
 # Binary
 ./{project_name}-linux-amd64 --config server.yml
@@ -44655,7 +44656,8 @@ make build
 **The project's binary never runs on the host, for a developer or an AI alike: not for the server, not for `--help` or `--version`. Run it in a container, or use Incus or the Phase 2 scripts.**
 
 ```bash
-docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD/binaries:/app:ro" -v "$PWD/server.yml:/config/server.yml:ro" alpine:latest /app/{project_name} --config /config/server.yml --debug
+docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD/binaries:/app:ro" -v \
+  "$PWD/server.yml:/config/server.yml:ro" alpine:latest /app/{project_name} --config /config/server.yml --debug
 ```
 
 ## Testing
@@ -45556,7 +45558,7 @@ pub async fn send_operator_alert(recipient: &str, alert_type: &str, lang: &str) 
 |----------|--------|---------|
 | 1 | `--lang` flag | `--lang es` |
 | 2 | Config file | `lang: es` (in `server.yml` or `cli.yml`) |
-| 3 | `LANG` / `LC_ALL` env var (the system locale) | `LANG=es_ES.UTF-8` |
+| 3 | `LC_ALL`, then `LANG` env var (the system locale) | `LANG=es_ES.UTF-8` |
 | 4 | Default | `en` (English) |
 
 ```rust
@@ -45571,7 +45573,7 @@ pub fn get_language(flag_lang: &str) -> String {
             return validate_lang(&cfg.lang);
         }
     }
-    // 3. LANG / LC_ALL env var
+    // 3. LC_ALL, then LANG env var
     if let Ok(lang) = std::env::var("LC_ALL") {
         if !lang.is_empty() {
             return validate_lang(lang.split('_').next().unwrap_or("en"));
@@ -47331,7 +47333,7 @@ Every `Setting` below is a key of the "Configuration Key Reference" (the full do
 
 | Setting | Control | Default | Restart | Description |
 |---------|---------|---------|---------|-------------|
-| `server.port` | Text | random `64000-64999` saved at the first run (`80` in a container) | ⚠️ Yes | Listen port: one port, `"http,https"`, or `"0:https"` for HTTPS only; the saved value is shown, and `64580` in the examples is only an example |
+| `server.port` | Text | random `64000-64999` saved at the first run (`80` in a container) | ⚠️ Yes | Listen port: any form of PART 5 "Dual Port Support" (one port, `{http},{https}` or `{http}:{https}`, a falsey `{http}` meaning HTTPS only); the saved value is shown, and `64580` in the examples is only an example |
 | `server.mode` | Dropdown | `production` | ⚠️ Yes | `production` / `development` / `debug` |
 | `server.fqdn` | Text | (auto) | No | Host name detected at first run (informational; `DOMAIN` fixes the public host) |
 | `server.address` | Text | `private` | ⚠️ Yes | Listen scope (`private`, addresses, CIDR ranges; `0.0.0.0/0,::/0` is public) |
@@ -47412,7 +47414,7 @@ Every `Setting` below is a key of the "Configuration Key Reference" (the full do
 
 **Duration controls.** A `Duration` control in these tables is a number input in SECONDS (`<input type="number" min="1" step="1">` with the unit shown in its label and the default shown in a human form, "60 seconds (1 minute)"); the form posts the key with that integer, and the API takes the same integer. The server writes it in the configuration's own type for the key: integer seconds where the key is seconds (every `limit.{class}.window`, range 1 to 86,400), a duration string (`"15m"`) where the key is a duration; a non-integer or out-of-range value answers `422` and the page shows it next to the field.
 
-**Security settings API contract.** The keys of the three tables above (Security, Account Lockout and IP Blocking) are the complete set of the security settings page and of `GET` and `PATCH` /api/{api_version}/server/{admin_path}/security/settings`; no other key is readable or writable there. The other `security.*` keys have their own pages and routes (for example the blocklists and the allowlist at `security/allowlist`). The keys are FULL keys (`server.admin_path`, `limit.read.requests`, `security.ip_block.max_duration`, `web.cors`, `web.csp.enabled`, `web.hsts.enabled`, `web.hsts.max_age_seconds`, and `{class}` in `limit.{class}.window` is `read`, `write` or `health`); the web form posts every key verbatim and in JSON they nest as in the YAML tree, so a `web.` key nests under a top-level `web` object (`{ "web": { "hsts": { "enabled": false } } }`) and `admin_path` under `server`. `PATCH` takes a partial body such as `{ "rate_limit": { "read": { "requests": 240 } } }` (an omitted key is unchanged, an unknown key answers `400`, an invalid value `422`) and every response uses the standard envelope `{ "ok": true, "data": { ... } }`: `GET` returns `data` with `settings`, the nested object of every key of the three tables, and `PATCH` returns the updated `settings` object.
+**Security settings API contract.** The keys of the three tables above (Security, Account Lockout and IP Blocking) are the complete set of the security settings page and of `GET` and `PATCH` /api/{api_version}/server/{admin_path}/security/settings`; no other key is readable or writable there. The other `security.*` keys have their own pages and routes (for example the blocklists and the allowlist at `security/allowlist`). The keys are FULL keys (`server.admin_path`, `limit.read.requests`, `security.ip_block.max_duration`, `web.cors`, `web.csp.enabled`, `web.hsts.enabled`, `web.hsts.max_age_seconds`, and `{class}` in `limit.{class}.window` is `read`, `write` or `health`); the web form posts every key verbatim and in JSON they nest as in the YAML tree, so a `web.` key nests under a top-level `web` object (`{ "web": { "hsts": { "enabled": false } } }`) and `admin_path` under `server`. `PATCH` takes a partial body such as `{ "rate_limit": { "read": { "requests": 240 } } }` (an omitted key is unchanged, an unknown key answers `400`, an invalid value `422`) and every response uses the standard envelope `{ "ok": true, "data": { ... } }`: `GET` returns `data` with `settings`, the nested object of every key of the three tables, and `PATCH` returns the updated `settings` object. The Reporting API, report-collection and `Server-Timing` settings of PART 11 are file-configured only (`server.yml`), on neither this page nor this API.
 
 #### SSL/TLS Section (`/server/{admin_path}/ssl`)
 
@@ -48126,7 +48128,7 @@ Setup writes every choice to the file that supplies that key, which on a fresh i
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/{api_version}/server/{admin_path}/settings` | GET | Get server settings: `data` is `{ "settings": { ... }, "restart_required": [ ... ] }`. `settings` is the YAML nesting of the full keys of the General and Process tables of "Server Settings Field Definitions" and of no other key (`server.port` is `settings.server.port`, `server.mode` is `settings.server.mode`); each value has the type of its key in the "Configuration Key Reference" (`port` is the one-port or `"http,https"` string exactly as saved, the toggles are booleans). `restart_required` lists the full keys saved with a value the running process has not yet applied, the same list as `restart_reason` of the health response (empty when there is none) |
+| `/api/{api_version}/server/{admin_path}/settings` | GET | Get server settings: `data` is `{ "settings": { ... }, "restart_required": [ ... ] }`. `settings` is the YAML nesting of the full keys of the General and Process tables of "Server Settings Field Definitions" and of no other key (`server.port` is `settings.server.port`, `server.mode` is `settings.server.mode`); each value has the type of its key in the "Configuration Key Reference" (`port` is the string exactly as saved, in any form of PART 5 "Dual Port Support": one port, or `{http},{https}` / `{http}:{https}`, a falsey `{http}` meaning HTTPS only; the toggles are booleans). `restart_required` lists the full keys saved with a value the running process has not yet applied, the same list as `restart_reason` of the health response (empty when there is none) |
 | `/api/{api_version}/server/{admin_path}/settings` | PATCH | Update server settings: a partial body of the same nesting (`{ "server": { "mode": "debug" } }`); an omitted key is unchanged, an unknown or read-only key (`server.fqdn` is read-only) answers `422 VALIDATION_FAILED` naming it, an invalid value answers `422` naming the key, a body that is not valid JSON answers `400`, and a rejected body changes nothing. A valid write is saved atomically to the configuration and writes the audit event `config.updated` (the changed keys, never a secret). The `200` response is the same `data` as the GET after the change: a key that applies without a restart is live at once, and a changed key of the "What requires restart" list is saved but not yet applied, so it is listed in `restart_required` (the web form shows the restart warning for exactly those keys; the process keeps running with the old value until `POST .../restart` or the next start). The page form is `POST /server/{admin_path}/settings` |
 | `/api/{api_version}/server/{admin_path}/security/settings` | GET | Get the security settings ("Security settings API contract") |
 | `/api/{api_version}/server/{admin_path}/security/settings` | PATCH | Update the security settings (partial body; unknown key `400`, invalid value `422`; returns the updated `settings`) |
@@ -48360,7 +48362,7 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 
 ## Settled Rules Checklist
 
-- [ ] JavaScript is `static/js/app.js` plus declared scoped files only; live-updating features use EventSource or their documented WebSocket instead of polling. The sole timed page-refresh exception is `/server/healthz` under PART 15 → "Refresh contract"; without JavaScript it has a manual `Refresh` link. The service-worker update check only revalidates `/sw.js`.
+- [ ] JavaScript is `static/js/app.js` plus declared scoped files only; live-updating features use EventSource or their documented WebSocket instead of polling. The only timed page refreshes are the Logs page's own auto-refresh (PART 17) and `/server/healthz` under PART 15 → "Refresh contract"; without JavaScript it has a manual `Refresh` link. The service-worker update check only revalidates `/sw.js`.
 - [ ] Log files carry no decoration; a configured format keeps its own punctuation; `Server-Timing` is sent in debug mode only (never when `web.headers.server_timing_in_debug_only` is false)
 - [ ] `Auto-Submitted` is `auto-generated` on notifications and system email (a Sieve notification excepted), `auto-replied` on a direct answer to a received email, `auto-notified` (never `auto-generated`) on a Sieve notification of a project that implements Sieve, never `auto-generated` on a DSN or MDN
 - [ ] A staged update carries the version selector `{project_name}.new.version`, deleted at the swap, on failure and before a new staging
@@ -48385,7 +48387,7 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Health/status endpoint returns correct component states with the database, scheduler, and (if enabled) SSL components stopped or degraded, not just in the fully-healthy case
 - [ ] The WebUI is another client surface of the same product; project-defined web/API routes expose only IDEA.md features through the matching API and page/action inventories, while template examples add no product routes. Tests cover inventory parity, browser HTML/JSON, text-browser no-JS HTML, HTTP-tool text, CLI JSON, and explicit Accept/.txt negotiation.
 - [ ] The ordinary unit-test suite covers signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402300799`, including schema-declared text timestamp round-trips; these checks need no database and run with the normal test gate
-- [ ] `./tests/database_compatibility.sh` uses only disposable local databases and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential (an engine that insists on a password gets a throwaway one generated for the run); it verifies each supported SQL driver against the schema mapping table (MySQL/MariaDB use `DATETIME`, never `TIMESTAMP`), runs directly from quarterly scheduled CI where supported and after driver/schema/date-time mapping changes, and is excluded from `make test` and from the fixed Makefile target set
+- [ ] `./tests/database_compatibility.sh` uses only disposable local databases and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential; it verifies each supported SQL driver against the schema mapping table runs directly from quarterly scheduled CI where supported and after driver/schema/date-time mapping changes, and is excluded from `make test` and from the fixed Makefile target set
 - [ ] Declared protocol services use conventional filenames and applicable RFC/ecosystem record formats (for example, HTTP access/error, DNS query/error/transfer, and mail service logs), with configurable format selection where multiple formats exist; routine protocol outcomes and failures are logged and follow their response/retry contract without per-request webhooks or operator alerts
 - [ ] Keep project work inside `{project_dir}`; paths outside it are not governed by this template, and must not be inspected or changed as a workaround
 - [ ] Research uncertain or changing facts using current authoritative documentation, standards/RFCs, release notes, security advisories/CVEs, or other relevant sources before deciding
