@@ -1084,10 +1084,23 @@ fn redact_debug_config(value: &mut serde_json::Value) {
             let keys = object.keys().cloned().collect::<Vec<_>>();
             for key in keys {
                 let normalized = key.to_ascii_lowercase();
-                if ["token", "password", "secret", "credential", "private_key"]
-                    .iter()
-                    .any(|sensitive| normalized.contains(sensitive))
-                {
+                let sensitive_name = [
+                    "token",
+                    "password",
+                    "secret",
+                    "credential",
+                    "private_key",
+                    "privatekey",
+                    "api_key",
+                    "access_key",
+                    "client_key",
+                    "encryption_key",
+                    "signing_key",
+                ]
+                .iter()
+                .any(|sensitive| normalized.contains(sensitive))
+                    || normalized == "key";
+                if sensitive_name {
                     object.insert(key, json!("[REDACTED]"));
                 } else if let Some(nested) = object.get_mut(&key) {
                     redact_debug_config(nested);
@@ -3356,11 +3369,14 @@ mod tests {
         let mut config = json!({
             "server": {"token": "private-value"},
             "database": {"password": "other-private-value"},
+            "integration": {"api_key": "api-private-value", "encryption_key": "cipher-private-value"},
             "visible": "kept"
         });
         redact_debug_config(&mut config);
         assert_eq!(config["server"]["token"], "[REDACTED]");
         assert_eq!(config["database"]["password"], "[REDACTED]");
+        assert_eq!(config["integration"]["api_key"], "[REDACTED]");
+        assert_eq!(config["integration"]["encryption_key"], "[REDACTED]");
         assert_eq!(config["visible"], "kept");
     }
 
