@@ -7147,15 +7147,14 @@ test:
 	@if ls tests/*.sh >/dev/null 2>&1; then $(RUST_DOCKER) sh -c 'shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh'; fi
 	@echo "Running tests with coverage..."
 	@$(RUST_DOCKER) sh -c " \
-		mkdir -p \"\$${TMPDIR:-$(HOME)/.local/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)/runs\" && \
-		COVDIR=\$$(mktemp -d \"\$${TMPDIR:-$(HOME)/.local/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)/runs/$(INTERNAL_NAME)-XXXXXX\") && \
 		{ [ \$$(du -sm target | cut -f1) -lt $(CARGO_TARGET_MAX_MB) ] || find target -mindepth 1 -delete; } && \
-		cargo fmt --check 2>&1 | tee \$$COVDIR/fmt.out && \
-		cargo clippy -- -D warnings 2>&1 | tee \$$COVDIR/clippy.out && \
-		cargo audit 2>&1 | tee \$$COVDIR/audit.out && \
-		cargo deny check advisories 2>&1 | tee \$$COVDIR/deny.out && \
-		cargo test --no-fail-fast 2>&1 | tee \$$COVDIR/test.out && \
-		echo \"Tests complete\""
+		cargo fmt --check && \
+		cargo clippy -- -D warnings && \
+		cargo audit && \
+		cargo deny check advisories && \
+		cargo test --no-fail-fast && \
+		cargo llvm-cov --summary-only --fail-under-lines 60"
+	@echo "Tests complete - Coverage >= 60% required ✓"
 	@echo "Running the binary checks (start, --help, --version, CLI)..."
 	@./tests/run_tests.sh
 
