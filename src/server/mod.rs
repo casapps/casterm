@@ -280,6 +280,7 @@ fn process_is_our_server(pid: u32) -> bool {
 struct ServerAuthState {
     debug_enabled: bool,
     operator_token: String,
+    debug_settings: settings::ServerSettings,
     token_valid: Arc<AtomicBool>,
     users: Arc<dyn SystemUserAccess>,
     sessions: Arc<Mutex<HashMap<String, BrowserSession>>>,
@@ -585,6 +586,7 @@ async fn run_with_settings(
     let auth_state = ServerAuthState {
         debug_enabled: settings.debug_enabled,
         operator_token: settings.token.clone(),
+        debug_settings: settings.clone(),
         token_valid,
         users,
         sessions: Arc::default(),
@@ -700,6 +702,7 @@ pub async fn run_web_child(
     let auth_state = ServerAuthState {
         debug_enabled: settings.debug_enabled,
         operator_token: settings.token.clone(),
+        debug_settings: settings.clone(),
         token_valid,
         users,
         sessions: Arc::default(),
@@ -939,7 +942,16 @@ fn server_router(auth_state: ServerAuthState) -> Router {
             }),
         );
     let router = if debug_enabled {
-        router.route("/debug/error500", get(debug_error500))
+        router
+            .route("/debug/vars", get(debug_vars))
+            .route("/debug/config", get(debug_config))
+            .route("/debug/routes", get(debug_routes))
+            .route("/debug/cache", get(debug_cache))
+            .route("/debug/db", get(debug_database))
+            .route("/debug/scheduler", get(debug_scheduler))
+            .route("/debug/error500", get(debug_error500))
+            .route("/debug/memory", get(debug_memory))
+            .route("/debug/tasks", get(debug_tasks))
     } else {
         router
     };
@@ -1038,6 +1050,219 @@ async fn debug_error500(headers: HeaderMap) -> Response {
         .and_then(|value| value.to_str().ok())
         .is_some_and(accepts_explicit_json);
     fallback_error(StatusCode::INTERNAL_SERVER_ERROR, wants_json)
+}
+
+async fn debug_vars(State(state): State<ServerAuthState>) -> Json<serde_json::Value> {
+    Json(json!({
+        "name": env!("CARGO_PKG_NAME"),
+        "version": env!("CARGO_PKG_VERSION"),
+        "pid": std::process::id(),
+        "debug_enabled": state.debug_enabled,
+        "active_sessions": state.sessions.lock().await.len(),
+        "active_login_challenges": state.login_challenges.lock().await.len(),
+        "maintenance": state.maintenance.lock().await.is_some(),
+    }))
+}
+
+async fn debug_config(State(state): State<ServerAuthState>) -> Json<serde_json::Value> {
+    let mut config = serde_json::to_value(state.debug_settings).unwrap_or_else(|_| json!({}));
+    redact_debug_config(&mut config);
+    Json(config)
+}
+
+fn redact_debug_config(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(object) => {
+            let keys = object.keys().cloned().collect::<Vec<_>>();
+            for key in keys {
+                let normalized = key.to_ascii_lowercase();
+                if ["token", "password", "secret", "credential", "private_key"]
+                    .iter()
+                    .any(|sensitive| normalized.contains(sensitive))
+                {
+                    object.insert(key, json!("[REDACTED]"));
+                } else if let Some(nested) = object.get_mut(&key) {
+                    redact_debug_config(nested);
+                }
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                redact_debug_config(value);
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn debug_routes(State(state): State<ServerAuthState>) -> Json<serde_json::Value> {
+    let routes = [
+        ("GET", "/"),
+        ("GET", "/server"),
+        ("GET", "/server/about"),
+        ("GET", "/server/help"),
+        ("GET", "/server/help/mcp"),
+        ("GET", "/server/security"),
+        ("GET", "/server/security/policy"),
+        ("GET", "/server/privacy"),
+        ("GET", "/server/terms"),
+        ("GET", "/server/dpo"),
+        ("GET", "/server/healthz"),
+        ("GET,POST", "/server/auth/login"),
+        ("POST", "/server/auth/logout"),
+        ("GET,POST", "/instances"),
+        ("POST", "/instances/{name}/close"),
+        ("GET", "/terminal/{name}"),
+        ("GET", "/ws"),
+        ("GET,POST", "/api/v1/instances"),
+        ("DELETE", "/api/v1/instances/{name}"),
+        ("GET", "/api/v1/server/about"),
+        ("GET", "/api/v1/server/help"),
+        ("GET", "/api/v1/server/help/mcp"),
+        ("GET", "/api/v1/server/security"),
+        ("GET", "/api/v1/server/security/policy"),
+        ("GET", "/api/v1/server/privacy"),
+        ("GET", "/api/v1/server/terms"),
+        ("GET", "/api/v1/server/dpo"),
+        ("GET", "/api/v1/server/healthz"),
+        ("GET", "/api/v1/server/healthz.txt"),
+        ("GET", "/api/v1"),
+        ("GET", "/api/v1/"),
+        ("GET", "/api/autodiscover"),
+        ("GET", "/api/healthz"),
+        ("GET", "/static/css/common.css"),
+        ("GET", "/static/css/components.css"),
+        ("GET", "/static/css/public.css"),
+        ("GET", "/static/js/app.js"),
+        ("GET", "/manifest.webmanifest"),
+        ("GET", "/service-worker.js"),
+        ("GET", "/.well-known/security.txt"),
+        ("HEAD", "/.well-known/security.txt"),
+        ("GET", "/.well-known/llms.txt"),
+        ("HEAD", "/.well-known/llms.txt"),
+        ("GET", "/llms.txt"),
+        ("HEAD", "/llms.txt"),
+        ("GET", "/robots.txt"),
+        ("HEAD", "/robots.txt"),
+        ("GET", "/sitemap.xml"),
+        ("HEAD", "/sitemap.xml"),
+    ];
+    let mut registered = routes
+        .into_iter()
+        .map(|(method, path)| json!({"method": method, "path": path}))
+        .collect::<Vec<_>>();
+    if state.debug_enabled {
+        registered.extend(
+            [
+                ("GET", "/debug/vars"),
+                ("GET", "/debug/config"),
+                ("GET", "/debug/routes"),
+                ("GET", "/debug/cache"),
+                ("GET", "/debug/db"),
+                ("GET", "/debug/scheduler"),
+                ("GET", "/debug/error500"),
+                ("GET", "/debug/memory"),
+                ("GET", "/debug/tasks"),
+            ]
+            .into_iter()
+            .map(|(method, path)| json!({"method": method, "path": path})),
+        );
+    }
+    if state.root_health_enabled {
+        registered.push(json!({"method":"GET", "path":"/healthz"}));
+    }
+    if state.metrics_config.enabled {
+        registered.extend(
+            [
+                ("GET", "/server/metrics"),
+                ("GET", "/server/metrics/prometheus"),
+                ("GET", "/server/metrics/grafana"),
+                ("GET", "/server/metrics/loki"),
+                ("GET", "/server/metrics/{service}"),
+                ("GET", "/api/v1/server/metrics"),
+                ("GET", "/api/v1/server/metrics/{service}"),
+                ("GET", "/api/metrics"),
+                ("GET", "/api/metrics/{service}"),
+            ]
+            .into_iter()
+            .map(|(method, path)| json!({"method": method, "path": path})),
+        );
+        if state.metrics_config.root.enabled {
+            registered.extend([
+                json!({"method":"GET", "path":"/metrics"}),
+                json!({"method":"GET", "path":"/metrics/{service}"}),
+            ]);
+        }
+    }
+    Json(json!({"routes": registered}))
+}
+
+async fn debug_cache() -> Json<serde_json::Value> {
+    Json(json!({"configured": false, "entries": null, "bytes": null}))
+}
+
+async fn debug_scheduler() -> Json<serde_json::Value> {
+    Json(json!({"configured": false, "tasks": []}))
+}
+
+async fn debug_database(State(state): State<ServerAuthState>) -> Json<serde_json::Value> {
+    let database = state.database.lock().await.clone();
+    let Some(database) = database else {
+        return Json(json!({"available": false, "driver": state.debug_settings.db.driver}));
+    };
+    let active_tokens = database.active_system_user_tokens().await.ok();
+    let learned_origins = database
+        .learned_origins()
+        .await
+        .ok()
+        .map(|origins| origins.len());
+    Json(json!({
+        "available": true,
+        "driver": state.debug_settings.db.driver,
+        "active_system_user_tokens": active_tokens,
+        "learned_origins": learned_origins
+    }))
+}
+
+async fn debug_memory() -> Json<serde_json::Value> {
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Json(json!({
+            "total_bytes": null,
+            "used_bytes": null,
+            "available_bytes": null,
+            "process_rss_bytes": process_memory_bytes()
+        }));
+    };
+    system.refresh_memory();
+    Json(json!({
+        "total_bytes": system.total_memory(),
+        "used_bytes": system.used_memory(),
+        "available_bytes": system.available_memory(),
+        "process_rss_bytes": process_memory_bytes()
+    }))
+}
+
+#[cfg(target_os = "linux")]
+fn process_memory_bytes() -> Option<u64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let kib = status.lines().find_map(|line| {
+        line.strip_prefix("VmRSS:")?
+            .split_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()
+    })?;
+    Some(kib.saturating_mul(1024))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_memory_bytes() -> Option<u64> {
+    None
+}
+
+async fn debug_tasks() -> Json<serde_json::Value> {
+    let metrics = tokio::runtime::Handle::current().metrics();
+    Json(json!({"alive": metrics.num_alive_tasks(), "scheduled": metrics.global_queue_depth()}))
 }
 
 async fn baseurl_middleware(
@@ -2831,6 +3056,7 @@ mod tests {
         server_router(ServerAuthState {
             debug_enabled,
             operator_token: "adm_0123456789ABCDEFGHIJKLMNOPQRSTUV".into(),
+            debug_settings: settings::ServerSettings::default(),
             token_valid: Arc::new(AtomicBool::new(true)),
             users,
             sessions: Arc::default(),
@@ -2922,6 +3148,122 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn debug_diagnostics_require_operator_token_and_redact_configuration() {
+        let router = test_router_with_sitemap_limit(
+            Arc::new(identity::UnavailableSystemUserAccess),
+            "/",
+            50_000,
+            true,
+        );
+        for path in [
+            "/debug/vars",
+            "/debug/config",
+            "/debug/routes",
+            "/debug/cache",
+            "/debug/db",
+            "/debug/scheduler",
+            "/debug/memory",
+            "/debug/tasks",
+        ] {
+            let response = router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
+
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/debug/config")
+                    .header(
+                        header::AUTHORIZATION,
+                        "Bearer adm_0123456789ABCDEFGHIJKLMNOPQRSTUV",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let config: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(config.get("token").is_none());
+        assert!(config.get("database_token").is_none());
+
+        let router = test_router_with_sitemap_limit(
+            Arc::new(identity::UnavailableSystemUserAccess),
+            "/",
+            50_000,
+            true,
+        );
+        for path in [
+            "/debug/vars",
+            "/debug/config",
+            "/debug/routes",
+            "/debug/cache",
+            "/debug/db",
+            "/debug/scheduler",
+            "/debug/memory",
+            "/debug/tasks",
+        ] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header(
+                            header::AUTHORIZATION,
+                            "Bearer adm_0123456789ABCDEFGHIJKLMNOPQRSTUV",
+                        )
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+        }
+
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/debug/routes")
+                    .header(
+                        header::AUTHORIZATION,
+                        "Bearer adm_0123456789ABCDEFGHIJKLMNOPQRSTUV",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let routes: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(routes["routes"].as_array().unwrap().len() >= 50);
+        assert!(routes["routes"].to_string().contains("/api/v1/instances"));
+    }
+
+    #[test]
+    fn debug_config_redaction_covers_nested_secret_names() {
+        let mut config = json!({
+            "server": {"token": "private-value"},
+            "database": {"password": "other-private-value"},
+            "visible": "kept"
+        });
+        redact_debug_config(&mut config);
+        assert_eq!(config["server"]["token"], "[REDACTED]");
+        assert_eq!(config["database"]["password"], "[REDACTED]");
+        assert_eq!(config["visible"], "kept");
     }
 
     #[tokio::test]
@@ -3567,6 +3909,7 @@ mod tests {
         let response = server_router(ServerAuthState {
             debug_enabled: false,
             operator_token: "adm_0123456789ABCDEFGHIJKLMNOPQRSTUV".into(),
+            debug_settings: settings::ServerSettings::default(),
             token_valid: Arc::new(AtomicBool::new(false)),
             users: Arc::new(identity::UnavailableSystemUserAccess),
             sessions: Arc::default(),

@@ -44,11 +44,17 @@ configured service-specific bearer token. When root metrics are enabled too,
 are internal telemetry endpoints and are not part of the public API schema.
 
 When the server debug flag is active (`--debug`, `DEBUG=true`, or `MODE=debug`
-unless `DEBUG=false`), `GET /debug/error500` is available as a deterministic
-500 response for error-page checks. It requires `Authorization: Bearer` with
-the configured `server.token`; an inactive debug flag hides the route with
-`404`, and missing or invalid operator authentication returns `401`. This
-route uses the same error response renderer as recovered server failures.
+unless `DEBUG=false`), the authenticated `GET /debug/*` routes expose runtime
+variables, sanitized effective configuration, registered routes, cache and
+scheduler availability, database counts, a deterministic 500 response,
+system/process memory, and Tokio task counts. The debug endpoints require
+`Authorization: Bearer` with the configured `server.token`; an inactive debug
+flag hides them with `404`, and missing or invalid operator authentication
+returns `401`. `/debug/error500` uses the same error response renderer as
+recovered server failures. Configuration diagnostics redact values whose keys
+identify tokens, passwords, secrets, credentials, or private keys. The cache
+and scheduler responses report `configured: false` because the server does
+not currently provide either subsystem.
 
 The about, help, MCP help, privacy, terms, and DPO pages negotiate HTML by
 default, JSON for an exact `application/json` media range with positive `q`,

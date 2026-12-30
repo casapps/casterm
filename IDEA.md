@@ -200,8 +200,12 @@ internal_org: casapps
 ### Browser access and session sharing
 
 - When the operator explicitly enables server debug mode, provide diagnostic
-  routes only behind the configured server operator token. Debug mode never
-  bypasses authentication.
+  routes (`/debug/vars`, `/debug/config`, `/debug/routes`, `/debug/cache`,
+  `/debug/db`, `/debug/scheduler`, `/debug/error500`, `/debug/components`,
+  `/debug/memory`, and `/debug/tasks`) only behind the configured server
+  operator token. Debug mode never bypasses authentication. The component
+  gallery covers the complete shared component state matrix in both themes
+  and text directions.
 - On Unix hosts outside application containers, prevent duplicate foreground
   server instances with a private PID file. Allow the file path to be set by
   `--pid` or `PID_FILE`, and let `server.pid: false` disable PID tracking.
