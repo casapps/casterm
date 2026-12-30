@@ -25,6 +25,11 @@
   entries, and is removed
   on shutdown. Its check uses an ordered, read-only early peek of `server.pid`.
   Complete the signal-driven server startup and shutdown sequence.
+- Implement the always-running built-in scheduler from AI.md PART 17, including
+  persistent task history, catch-up, panic isolation, registered project tasks,
+  and read-only status. `/debug/scheduler` currently reports that no scheduler
+  is configured; it does not satisfy the scheduler implementation or status
+  requirements.
 - Complete `--status` with the Unix PID and Windows Service Control Manager
   informational lines and the persisted update result. The read-only
   `server.status` request, healthy-only success exit, CLI help, and Docker

@@ -1146,6 +1146,7 @@ async fn debug_routes(State(state): State<ServerAuthState>) -> Json<serde_json::
         ("HEAD", "/robots.txt"),
         ("GET", "/sitemap.xml"),
         ("HEAD", "/sitemap.xml"),
+        ("GET,HEAD", "/sitemap-{number}.xml"),
     ];
     let mut registered = routes
         .into_iter()
@@ -1224,6 +1225,7 @@ async fn debug_database(State(state): State<ServerAuthState>) -> Json<serde_json
     }))
 }
 
+#[cfg(not(target_os = "freebsd"))]
 async fn debug_memory() -> Json<serde_json::Value> {
     let Ok(mut system) = sysinfo::System::new() else {
         return Json(json!({
@@ -1242,6 +1244,26 @@ async fn debug_memory() -> Json<serde_json::Value> {
     }))
 }
 
+#[cfg(target_os = "freebsd")]
+async fn debug_memory() -> Json<serde_json::Value> {
+    let page_size = unsafe { libc::getpagesize() }.max(0) as u64;
+    let total = metrics::freebsd_sysctl::<libc::c_ulong>(c"vm.stats.vm.v_page_count")
+        .ok()
+        .map(|pages| (pages as u64).saturating_mul(page_size));
+    let free = metrics::freebsd_sysctl::<libc::c_ulong>(c"vm.stats.vm.v_free_count")
+        .ok()
+        .map(|pages| (pages as u64).saturating_mul(page_size));
+    let used = total
+        .zip(free)
+        .map(|(total, free)| total.saturating_sub(free));
+    Json(json!({
+        "total_bytes": total,
+        "used_bytes": used,
+        "available_bytes": free,
+        "process_rss_bytes": process_memory_bytes()
+    }))
+}
+
 #[cfg(target_os = "linux")]
 fn process_memory_bytes() -> Option<u64> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
@@ -1255,9 +1277,19 @@ fn process_memory_bytes() -> Option<u64> {
     Some(kib.saturating_mul(1024))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), not(target_os = "freebsd")))]
 fn process_memory_bytes() -> Option<u64> {
     None
+}
+
+#[cfg(target_os = "freebsd")]
+fn process_memory_bytes() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let usage = unsafe { usage.assume_init() };
+    Some((usage.ru_maxrss.max(0) as u64).saturating_mul(1024))
 }
 
 async fn debug_tasks() -> Json<serde_json::Value> {
@@ -3251,6 +3283,11 @@ mod tests {
         .unwrap();
         assert!(routes["routes"].as_array().unwrap().len() >= 50);
         assert!(routes["routes"].to_string().contains("/api/v1/instances"));
+        assert!(
+            routes["routes"]
+                .to_string()
+                .contains("/sitemap-{number}.xml")
+        );
     }
 
     #[test]

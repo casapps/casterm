@@ -679,7 +679,7 @@ impl MetricsRuntime {
 }
 
 #[cfg(target_os = "freebsd")]
-fn freebsd_sysctl<T: Copy>(name: &std::ffi::CStr) -> std::io::Result<T> {
+pub(super) fn freebsd_sysctl<T: Copy>(name: &std::ffi::CStr) -> std::io::Result<T> {
     let mut value = std::mem::MaybeUninit::<T>::uninit();
     let mut length = std::mem::size_of::<T>();
     let result = unsafe {
