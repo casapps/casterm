@@ -537,9 +537,10 @@ async fn tier1_debug_500_requires_operator_token_and_renders_error_page() -> Res
     );
     let html = response.text().await?;
     ensure!(
-        html.contains("<title>500 Internal Server Error</title>")
-            && html.contains("<h1>500 Internal Server Error</h1>"),
-        "debug error route did not render the server error page"
+        html.contains("/static/css/common.css")
+            && html.contains("<h2>500</h2>")
+            && html.contains("href=\"/\""),
+        "debug error route did not render the themed server error page"
     );
     ensure!(
         !html.contains("panicked at") && !html.contains("stack backtrace"),

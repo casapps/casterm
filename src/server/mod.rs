@@ -1968,16 +1968,11 @@ fn fallback_error(status: StatusCode, wants_json: bool) -> Response {
         )
             .into_response();
     }
-    (
+    pages::error_page(
         status,
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        format!(
-            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{code} {reason}</title></head><body><main><h1>{code} {reason}</h1><p><a href=\"/\">Home</a></p></main></body></html>",
-            code = status.as_u16(),
-            reason = status.canonical_reason().unwrap_or("Internal Server Error")
-        ),
+        &status.as_u16().to_string(),
+        status.canonical_reason().unwrap_or("Internal Server Error"),
     )
-        .into_response()
 }
 
 async fn server_home() -> Redirect {
@@ -3183,6 +3178,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fallback_error_uses_the_public_theme_and_json_envelope() {
+        let response = fallback_error(StatusCode::INTERNAL_SERVER_ERROR, false);
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        let html = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let html = String::from_utf8(html.to_vec()).unwrap();
+        assert!(html.contains("/static/css/common.css"));
+        assert!(html.contains("<h2>500</h2>"));
+        assert!(html.contains("href=\"/\""));
+        assert!(!html.contains("stack backtrace"));
+
+        let response = fallback_error(StatusCode::INTERNAL_SERVER_ERROR, true);
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["error"], "SERVER_ERROR");
+        assert!(body.get("status").is_none());
+    }
+
+    #[tokio::test]
     async fn debug_diagnostics_require_operator_token_and_redact_configuration() {
         let router = test_router_with_sitemap_limit(
             Arc::new(identity::UnavailableSystemUserAccess),
@@ -4086,7 +4112,10 @@ mod tests {
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert!(String::from_utf8_lossy(&body).contains("<main>"));
+        let html = String::from_utf8_lossy(&body);
+        assert!(html.contains("<body class=\"page-error\">"));
+        assert!(html.contains("/static/css/common.css"));
+        assert!(html.contains("<h2>500</h2>"));
 
         let response = app
             .oneshot(
