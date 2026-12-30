@@ -1888,6 +1888,13 @@ mod windows {
         request(&mut open_registry_pipe()?, "server.status", json!({}))
     }
 
+    pub fn registry_token_request(method: &str, params: Value) -> Result<Value> {
+        if !matches!(method, "token.set" | "token.revoke" | "token.list") || !params.is_object() {
+            return Err(socket_error("invalid token registry request"));
+        }
+        request(&mut open_registry_pipe()?, method, params)
+    }
+
     pub fn registry_register(registration: &SocketRegistration) -> Result<()> {
         let result = request(
             &mut open_registry_pipe()?,
@@ -2231,7 +2238,7 @@ mod windows {
 #[cfg(windows)]
 pub use windows::{
     LocalInstanceSocket, close_instance, registry_deregister, registry_heartbeat, registry_list,
-    registry_register, registry_status, serve_instance_socket,
+    registry_register, registry_status, registry_token_request, serve_instance_socket,
 };
 
 #[cfg(not(any(unix, windows)))]

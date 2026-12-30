@@ -13,9 +13,9 @@ The server persona is opt-in with `--server user` or `--server system`. It
 serves public information and health pages, JSON representations, login and
 instance forms, and a same-origin WebSocket route. User-scope authentication
 uses the SQLite system-user table; system-scope authentication resolves token
-hashes through the privileged broker. First-run `user.token` creation and
-token enrollment are not implemented, so a fresh installation cannot
-authenticate to protected instance and terminal routes. The default listener
+hashes through the privileged broker. CASTERM creates `user.token` privately
+on first run and enrolls its hash when the user's server is available. Run
+`casterm token rotate` from that user's shell to replace it. The default listener
 is local. Put a TLS reverse proxy in front before allowing remote access.
 
 ## Features
@@ -23,9 +23,8 @@ is local. Put a TLS reverse proxy in front before allowing remote access.
 - GUI and TUI interactive surfaces, plus CLI startup options
 - Local shell, SSH, and serial connection startup
 - Session, pane, and built-in theme support
-- Optional browser server with public information pages and mounted
-  authenticated instance routes; a fresh installation has no generated
-  system-user token yet
+- Optional browser server with public information pages and authenticated
+  instance routes, using a private per-system-user token
 - Linux virtual-console rendering, X11, and Wayland support
 
 ## Documentation

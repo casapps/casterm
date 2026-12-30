@@ -17,6 +17,17 @@ implemented command-line options; it does not describe planned commands.
 | `--list-themes` | Print built-in theme names |
 | `--shell COMMAND [SHELL]` | Print shell completions, an eval command, or shell help |
 
+## System-user token
+
+```sh
+casterm token rotate
+```
+
+CASTERM creates `{cli_config_dir}/user.token` privately on first run and
+enrolls its SHA-256 hash when the user's server is available. Rotation sends
+the new hash through the peer-credential-verified local registry, then
+atomically replaces the private file. The command never prints the token.
+
 ## Shell integration
 
 ```sh

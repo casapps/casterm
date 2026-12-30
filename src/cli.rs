@@ -124,6 +124,9 @@ pub(crate) struct Cli {
     #[arg(long)]
     list_themes: bool,
 
+    #[command(subcommand)]
+    action: Option<CliAction>,
+
     /// Internal entrypoint for a detached named instance host
     #[arg(long, value_name = "NAME", hide = true)]
     instance_host: Option<String>,
@@ -159,6 +162,21 @@ pub(crate) struct Cli {
     /// Internal inherited listener socket for the Windows system web child
     #[arg(long, value_name = "SOCKET", hide = true)]
     web_child_listener_socket: Option<usize>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum CliAction {
+    /// Manage the current system user's web token
+    Token {
+        #[command(subcommand)]
+        action: TokenAction,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum TokenAction {
+    /// Rotate the token and save it to the private user.token file
+    Rotate,
 }
 
 impl Cli {
@@ -425,6 +443,13 @@ pub(crate) async fn run(
         println!("{}", status_output(&health)?);
         return Ok(());
     }
+    if let Some(CliAction::Token {
+        action: TokenAction::Rotate,
+    }) = cli.action
+    {
+        rotate_system_user_token()?;
+        return Ok(());
+    }
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| {
@@ -673,6 +698,11 @@ pub(crate) async fn run(
 
     // Load configuration
     let mut config = Config::load(cli.config.as_deref())?;
+    let (system_token, created) =
+        app::system_token::load_or_create_with_status(&Config::config_dir())?;
+    if created {
+        app::system_token::schedule_enrollment(system_token);
+    }
 
     if cli.list_instances || cli.new_instance || cli.close_instance {
         if cli.list_instances as u8 + cli.new_instance as u8 + cli.close_instance as u8 > 1 {
@@ -786,6 +816,32 @@ pub(crate) async fn run(
     }
 }
 
+fn rotate_system_user_token() -> Result<()> {
+    let current = app::system_token::load_or_create(&Config::config_dir())?;
+    let replacement = app::system_token::generate_token()?;
+    app::instance_socket::registry_token_request(
+        "token.set",
+        serde_json::json!({"hash":app::system_token::hash(&replacement)}),
+    )?;
+    if let Err(error) = app::system_token::replace(&Config::config_dir(), &replacement) {
+        let restore = app::instance_socket::registry_token_request(
+            "token.set",
+            serde_json::json!({"hash":app::system_token::hash(&current)}),
+        );
+        if let Err(restore_error) = restore {
+            return Err(crate::support::error::CastermError::Config(format!(
+                "token file update failed and previous token could not be restored: {error}; {restore_error}"
+            )));
+        }
+        return Err(error);
+    }
+    println!(
+        "System-user token rotated and saved to {}",
+        Config::config_dir().join("user.token").display()
+    );
+    Ok(())
+}
+
 #[cfg(feature = "gui")]
 fn run_gui(
     config: &Config,
@@ -846,6 +902,17 @@ mod runtime_mode_tests {
         );
         assert!(status_output(&serde_json::json!({"status":"degraded"})).is_err());
         assert!(status_output(&serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn user_token_rotation_command_is_available() {
+        let parsed = Cli::try_parse_from(["casterm", "token", "rotate"]).unwrap();
+        assert!(matches!(
+            parsed.action,
+            Some(super::CliAction::Token {
+                action: super::TokenAction::Rotate
+            })
+        ));
     }
 
     #[test]

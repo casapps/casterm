@@ -10,8 +10,9 @@
 CASTERM combines a terminal emulator, multiplexer, SSH and serial connections,
 and terminal-adjacent tools in one Rust application. It provides GUI, TUI, and
 CLI surfaces with optional browser access. Authenticated browser operations
-require an enrolled system-user token; first-run token creation and enrollment
-are not yet implemented.
+require an enrolled system-user token. CASTERM creates the private
+`user.token` file on first run and enrolls its hash when the user's server is
+available. Use `casterm token rotate` to rotate it from that user's shell.
 
 ## Features
 
@@ -39,8 +40,8 @@ Start the server explicitly with `casterm --server user` or
 JSON representations, and login and instance routes. User-scope authentication
 uses the SQLite system-user table; system-scope authentication resolves token
 hashes through the privileged broker. First-run `user.token` creation and
-token enrollment are not yet implemented, so a fresh installation cannot
-authenticate to protected instance and terminal routes. The default listener
+enrollment happen automatically; `casterm token rotate` replaces the token
+after the user's server accepts it. The default listener
 is local; configure TLS before allowing remote access. See the
 [API reference](docs/api.md) for route methods, forms, and authentication
 behavior.

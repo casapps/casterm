@@ -199,6 +199,11 @@ internal_org: casapps
 
 ### Browser access and session sharing
 
+- Give each operating-system user a private `sys_` token on first run. Store
+  the raw token in that user's private `user.token` file, enroll only its
+  SHA-256 hash with the local server, and allow rotation from the user's shell
+  with `casterm token rotate`. Browser self-service rotation discloses the new
+  token once and updates the same private file.
 - Let an authenticated user list, open, close, and switch among their own
   instances, workspaces, and panes in the browser, then attach to terminal
   work without SSH or a native client.

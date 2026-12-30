@@ -355,6 +355,10 @@ async fn run_with_settings(
         Arc::clone(&relays),
     )
     .await?;
+    if persona == ServerPersona::User {
+        let token = crate::app::system_token::load_or_create(&crate::config::Config::config_dir())?;
+        crate::app::system_token::schedule_enrollment(token);
+    }
     let url_resolver = load_url_resolver(&settings, &database).await;
     if let Some(url) = url_resolver.build_startup_url("/") {
         tracing::info!(%url, "server public URL");

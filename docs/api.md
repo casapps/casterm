@@ -7,8 +7,10 @@ do not require authentication. Instance API routes require a per-system-user
 either a valid session cookie or bearer token; browser form mutations require
 a session cookie and CSRF token. Do not put credentials in URLs. User-scope
 server startup authenticates enrolled tokens against its SQLite database;
-system-scope startup resolves tokens through the privileged broker. First-run
-`user.token` creation and the token-rotation commands remain unfinished.
+system-scope startup resolves tokens through the privileged broker. CASTERM
+creates a private `user.token` file on first run and enrolls its hash when the
+user's server is available. Users can rotate it with `casterm token rotate`;
+web self-service rotation remains unfinished.
 
 ## Public endpoints
 
@@ -124,7 +126,7 @@ Entries include build-date, priority, and change-frequency metadata; enabling
 ## Token lifecycle status
 
 Login and protected instance routes work when a valid `sys_` token has been
-enrolled through the current user's registry. The client does not yet create
-the private `user.token` file on first run or provide the required rotation
-flows. Those unfinished lifecycle paths are tracked in the repository's
+enrolled through the current user's registry. CASTERM creates the private
+`user.token` file on first run and provides `casterm token rotate`; web
+self-service rotation remains tracked in the repository's
 [implementation backlog](https://github.com/casapps/casterm/blob/main/TODO.AI.md).

@@ -6,9 +6,10 @@
   execution, file/security tools, localization and accessibility support, and
   graceful service lifecycle. Keep route, command, and page inventories paired
   with their docs as each feature lands.
-- Implement the per-system-user token lifecycle: first-run `user.token`
-  generation with private ownership, `token.set` enrollment and broker/database
-  consistency, one-time self-service rotation, and `{project_name} token rotate`.
+- Finish the per-system-user token lifecycle: add web self-service rotation and
+  verify all broker/database consistency and recovery cases. First-run private
+  `user.token` creation and enrollment, plus `{project_name} token rotate`, are
+  implemented and documented.
 - Validate the separate GUI artifact across every supported release workflow
   and bundle the eight selectable/fallback font faces with their notices. The
   default binary now excludes GUI dependencies; the GitHub release and

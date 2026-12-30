@@ -4,9 +4,10 @@ CASTERM supports local terminal sessions, SSH and serial connection startup,
 and an optional browser server. The server mounts an authenticated instance
 page and a same-origin WebSocket endpoint at `/ws?instance={name}`. User-scope
 authentication uses the SQLite system-user table; system-scope authentication
-resolves token hashes through the privileged broker. First-run `user.token`
-creation and token enrollment are unfinished, so a fresh installation cannot
-establish an authenticated browser session.
+resolves token hashes through the privileged broker. CASTERM creates the
+private `user.token` file on first run and enrolls its hash when the user's
+server is available. Run `casterm token rotate` from the user's shell to
+replace the token.
 
 The server may be mounted beneath `server.baseurl` or `--baseurl`. Trusted
 proxy prefix headers affect generated URLs, page navigation, static assets,

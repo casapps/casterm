@@ -19,6 +19,7 @@ pub mod serial_transport;
 pub mod session;
 pub mod ssh;
 pub mod ssh_transport;
+pub mod system_token;
 pub mod terminal;
 pub mod vte_processor;
 

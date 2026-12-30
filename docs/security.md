@@ -16,9 +16,10 @@ Credentials must not be placed in URLs.
 User-scope server startup validates enrolled `sys_` tokens against the SQLite
 system-user table. System-scope startup resolves token hashes through the
 privileged broker before the web child authorizes a user. Invalid or
-unavailable credentials receive a generic unauthorized response. First-run
-creation of the private `user.token` file and the user rotation flows remain
-unfinished.
+unavailable credentials receive a generic unauthorized response. CASTERM
+stores each system user's raw token only in that user's private `user.token`
+file. The `casterm token rotate` command replaces it after the registry
+accepts the new hash; web self-service rotation remains unfinished.
 
 The public health routes are `/server/healthz`, `/api/v1/server/healthz`, and
 `/api/healthz`. `/healthz` is an optional browser alias and is mounted only
