@@ -529,6 +529,12 @@ pub(crate) async fn run(
         }
     }
 
+    let mode = resolve_runtime_mode(cli.mode.as_deref());
+    let debug = cli.debug
+        || std::env::var("DEBUG")
+            .map(|value| crate::config::parse_bool_or_default("DEBUG", &value, mode == "debug"))
+            .unwrap_or(mode == "debug");
+
     if cli.web_child_ipc_fd.is_some()
         || cli.web_child_listener_fd.is_some()
         || cli.web_child_ipc_handle.is_some()
@@ -574,6 +580,7 @@ pub(crate) async fn run(
                 cli.port.as_deref(),
                 cli.address.as_deref(),
                 cli.baseurl.as_deref(),
+                debug,
             )
             .await;
         }
@@ -610,6 +617,7 @@ pub(crate) async fn run(
                 cli.port.as_deref(),
                 cli.address.as_deref(),
                 cli.baseurl.as_deref(),
+                debug,
             )
             .await;
         }
@@ -626,12 +634,6 @@ pub(crate) async fn run(
             ));
         }
     }
-    let mode = resolve_runtime_mode(cli.mode.as_deref());
-    let debug = cli.debug
-        || std::env::var("DEBUG")
-            .map(|value| crate::config::parse_bool_or_default("DEBUG", &value, mode == "debug"))
-            .unwrap_or(mode == "debug");
-
     if let Some(scope) = cli.server.as_ref() {
         let filter = if debug {
             EnvFilter::new(Level::DEBUG.to_string())
@@ -658,6 +660,7 @@ pub(crate) async fn run(
                 address: cli.address.as_deref(),
                 baseurl: cli.baseurl.as_deref(),
                 pid_file: cli.pid.as_deref(),
+                debug_enabled: debug,
             },
             cancel.clone(),
             ready,
@@ -674,6 +677,7 @@ pub(crate) async fn run(
                 address: cli.address.as_deref(),
                 baseurl: cli.baseurl.as_deref(),
                 pid_file: cli.pid.as_deref(),
+                debug_enabled: debug,
             },
             cancel.clone(),
             ready,
@@ -797,6 +801,7 @@ pub(crate) async fn run(
                     address: cli.address.as_deref(),
                     baseurl: cli.baseurl.as_deref(),
                     pid_file: cli.pid.as_deref(),
+                    debug_enabled: debug,
                 },
                 cancel.clone(),
                 ready,

@@ -43,6 +43,13 @@ configured service-specific bearer token. When root metrics are enabled too,
 `/metrics` and `/metrics/{service}` are available as aliases. Metrics routes
 are internal telemetry endpoints and are not part of the public API schema.
 
+When the server debug flag is active (`--debug`, `DEBUG=true`, or `MODE=debug`
+unless `DEBUG=false`), `GET /debug/error500` is available as a deterministic
+500 response for error-page checks. It requires `Authorization: Bearer` with
+the configured `server.token`; an inactive debug flag hides the route with
+`404`, and missing or invalid operator authentication returns `401`. This
+route uses the same error response renderer as recovered server failures.
+
 The about, help, MCP help, privacy, terms, and DPO pages negotiate HTML by
 default, JSON for an exact `application/json` media range with positive `q`,
 and plain text for an exact `text/plain` range with positive `q`. JSON wins

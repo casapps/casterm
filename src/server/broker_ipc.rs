@@ -780,6 +780,7 @@ pub async fn spawn_web_child(
     port_override: Option<&str>,
     address_override: Option<&str>,
     baseurl_override: Option<&str>,
+    debug_enabled: bool,
 ) -> Result<()> {
     let service_user = crate::server::registry_socket::internal_name().to_ascii_lowercase();
     let service_home = std::env::var_os("DATA_DIR")
@@ -815,6 +816,7 @@ pub async fn spawn_web_child(
         .env("HOME", &account.home)
         .env("USER", &service_user)
         .env("LOGNAME", &service_user)
+        .env("DEBUG", debug_enabled.to_string())
         .env("PATH", "/usr/bin:/bin")
         .current_dir(&account.home)
         .stdin(Stdio::null())

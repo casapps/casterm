@@ -20,6 +20,8 @@ pub struct ServerSettings {
     pub proxy: ProxySection,
     pub url_detection: UrlDetectionSection,
     #[serde(skip)]
+    pub debug_enabled: bool,
+    #[serde(skip)]
     pub token: String,
     #[serde(skip)]
     pub token_valid: bool,
@@ -1742,6 +1744,10 @@ fn valid_token(token: &str) -> bool {
     token.strip_prefix("adm_").is_some_and(|suffix| {
         suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
     })
+}
+
+pub fn valid_operator_token(token: &str) -> bool {
+    valid_token(token)
 }
 
 fn generate_token() -> String {

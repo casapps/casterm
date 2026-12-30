@@ -199,6 +199,9 @@ internal_org: casapps
 
 ### Browser access and session sharing
 
+- When the operator explicitly enables server debug mode, provide diagnostic
+  routes only behind the configured server operator token. Debug mode never
+  bypasses authentication.
 - On Unix hosts outside application containers, prevent duplicate foreground
   server instances with a private PID file. Allow the file path to be set by
   `--pid` or `PID_FILE`, and let `server.pid: false` disable PID tracking.

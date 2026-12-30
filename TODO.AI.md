@@ -16,8 +16,11 @@
   Makefile release paths build separate GUI artifacts. GUI startup still
   searches host font paths instead of embedding the required font catalog.
 - Implement the gated `/debug/*` observability endpoints and operator-token
-  authentication for them. A private Unix PID file now honors `server.pid`,
-  `--pid`, and `PID_FILE`, removes stale or reused-PID entries, and is removed
+  authentication for them. `/debug/error500` is now hidden unless debug mode is
+  active and requires the configured operator token. The remaining debug
+  endpoints and component gallery are unfinished. A private Unix PID file now
+  honors `server.pid`, `--pid`, and `PID_FILE`, removes stale or reused-PID
+  entries, and is removed
   on shutdown. Its check uses an ordered, read-only early peek of `server.pid`.
   Complete the signal-driven server startup and shutdown sequence.
 - Complete `--status` with the Unix PID and Windows Service Control Manager

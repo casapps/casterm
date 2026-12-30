@@ -76,6 +76,7 @@ pub struct ServerLaunchOptions<'a> {
     pub address: Option<&'a str>,
     pub baseurl: Option<&'a str>,
     pub pid_file: Option<&'a std::path::Path>,
+    pub debug_enabled: bool,
 }
 
 struct PidFileGuard {
@@ -277,6 +278,8 @@ fn process_is_our_server(pid: u32) -> bool {
 
 #[derive(Clone)]
 struct ServerAuthState {
+    debug_enabled: bool,
+    operator_token: String,
     token_valid: Arc<AtomicBool>,
     users: Arc<dyn SystemUserAccess>,
     sessions: Arc<Mutex<HashMap<String, BrowserSession>>>,
@@ -329,15 +332,17 @@ pub async fn run(
         address: address_override,
         baseurl: baseurl_override,
         pid_file: pid_override,
+        debug_enabled,
     } = options;
     let pid_enabled = settings::early_pid_enabled(config_path)?;
     let _pid_file = PidFileGuard::start(persona, pid_enabled, pid_override)?;
-    let settings = settings::ServerSettings::load(
+    let mut settings = settings::ServerSettings::load(
         config_path,
         port_override,
         address_override,
         baseurl_override,
     )?;
+    settings.debug_enabled = debug_enabled;
     if persona == ServerPersona::System {
         return run_system_broker(settings).await;
     }
@@ -491,6 +496,7 @@ async fn run_system_broker(settings: settings::ServerSettings) -> Result<()> {
             Some(&port),
             Some(&address),
             Some(&settings.server.baseurl),
+            settings.debug_enabled,
         )
         .await
     }
@@ -577,6 +583,8 @@ async fn run_with_settings(
         tracing::info!(%url, "server public URL");
     }
     let auth_state = ServerAuthState {
+        debug_enabled: settings.debug_enabled,
+        operator_token: settings.token.clone(),
         token_valid,
         users,
         sessions: Arc::default(),
@@ -627,6 +635,7 @@ async fn run_with_settings(
             Some(&port),
             Some(&address),
             Some(&settings.server.baseurl),
+            settings.debug_enabled,
         )
         .await;
     }
@@ -654,13 +663,15 @@ pub async fn run_web_child(
     port_override: Option<&str>,
     address_override: Option<&str>,
     baseurl_override: Option<&str>,
+    debug_enabled: bool,
 ) -> Result<()> {
-    let settings = settings::ServerSettings::load(
+    let mut settings = settings::ServerSettings::load(
         config_path,
         port_override,
         address_override,
         baseurl_override,
     )?;
+    settings.debug_enabled = debug_enabled;
     let metrics = Arc::new(metrics::MetricsRuntime::new(&settings.metrics)?);
     metrics.install_global();
     let users = identity::BrokerSystemUserAccess::new(broker);
@@ -687,6 +698,8 @@ pub async fn run_web_child(
         restart_settings_key(&settings),
     );
     let auth_state = ServerAuthState {
+        debug_enabled: settings.debug_enabled,
+        operator_token: settings.token.clone(),
         token_valid,
         users,
         sessions: Arc::default(),
@@ -733,6 +746,7 @@ pub async fn run_web_child(
     _port_override: Option<&str>,
     _address_override: Option<&str>,
     _baseurl_override: Option<&str>,
+    _debug_enabled: bool,
 ) -> Result<()> {
     Err(CastermError::Config(
         "restricted Windows web-child broker transport is unavailable".into(),
@@ -849,6 +863,7 @@ async fn load_url_resolver(
 
 fn server_router(auth_state: ServerAuthState) -> Router {
     let baseurl = auth_state.url_resolver.baseurl().to_owned();
+    let debug_enabled = auth_state.debug_enabled;
     let root_health_enabled = auth_state.root_health_enabled;
     let metrics_enabled = auth_state.metrics_config.enabled;
     let metrics_root_enabled = auth_state.metrics_config.root.enabled;
@@ -922,8 +937,13 @@ fn server_router(auth_state: ServerAuthState) -> Router {
             get(|| async {
                 pages::static_asset("service-worker.js", "text/javascript; charset=utf-8")
             }),
-        )
-        .fallback(sitemap_route_fallback);
+        );
+    let router = if debug_enabled {
+        router.route("/debug/error500", get(debug_error500))
+    } else {
+        router
+    };
+    let router = router.fallback(sitemap_route_fallback);
     let router = if root_health_enabled {
         router.route("/healthz", get(health_page))
     } else {
@@ -1010,6 +1030,14 @@ fn server_router(auth_state: ServerAuthState) -> Router {
             .nest(&baseurl, router)
             .route(&format!("{baseurl}/"), get(redirect))
     }
+}
+
+async fn debug_error500(headers: HeaderMap) -> Response {
+    let wants_json = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(accepts_explicit_json);
+    fallback_error(StatusCode::INTERNAL_SERVER_ERROR, wants_json)
 }
 
 async fn baseurl_middleware(
@@ -2384,6 +2412,19 @@ async fn authenticate(
     next: Next,
 ) -> Response {
     let path = request.uri().path();
+    if path.starts_with("/debug/") {
+        if !state.debug_enabled {
+            return api_error(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found");
+        }
+        if !operator_token_authorized(&state, request.headers()) {
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "AUTH_REQUIRED",
+                "Operator authentication required",
+            );
+        }
+        return next.run(request).await;
+    }
     if !is_registered_path(path) {
         return next.run(request).await;
     }
@@ -2431,6 +2472,18 @@ async fn authenticate(
     } else {
         Redirect::to("/server/auth/login").into_response()
     }
+}
+
+fn operator_token_authorized(state: &ServerAuthState, headers: &HeaderMap) -> bool {
+    if !state.token_valid.load(Ordering::Relaxed)
+        || !settings::valid_operator_token(&state.operator_token)
+    {
+        return false;
+    }
+    bearer_token(headers).is_some_and(|presented| {
+        presented.len() == state.operator_token.len()
+            && constant_time_eq(presented.as_bytes(), state.operator_token.as_bytes())
+    })
 }
 
 fn is_registered_path(path: &str) -> bool {
@@ -2759,13 +2812,14 @@ mod tests {
         users: Arc<dyn identity::SystemUserAccess>,
         baseurl: &str,
     ) -> Router {
-        test_router_with_sitemap_limit(users, baseurl, 50_000)
+        test_router_with_sitemap_limit(users, baseurl, 50_000, false)
     }
 
     fn test_router_with_sitemap_limit(
         users: Arc<dyn identity::SystemUserAccess>,
         baseurl: &str,
         max_urls: usize,
+        debug_enabled: bool,
     ) -> Router {
         let url_resolver = url::UrlResolver::new(
             SocketAddr::from(([127, 0, 0, 1], 80)),
@@ -2775,6 +2829,8 @@ mod tests {
         );
         url_resolver.seed_learned("example.com".into(), None);
         server_router(ServerAuthState {
+            debug_enabled,
+            operator_token: "adm_0123456789ABCDEFGHIJKLMNOPQRSTUV".into(),
             token_valid: Arc::new(AtomicBool::new(true)),
             users,
             sessions: Arc::default(),
@@ -2806,6 +2862,66 @@ mod tests {
             ),
             loki: None,
         })
+    }
+
+    #[tokio::test]
+    async fn debug_error_page_requires_debug_mode_and_operator_token() {
+        let disabled = test_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/debug/error500")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(disabled.status(), StatusCode::NOT_FOUND);
+
+        let router = test_router_with_sitemap_limit(
+            Arc::new(identity::UnavailableSystemUserAccess),
+            "/",
+            50_000,
+            true,
+        );
+        let missing_token = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/debug/error500")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_token.status(), StatusCode::UNAUTHORIZED);
+
+        let wrong_token = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/debug/error500")
+                    .header(header::AUTHORIZATION, "Bearer adm_not-the-configured-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wrong_token.status(), StatusCode::UNAUTHORIZED);
+
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/debug/error500")
+                    .header(
+                        header::AUTHORIZATION,
+                        "Bearer adm_0123456789ABCDEFGHIJKLMNOPQRSTUV",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     #[tokio::test]
@@ -2887,8 +3003,12 @@ mod tests {
 
     #[tokio::test]
     async fn sitemap_splits_pages_and_rejects_nonexistent_children() {
-        let router =
-            test_router_with_sitemap_limit(Arc::new(identity::UnavailableSystemUserAccess), "/", 3);
+        let router = test_router_with_sitemap_limit(
+            Arc::new(identity::UnavailableSystemUserAccess),
+            "/",
+            3,
+            false,
+        );
         let response = router
             .clone()
             .oneshot(
@@ -3445,6 +3565,8 @@ mod tests {
     #[tokio::test]
     async fn health_is_public_and_reports_invalid_operator_token() {
         let response = server_router(ServerAuthState {
+            debug_enabled: false,
+            operator_token: "adm_0123456789ABCDEFGHIJKLMNOPQRSTUV".into(),
             token_valid: Arc::new(AtomicBool::new(false)),
             users: Arc::new(identity::UnavailableSystemUserAccess),
             sessions: Arc::default(),
