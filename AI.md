@@ -390,7 +390,7 @@ If this project's GUI surface is in scope, it MUST support **both** X11 and Wayl
 - Wayland-only GUIs are not acceptable; X11-only GUIs are not acceptable
 - The chosen GUI stack/toolkit must be one that natively supports both, or the app must integrate both backends
 - Display detection at runtime must consider `WAYLAND_DISPLAY` AND `DISPLAY` and pick the appropriate backend
-- GUI smoke testing inside Docker MUST be runnable against both an X11 socket and a Wayland socket forwarded from the host
+- GUI smoke testing inside Docker MUST be runnable against both an X11 socket and a Wayland socket: virtual ones inside the container (no desktop needed, "GUI verification") or, where the host has a desktop, forwarded from it
 - IDEA.md may declare GUI out of scope, but it may NOT declare "X11 only" or "Wayland only"
 - Reconciling X11/Wayland with the static-binary rule: use display crates that avoid **link-time** C dependencies. For X11, the preferred option is `x11rb` (pure-Rust); `x11-dl` is also acceptable because it `dlopen`s `libX11` lazily at runtime. For Wayland, use `wayland-client`/`wayland-rs` with the `dlopen` feature, removing the link-time dependency on `libwayland-client.so`. In all cases the binary has no link-time C dependency for display I/O. The Rust GUI ecosystem (e.g. `winit`, and toolkits built on it) typically relies on `x11-dl` + `wayland-client+dlopen`; that path is compliant
 
@@ -7851,7 +7851,7 @@ By default `casjaysdev/rust:latest` carries no GUI-stack C dev libraries at link
 
 ### X11 and Wayland Forwarding (Mandatory for GUI/Display Testing)
 
-GUI and display-aware test runs use the `gui` compose service (or equivalent `docker run` flags). Both X11 and Wayland forwarding MUST be supported; the spec does not pick one — the container detects what the host provides and forwards accordingly.
+GUI verification uses a virtual display in the container and needs nothing from the host ("GUI verification"). The forwarding below is for a developer who does have a desktop and wants the window on it; those runs use the `gui` compose service (or equivalent `docker run` flags). Both X11 and Wayland forwarding MUST be supported; the spec does not pick one — the container detects what the host provides and forwards accordingly.
 
 **X11 forwarding (host running Xorg or XWayland):**
 
@@ -39286,6 +39286,14 @@ cp bom.cdx.json "binaries/{project_name}-bom.json"
 ```
 
 For GUI smoke tests in CI, use a virtual X server (e.g., `Xvfb`) and a headless Wayland compositor (e.g., `cage`, `weston --backend=headless`) **inside** the container or as a sidecar service — both backends MUST be exercised, not just one.
+
+**GUI verification needs no desktop on the development machine, and is never left open for lack of one.** Native window behavior (start, layout, resize, input, theme) is verified in a container (or an Incus VM) on a virtual display, on both backends:
+
+- **X11:** `Xvfb`; resize with `xdotool windowsize`, read the result with `xdotool getwindowgeometry`, capture with ImageMagick `import -window root`.
+- **Wayland:** `sway` with `WLR_BACKENDS=headless`, `WLR_RENDERER=pixman` and `WLR_LIBINPUT_NO_DEVICES=1`; resize with `swaymsg resize set`, read the result from `swaymsg -t get_tree`, capture with `grim`. The packaged `sway` binary carries a file capability, so this container runs with `--cap-add SYS_NICE`.
+- **Rendering** is software (Mesa: `mesa-dri-gallium`, `mesa-vulkan-swrast`). A tool the toolchain image lacks is installed in the disposable test container.
+
+Assert the window geometry after each resize and look at the screenshots. Real GPU drivers and the macOS and Windows window systems are outside this: the report says so, and no task stays open for them.
 
 ## Workflow Error Messaging
 
