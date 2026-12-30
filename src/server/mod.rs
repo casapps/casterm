@@ -100,7 +100,8 @@ impl PidFileGuard {
             }
             let path = if let Some(path) = override_path {
                 path.to_path_buf()
-            } else if let Some(path) = std::env::var_os("PID_FILE") {
+            } else if let Some(path) = std::env::var_os("PID_FILE").filter(|path| !path.is_empty())
+            {
                 std::path::PathBuf::from(path)
             } else if persona == ServerPersona::System {
                 std::path::PathBuf::from("/var/run/casapps/casterm/casterm.pid")
@@ -136,18 +137,34 @@ impl Drop for PidFileGuard {
 
 #[cfg(unix)]
 fn is_application_container() -> bool {
+    let pid1 = fs::read_to_string("/proc/1/comm")
+        .map(|comm| comm.trim().to_owned())
+        .unwrap_or_default();
+    let parent_name = parent_process_name();
     if std::env::var_os("INVOCATION_ID").is_some()
         || std::env::var_os("RC_SVCNAME").is_some()
         || std::env::var_os("SVDIR").is_some()
         || std::env::var_os("S6_LOGGING").is_some()
-        || fs::read_to_string("/proc/1/comm").is_ok_and(|comm| {
-            let comm = comm.trim();
-            comm == "systemd" || comm == "openrc-init"
-        })
+        || pid1 == "systemd"
+        || pid1 == "openrc-init"
+        || (pid1 == "init" && std::path::Path::new("/run/openrc").exists())
+        || (unsafe { libc::getppid() } == 1
+            && (std::path::Path::new("/run/systemd/system").exists()
+                || std::path::Path::new("/run/openrc").exists()))
     {
         return false;
     }
-    std::path::Path::new("/.dockerenv").exists()
+    let own_name = std::env::current_exe().ok().and_then(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    });
+    matches!(
+        parent_name.as_deref(),
+        Some("tini" | "dumb-init" | "s6-svscan" | "runsv" | "runsvdir" | "catatonit")
+    ) || own_name
+        .as_deref()
+        .is_some_and(|name| parent_name.as_deref() == Some(name))
+        || std::path::Path::new("/.dockerenv").exists()
         || std::path::Path::new("/run/.containerenv").exists()
         || std::path::Path::new("/dev/lxc").exists()
         || std::env::var_os("container").is_some()
@@ -155,6 +172,25 @@ fn is_application_container() -> bool {
         || fs::read_to_string("/proc/1/cgroup").is_ok_and(|data| {
             data.contains("docker") || data.contains("kubepods") || data.contains("lxc")
         })
+}
+
+#[cfg(unix)]
+fn parent_process_name() -> Option<String> {
+    let parent = unsafe { libc::getppid() };
+    #[cfg(target_os = "linux")]
+    {
+        fs::read_to_string(format!("/proc/{parent}/comm"))
+            .ok()
+            .map(|name| name.trim().to_owned())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::process::Command::new("ps")
+            .args(["-p", &parent.to_string(), "-o", "comm="])
+            .output()
+            .ok()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
 }
 
 #[cfg(unix)]

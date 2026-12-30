@@ -19,8 +19,7 @@
   authentication for them. A private Unix PID file now honors `server.pid`,
   `--pid`, and `PID_FILE`, removes stale or reused-PID entries, and is removed
   on shutdown. Its check uses an ordered, read-only early peek of `server.pid`.
-  Complete service-manager-aware container detection and the signal-driven
-  server startup and shutdown sequence.
+  Complete the signal-driven server startup and shutdown sequence.
 - Complete `--status` with the Unix PID and Windows Service Control Manager
   informational lines and the persisted update result. The read-only
   `server.status` request, healthy-only success exit, CLI help, and Docker
