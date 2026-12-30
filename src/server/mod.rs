@@ -1053,8 +1053,16 @@ async fn debug_error500(headers: HeaderMap) -> Response {
 }
 
 async fn debug_vars(State(state): State<ServerAuthState>) -> Json<serde_json::Value> {
+    let binary = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| env!("CARGO_PKG_NAME").to_owned());
     Json(json!({
         "name": env!("CARGO_PKG_NAME"),
+        "binary": binary,
         "version": env!("CARGO_PKG_VERSION"),
         "pid": std::process::id(),
         "debug_enabled": state.debug_enabled,
@@ -3287,6 +3295,33 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{path}");
         }
+
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/debug/vars")
+                    .header(
+                        header::AUTHORIZATION,
+                        "Bearer adm_0123456789ABCDEFGHIJKLMNOPQRSTUV",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let vars: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(vars["binary"].as_str().is_some_and(|name| !name.is_empty()));
+        assert!(
+            !vars
+                .to_string()
+                .contains("adm_0123456789ABCDEFGHIJKLMNOPQRSTUV")
+        );
 
         let response = router
             .oneshot(
