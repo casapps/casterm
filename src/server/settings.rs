@@ -1037,6 +1037,82 @@ fn resolve_config_path(explicit_path: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
+pub fn early_pid_enabled(explicit_path: Option<&Path>) -> Result<bool> {
+    let path = resolve_config_path(explicit_path)?;
+    let mut enabled = true;
+    let base_path = if path.exists() {
+        Some(path.clone())
+    } else {
+        let legacy = path.with_file_name("server.yaml");
+        legacy.exists().then_some(legacy)
+    };
+    if let Some(base_path) = base_path {
+        enabled = read_early_pid_setting(&base_path, enabled)?;
+    }
+    let config_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let current_dropins = config_dir.join("server.d");
+    let legacy_dropins = config_dir.join("yaml.d");
+    let dropin_dir = if current_dropins.exists() {
+        current_dropins
+    } else {
+        legacy_dropins
+    };
+    if !dropin_dir.exists() {
+        return Ok(enabled);
+    }
+    let entries = match fs::read_dir(&dropin_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(directory = %dropin_dir.display(), %error, "ignoring unreadable early PID drop-in directory");
+            return Ok(enabled);
+        }
+    };
+    let mut files = entries
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.path())
+        .filter(|candidate| {
+            candidate.is_file()
+                && candidate
+                    .extension()
+                    .is_some_and(|extension| extension == "yml" || extension == "yaml")
+                && candidate
+                    .file_name()
+                    .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    for file in files {
+        enabled = read_early_pid_setting(&file, enabled)?;
+    }
+    Ok(enabled)
+}
+
+fn read_early_pid_setting(path: &Path, current: bool) -> Result<bool> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) => {
+            tracing::warn!(file = %path.display(), %error, "ignoring unreadable early PID configuration layer");
+            return Ok(current);
+        }
+    };
+    let value: serde_yaml::Value = match serde_yaml::from_str(&content) {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::warn!(file = %path.display(), %error, "ignoring invalid early PID configuration layer");
+            return Ok(current);
+        }
+    };
+    let Some(value) = value.get("server").and_then(|server| server.get("pid")) else {
+        return Ok(current);
+    };
+    let parsed = match value {
+        serde_yaml::Value::Bool(value) => Some(*value),
+        serde_yaml::Value::String(value) => crate::config::parse_bool(value, current).ok(),
+        _ => None,
+    };
+    Ok(parsed.unwrap_or(current))
+}
+
 fn validate_config_path(path: &Path) -> Result<PathBuf> {
     let value = path
         .to_str()
@@ -1702,6 +1778,22 @@ mod tests {
     #[test]
     fn server_pid_file_is_enabled_by_default() {
         assert!(ServerSettings::default().server.pid);
+    }
+
+    #[test]
+    fn early_pid_peek_uses_ordered_drop_in_overrides_without_full_load() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        fs::write(
+            directory.path().join("server.yml"),
+            "server:\n  pid: false\n",
+        )
+        .expect("base configuration");
+        let dropins = directory.path().join("server.d");
+        fs::create_dir_all(&dropins).expect("drop-in directory");
+        fs::write(dropins.join("10-invalid.yml"), "server: [unclosed\n")
+            .expect("invalid layer fixture");
+        fs::write(dropins.join("20-enable.yml"), "server:\n  pid: true\n").expect("PID drop-in");
+        assert!(early_pid_enabled(Some(directory.path())).expect("early PID peek"));
     }
 
     #[test]

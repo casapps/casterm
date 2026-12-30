@@ -294,13 +294,14 @@ pub async fn run(
         baseurl: baseurl_override,
         pid_file: pid_override,
     } = options;
+    let pid_enabled = settings::early_pid_enabled(config_path)?;
+    let _pid_file = PidFileGuard::start(persona, pid_enabled, pid_override)?;
     let settings = settings::ServerSettings::load(
         config_path,
         port_override,
         address_override,
         baseurl_override,
     )?;
-    let _pid_file = PidFileGuard::start(persona, settings.server.pid, pid_override)?;
     if persona == ServerPersona::System {
         return run_system_broker(settings).await;
     }
