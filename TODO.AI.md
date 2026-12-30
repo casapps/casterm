@@ -15,12 +15,15 @@
   default binary now excludes GUI dependencies; the GitHub release and
   Makefile release paths build separate GUI artifacts. GUI startup still
   searches host font paths instead of embedding the required font catalog.
-- Implement the `/debug/components` gallery with every catalog component,
-  state, size, theme, and direction from AI.md. The debug variables,
-  sanitized-config, route, cache-availability, database, scheduler-availability,
-  memory, and Tokio task diagnostics are mounted only in debug mode and require
-  the configured operator token; `/debug/error500` uses the shared error
-  renderer under the same gate. A private Unix PID file now
+- Implement the shared component catalog and `/debug/components` gallery from
+  AI.md, including every component state and size in both themes and directions.
+  `components.css` still lacks the catalog's `.btn`, `.input`, `.panel`, and
+  other shared component styles. The debug variables, sanitized-config, route,
+  database, memory, and Tokio task diagnostics are mounted only in debug mode
+  and require the configured operator token; `/debug/cache` reports unavailable
+  because the server cache subsystem is not implemented, and `/debug/scheduler`
+  reports unavailable because the scheduler is not implemented. `/debug/error500`
+  uses the shared error renderer under the same gate. A private Unix PID file now
   honors `server.pid`, `--pid`, and `PID_FILE`, removes stale or reused-PID
   entries, and is removed
   on shutdown. Its check uses an ordered, read-only early peek of `server.pid`.
