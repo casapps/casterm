@@ -48,6 +48,8 @@ behavior.
 
 Use `--baseurl /myproject` or set `server.baseurl` to mount the server beneath
 a URL path prefix.
+On Unix hosts, `--pid /path/to/casterm.pid` selects the server PID file;
+`PID_FILE` is the environment fallback and `server.pid: false` disables it.
 
 ## GUI, TUI, and CLI modes
 

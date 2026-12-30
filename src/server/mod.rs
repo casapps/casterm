@@ -47,6 +47,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::HashMap,
+    fs,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         Arc,
@@ -66,6 +67,176 @@ use crate::support::error::{CastermError, Result};
 pub enum ServerPersona {
     User,
     System,
+}
+
+pub struct ServerLaunchOptions<'a> {
+    pub persona: ServerPersona,
+    pub config_path: Option<&'a std::path::Path>,
+    pub port: Option<&'a str>,
+    pub address: Option<&'a str>,
+    pub baseurl: Option<&'a str>,
+    pub pid_file: Option<&'a std::path::Path>,
+}
+
+struct PidFileGuard {
+    path: Option<std::path::PathBuf>,
+}
+
+impl PidFileGuard {
+    fn start(
+        persona: ServerPersona,
+        enabled: bool,
+        override_path: Option<&std::path::Path>,
+    ) -> Result<Self> {
+        #[cfg(windows)]
+        {
+            let _ = (persona, enabled, override_path);
+            return Ok(Self { path: None });
+        }
+        #[cfg(unix)]
+        {
+            if !enabled || is_application_container() {
+                return Ok(Self { path: None });
+            }
+            let path = if let Some(path) = override_path {
+                path.to_path_buf()
+            } else if let Some(path) = std::env::var_os("PID_FILE") {
+                std::path::PathBuf::from(path)
+            } else if persona == ServerPersona::System {
+                std::path::PathBuf::from("/var/run/casapps/casterm/casterm.pid")
+            } else {
+                dirs::data_local_dir()
+                    .or_else(dirs::data_dir)
+                    .or_else(|| dirs::home_dir().map(|home| home.join(".local/share")))
+                    .unwrap_or_else(|| std::path::PathBuf::from(".local/share"))
+                    .join("casapps/casterm/server/casterm.pid")
+            };
+            write_pid_file(&path)?;
+            Ok(Self { path: Some(path) })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (persona, enabled, override_path);
+            Ok(Self { path: None })
+        }
+    }
+}
+
+impl Drop for PidFileGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(path) = &self.path
+            && fs::read_to_string(path)
+                .is_ok_and(|contents| contents.trim() == std::process::id().to_string())
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn is_application_container() -> bool {
+    if std::env::var_os("INVOCATION_ID").is_some()
+        || std::env::var_os("RC_SVCNAME").is_some()
+        || std::env::var_os("SVDIR").is_some()
+        || std::env::var_os("S6_LOGGING").is_some()
+        || fs::read_to_string("/proc/1/comm").is_ok_and(|comm| {
+            let comm = comm.trim();
+            comm == "systemd" || comm == "openrc-init"
+        })
+    {
+        return false;
+    }
+    std::path::Path::new("/.dockerenv").exists()
+        || std::path::Path::new("/run/.containerenv").exists()
+        || std::path::Path::new("/dev/lxc").exists()
+        || std::env::var_os("container").is_some()
+        || std::env::var_os("KUBERNETES_SERVICE_HOST").is_some()
+        || fs::read_to_string("/proc/1/cgroup").is_ok_and(|data| {
+            data.contains("docker") || data.contains("kubepods") || data.contains("lxc")
+        })
+}
+
+#[cfg(unix)]
+fn write_pid_file(path: &std::path::Path) -> Result<()> {
+    use std::io::Write;
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            CastermError::Config(format!("cannot create PID directory: {error}"))
+        })?;
+    }
+    if let Ok(contents) = fs::read_to_string(path)
+        && let Ok(pid) = contents.trim().parse::<u32>()
+        && process_is_our_server(pid)
+    {
+        return Err(CastermError::Config(format!(
+            "server is already running (PID {pid})"
+        )));
+    }
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(CastermError::Config(format!(
+                "cannot remove stale PID file: {error}"
+            )));
+        }
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|error| {
+        CastermError::Config(format!(
+            "cannot create PID file {}: {error}",
+            path.display()
+        ))
+    })?;
+    writeln!(file, "{}", std::process::id()).map_err(|error| {
+        let _ = fs::remove_file(path);
+        CastermError::Config(format!("cannot write PID file: {error}"))
+    })?;
+    file.sync_all().map_err(|error| {
+        let _ = fs::remove_file(path);
+        CastermError::Config(format!("cannot sync PID file: {error}"))
+    })?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn process_is_our_server(pid: u32) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return pid == std::process::id();
+    }
+    let running = unsafe {
+        libc::kill(pid as libc::pid_t, 0) == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    };
+    if !running {
+        return false;
+    }
+    let own_name = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.to_owned()));
+    #[cfg(target_os = "linux")]
+    let process_name = fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.to_owned()));
+    #[cfg(not(target_os = "linux"))]
+    let process_name = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .ok()
+        .and_then(|output| {
+            std::path::Path::new(String::from_utf8_lossy(&output.stdout).trim())
+                .file_name()
+                .map(|name| name.to_owned())
+        });
+    own_name.is_some() && own_name == process_name
 }
 
 #[derive(Clone)]
@@ -111,20 +282,25 @@ struct ServerRunSignals {
 }
 
 pub async fn run(
-    persona: ServerPersona,
-    config_path: Option<&std::path::Path>,
-    port_override: Option<&str>,
-    address_override: Option<&str>,
-    baseurl_override: Option<&str>,
+    options: ServerLaunchOptions<'_>,
     cancel: tokio_util::sync::CancellationToken,
     ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
 ) -> Result<()> {
+    let ServerLaunchOptions {
+        persona,
+        config_path,
+        port: port_override,
+        address: address_override,
+        baseurl: baseurl_override,
+        pid_file: pid_override,
+    } = options;
     let settings = settings::ServerSettings::load(
         config_path,
         port_override,
         address_override,
         baseurl_override,
     )?;
+    let _pid_file = PidFileGuard::start(persona, settings.server.pid, pid_override)?;
     if persona == ServerPersona::System {
         return run_system_broker(settings).await;
     }
@@ -2481,6 +2657,56 @@ mod tests {
     use axum::body::Body;
     use std::{future::Future, pin::Pin, sync::Mutex as StdMutex};
     use tower::ServiceExt;
+
+    #[cfg(unix)]
+    #[test]
+    fn pid_guard_creates_private_file_and_removes_it_on_drop() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("server.pid");
+        write_pid_file(&path).expect("PID file should be created");
+        let guard = PidFileGuard {
+            path: Some(path.clone()),
+        };
+        assert_eq!(
+            fs::read_to_string(&path)
+                .expect("PID file should be readable")
+                .trim(),
+            std::process::id().to_string()
+        );
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&path)
+                .expect("PID metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        drop(guard);
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pid_guard_rejects_an_existing_server_process() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("server.pid");
+        fs::write(&path, std::process::id().to_string()).expect("PID fixture");
+        assert!(write_pid_file(&path).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pid_writer_replaces_a_stale_pid() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("server.pid");
+        fs::write(&path, "4294967295\n").expect("stale PID fixture");
+        write_pid_file(&path).expect("stale PID should be replaced");
+        assert_eq!(
+            fs::read_to_string(path).expect("replacement PID").trim(),
+            std::process::id().to_string()
+        );
+    }
 
     const PROJECT_IDEA: &str = include_str!("../../IDEA.md");
 

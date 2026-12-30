@@ -55,6 +55,9 @@ casterm --server user --address 127.0.0.1 --port 64580
 `--server` accepts `user` or `system`. `--address ADDRESS` and `--port PORT`
 override the listener settings for that run. `--baseurl PATH` overrides
 `server.baseurl` and runs the server persona with that URL path prefix.
+`--pid FILE` overrides the server PID file location on Unix hosts outside
+application containers; `PID_FILE` supplies the same override when the flag is
+absent. `server.pid: false` disables PID-file checks and creation.
 Headless auto-selection uses the
 user server persona; use `--server system` to select the system persona.
 `--status` queries the system registry first, then the user's registry, and

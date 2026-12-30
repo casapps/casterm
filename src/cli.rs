@@ -60,6 +60,10 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "PATH")]
     baseurl: Option<String>,
 
+    /// PID file path for the server process
+    #[arg(long, value_name = "FILE")]
+    pid: Option<std::path::PathBuf>,
+
     /// Command to execute
     #[arg(short = 'e', long, value_name = "CMD")]
     command: Option<String>,
@@ -644,27 +648,33 @@ pub(crate) async fn run(
             .with(server::LokiTracingLayer)
             .init();
         return server::run(
-            match scope {
-                ServerScope::User => server::ServerPersona::User,
-                ServerScope::System => server::ServerPersona::System,
+            server::ServerLaunchOptions {
+                persona: match scope {
+                    ServerScope::User => server::ServerPersona::User,
+                    ServerScope::System => server::ServerPersona::System,
+                },
+                config_path: cli.config.as_deref(),
+                port: cli.port.as_deref(),
+                address: cli.address.as_deref(),
+                baseurl: cli.baseurl.as_deref(),
+                pid_file: cli.pid.as_deref(),
             },
-            cli.config.as_deref(),
-            cli.port.as_deref(),
-            cli.address.as_deref(),
-            cli.baseurl.as_deref(),
             cancel.clone(),
             ready,
         )
         .await;
     }
 
-    if cli.port.is_some() || cli.address.is_some() || cli.baseurl.is_some() {
+    if cli.port.is_some() || cli.address.is_some() || cli.baseurl.is_some() || cli.pid.is_some() {
         return server::run(
-            server::ServerPersona::User,
-            cli.config.as_deref(),
-            cli.port.as_deref(),
-            cli.address.as_deref(),
-            cli.baseurl.as_deref(),
+            server::ServerLaunchOptions {
+                persona: server::ServerPersona::User,
+                config_path: cli.config.as_deref(),
+                port: cli.port.as_deref(),
+                address: cli.address.as_deref(),
+                baseurl: cli.baseurl.as_deref(),
+                pid_file: cli.pid.as_deref(),
+            },
             cancel.clone(),
             ready,
         )
@@ -780,11 +790,14 @@ pub(crate) async fn run(
     match ui_mode {
         UiMode::Server => {
             return server::run(
-                server::ServerPersona::User,
-                cli.config.as_deref(),
-                cli.port.as_deref(),
-                cli.address.as_deref(),
-                cli.baseurl.as_deref(),
+                server::ServerLaunchOptions {
+                    persona: server::ServerPersona::User,
+                    config_path: cli.config.as_deref(),
+                    port: cli.port.as_deref(),
+                    address: cli.address.as_deref(),
+                    baseurl: cli.baseurl.as_deref(),
+                    pid_file: cli.pid.as_deref(),
+                },
                 cancel.clone(),
                 ready,
             )
@@ -973,6 +986,15 @@ mod runtime_mode_tests {
             shell_output(&["--help".into()], "casterm", "bash")
                 .unwrap()
                 .contains("Shell integration commands")
+        );
+    }
+
+    #[test]
+    fn pid_file_flag_is_available_for_server_startup() {
+        let parsed = Cli::try_parse_from(["casterm", "--pid", "/run/casterm.pid"]).unwrap();
+        assert_eq!(
+            parsed.pid.as_deref(),
+            Some(std::path::Path::new("/run/casterm.pid"))
         );
     }
 

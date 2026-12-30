@@ -299,6 +299,7 @@ pub struct ServerSection {
     pub address: String,
     pub port: u16,
     pub baseurl: String,
+    pub pid: bool,
 }
 
 impl Default for ServerSection {
@@ -308,6 +309,7 @@ impl Default for ServerSection {
             address: default_server_address(in_container).into(),
             port: if in_container { 80 } else { 0 },
             baseurl: "/".into(),
+            pid: true,
         }
     }
 }
@@ -1695,6 +1697,11 @@ mod tests {
     #[test]
     fn default_server_address_is_loopback_outside_containers() {
         assert_eq!(default_server_address(false), "127.0.0.1");
+    }
+
+    #[test]
+    fn server_pid_file_is_enabled_by_default() {
+        assert!(ServerSettings::default().server.pid);
     }
 
     #[test]

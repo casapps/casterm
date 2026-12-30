@@ -199,6 +199,9 @@ internal_org: casapps
 
 ### Browser access and session sharing
 
+- On Unix hosts outside application containers, prevent duplicate foreground
+  server instances with a private PID file. Allow the file path to be set by
+  `--pid` or `PID_FILE`, and let `server.pid: false` disable PID tracking.
 - Give each operating-system user a private `sys_` token on first run. Store
   the raw token in that user's private `user.token` file, enroll only its
   SHA-256 hash with the local server, and allow rotation from the user's shell

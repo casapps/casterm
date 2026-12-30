@@ -16,8 +16,12 @@
   Makefile release paths build separate GUI artifacts. GUI startup still
   searches host font paths instead of embedding the required font catalog.
 - Implement the gated `/debug/*` observability endpoints and operator-token
-  authentication for them. Add the default PID file and complete the
-  signal-driven server startup and shutdown sequence.
+  authentication for them. A private Unix PID file now honors `server.pid`,
+  `--pid`, and `PID_FILE`, removes stale or reused-PID entries, and is removed
+  on shutdown. Move its check/write ahead of the full config load, complete
+  service-manager-aware container detection and cross-platform process
+  identity behavior, then finish the signal-driven server startup and shutdown
+  sequence.
 - Complete `--status` with the Unix PID and Windows Service Control Manager
   informational lines and the persisted update result. The read-only
   `server.status` request, healthy-only success exit, CLI help, and Docker

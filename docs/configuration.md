@@ -58,6 +58,7 @@ Current server settings are:
 | `server.address` | Listener IP address; defaults to loopback outside a container and all interfaces in a container |
 | `server.port` | Listener port; an unset/zero value selects an available port outside a container and port 80 in a container |
 | `server.baseurl` | Validated URL path prefix for application routes and generated links; `/` by default. Protocol discovery files remain at their canonical root paths |
+| `server.pid` | Create and check the Unix server PID file; defaults to `true`. Ignored on Windows and in application containers |
 | `db.driver` | `sqlite`, `libsql`, or `turso` database mode |
 | `db.url` | Database path or remote database URL, according to `db.driver` |
 | `web.security.report_url` | Absolute HTTPS primary security-reporting URL; defaults to the CASTERM GitHub private vulnerability form |
@@ -83,6 +84,9 @@ public contact URL.
 
 `PORT` and `LISTEN` provide per-start overrides. `--port` and `--address`
 override those environment values; `--baseurl` overrides `server.baseurl`.
+The PID file path is selected by `--pid`, then `PID_FILE`, then the platform
+default. `server.pid: false` disables PID-file handling. Windows and application
+containers do not use a PID file.
 Trusted proxy `X-Forwarded-Prefix`, `X-Forwarded-Path`, and `X-Script-Name`
 headers take precedence for request-generated links. `--server user` and `--server system`
 select the server persona; they do not change `MODE`.
