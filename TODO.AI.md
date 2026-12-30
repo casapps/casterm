@@ -107,10 +107,12 @@
   suite as the app implements the
   required authenticated instance/session flows, terminal and workspace
   operations, theme and responsive controls, locale switching, and remaining
-  feature create/read/update/delete/error paths. Add the universal full-link
-  crawl, 500 error-page assertions, viewport overflow/navigation assertions,
-  positive CSRF rejection coverage, and deterministic scenario fixtures/reset
-  once their routes and supported service behavior exist.
+  feature create/read/update/delete/error paths. The operator-authenticated
+  `/debug/error500` response now has an E2E status and body check; the global
+  themed 500-page behavior still needs implementation and coverage. Add the
+  universal full-link crawl, viewport overflow/navigation assertions, positive
+  CSRF rejection coverage, and deterministic scenario fixtures/reset once their
+  routes and supported service behavior exist.
 - Complete the AI.md thin-entrypoint architecture: `src/main.rs` must contain
   only `main()`, configuration parsing/building belongs in `src/config.rs`,
   and startup, cancellation, and graceful shutdown belong in a testable

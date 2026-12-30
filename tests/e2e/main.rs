@@ -23,6 +23,7 @@ struct TestServer {
     base_url: String,
     browser_url: String,
     webdriver_url: String,
+    operator_token: String,
     artifacts: PathBuf,
 }
 
@@ -83,6 +84,7 @@ impl TestServer {
                 port_arg.as_str(),
                 "--address",
                 "0.0.0.0",
+                "--debug",
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::from(log.try_clone()?))
@@ -108,6 +110,15 @@ impl TestServer {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
 
+        let secrets: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(directory.path().join("secrets.yml"))?)?;
+        let operator_token = secrets
+            .get("server")
+            .and_then(|server| server.get("token"))
+            .and_then(serde_yaml::Value::as_str)
+            .context("server operator token was not created")?
+            .to_owned();
+
         let webdriver_url = std::env::var("CASTERM_WEBDRIVER_URL")
             .context("CASTERM_WEBDRIVER_URL must be set by tests/e2e.sh")?;
         let browser_url = browser_url_for(&webdriver_url, port)?;
@@ -117,6 +128,7 @@ impl TestServer {
             base_url,
             browser_url,
             webdriver_url,
+            operator_token,
             artifacts,
         })
     }
@@ -496,6 +508,43 @@ async fn tier1_ssr_public_pages_metadata_routes_and_content_negotiation() -> Res
             "static asset {asset} did not load"
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "on-demand browser E2E; run with tests/e2e.sh"]
+async fn tier1_debug_500_requires_operator_token_and_renders_error_page() -> Result<()> {
+    let guard = server().await?;
+    let fixture = guard.as_ref().context("test server was not initialized")?;
+    let client = Client::new();
+    let unauthorized = client
+        .get(format!("{}/debug/error500", fixture.base_url))
+        .send()
+        .await?;
+    ensure!(
+        unauthorized.status() == StatusCode::UNAUTHORIZED,
+        "debug error page did not require operator authentication"
+    );
+
+    let response = client
+        .get(format!("{}/debug/error500", fixture.base_url))
+        .bearer_auth(&fixture.operator_token)
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::INTERNAL_SERVER_ERROR,
+        "authenticated debug error route did not return 500"
+    );
+    let html = response.text().await?;
+    ensure!(
+        html.contains("<title>500 Internal Server Error</title>")
+            && html.contains("<h1>500 Internal Server Error</h1>"),
+        "debug error route did not render the server error page"
+    );
+    ensure!(
+        !html.contains("panicked at") && !html.contains("stack backtrace"),
+        "debug error page exposed an internal stack trace"
+    );
     Ok(())
 }
 
